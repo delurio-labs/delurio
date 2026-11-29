@@ -207,9 +207,16 @@
               "type": "integer",
               "minimum": 0,
               "description": "How many milliseconds a screen waits for that at most: browser.timeout, which it never passes."
+            },
+            "time": {
+              "enum": [
+                "real",
+                "virtual"
+              ],
+              "description": "Whose time the page lives in: real (the default), or virtual, the replay's own, which passes the page's idle time at once while it waits for the page."
             }
           },
-          "description": "When a screen is read: once the page has been still for `quiet` ms, waiting at most `max` ms."
+          "description": "When a screen is read: once the page has been still for `quiet` ms, waiting at most `max` ms, in the page's time (`time`)."
         },
         "parallel": {
           "description": "Walks at once: true (as many as the machine holds), a number from 1 to 16, auto, or { walks, serial }, where each serial group names scenarios or accounts (a navigation graph's personas or accounts) whose walks share something fixed and go one after another. false: one at a time.",
@@ -1198,9 +1205,16 @@
               "type": "integer",
               "minimum": 0,
               "description": "How many milliseconds a screen waits for that at most: browser.timeout, which it never passes."
+            },
+            "time": {
+              "enum": [
+                "real",
+                "virtual"
+              ],
+              "description": "Whose time the page lives in: real (the default), or virtual, the replay's own, which passes the page's idle time at once while it waits for the page."
             }
           },
-          "description": "When a screen is read: once the page has been still for `quiet` ms, waiting at most `max` ms."
+          "description": "When a screen is read: once the page has been still for `quiet` ms, waiting at most `max` ms, in the page's time (`time`)."
         },
         "parallel": {
           "description": "Walks at once: true (as many as the machine holds), a number from 1 to 16, auto, or { walks, serial }, where each serial group names scenarios or accounts (a navigation graph's personas or accounts) whose walks share something fixed and go one after another. false: one at a time.",
