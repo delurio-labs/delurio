@@ -221,10 +221,22 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             if into.iter().any(|s| shown_in(target, s)) {
                 continue;
             }
+            // where the node is no longer drawn, focus.<state> gives the focus (SPEC.md §4, an opener that is gone): a
+            // node no state it closes into shows is held only where one of them has no focus of its own
+            let unsaid: Vec<String> =
+                into.iter().filter(|s| ui.focus().is_none_or(|f| f.get(s.as_str()).is_none())).cloned().collect();
+            if !into.is_empty() && unsaid.is_empty() {
+                continue;
+            }
             let place = if into.is_empty() {
                 format!("the dialog {dialog} never closes into a state the flow stops in")
             } else {
-                format!("no state {dialog} closes into shows it ({})", listed(&into))
+                let has = if unsaid.len() == 1 { "has" } else { "have" };
+                format!(
+                    "no state {dialog} closes into shows it ({}), and {} {has} no focus.<state>, which gives the focus where the node is no longer drawn",
+                    listed(&into),
+                    listed(&unsaid)
+                )
             };
             let who = if opener { format!("back to {t}, which opens it,") } else { format!("to {t},") };
             push(
@@ -1063,6 +1075,131 @@ states:
     fn problems_for(node: &str) -> Vec<UiProblem> {
         let g = load_for(STEPS, node).expect("the graph loads");
         check_ui(&g, &mut |_| {})
+    }
+
+    // A list of members: a row's "⋯" (rowMenu) opens a dialog that asks before removing; KEEP closes it back to the
+    // list, and the removal's DONE closes it into removed, where the row is gone and a notice says so.
+    const REMOVE: &str = "schema: delurio-graph/0
+kind: flow
+id: t
+initial: listing
+states:
+  listing:
+    on:
+      REMOVE: asking
+  asking:
+    on:
+      CONFIRM: removing
+      KEEP: listing
+  removing:
+    invoke: { action: remove }
+    on:
+      DONE: removed
+      FAIL: asking
+  removed:
+    on:
+      REMOVE: asking
+";
+
+    /// a graph of REMOVE whose ui.yaml gives `focus` and `edges` as written, beside the list and its dialog
+    fn removing(focus: &str, edges: &str) -> Graph {
+        let ui = format!(
+            "schema: delurio-graph/0
+kind: ui
+id: t
+flow: t
+catalog: catalog/en.json
+focus: {focus}
+nodes:
+  list: {{ type: page, component: Page, role: main, in: [listing, asking, removing, removed], initialFocus: listTitle }}
+  listTitle: {{ type: text, component: Heading, role: heading, in: [listing, asking, removing, removed] }}
+  rowMenu: {{ type: action, component: Button, role: button, repeat: members, in: [listing, removed], emits: REMOVE }}
+  oldMenu: {{ type: action, component: Button, role: button, in: [asking] }}
+  removedNote: {{ type: status, component: Status, role: status, in: [removed] }}
+  dialog: {{ type: page, component: Page, role: alertdialog, in: [asking, removing], initialFocus: title }}
+  title: {{ type: text, component: Heading, role: heading, in: [asking, removing] }}
+  confirm: {{ type: action, component: Button, role: button, in: [asking, removing], disabledIn: [removing], emits: CONFIRM }}
+  keep: {{ type: action, component: Button, role: button, in: [asking, removing], disabledIn: [removing], emits: KEEP }}
+edges: {edges}
+"
+        );
+        let read = |file: &str| -> Result<String> {
+            match file {
+                "flow.yaml" => Ok(REMOVE.to_string()),
+                "ui.yaml" => Ok(ui.clone()),
+                "catalog/en.json" => Ok("{}".to_string()),
+                _ => Err(Error::graph(format!("no {file}"), None)),
+            }
+        };
+        load_with("t", &read, &|file| matches!(file, "flow.yaml" | "ui.yaml" | "catalog/en.json"))
+            .expect("the graph loads")
+    }
+
+    /// what focus-not-shown says of a graph of REMOVE
+    fn not_shown(focus: &str, edges: &str) -> Vec<String> {
+        check_ui(&removing(focus, edges), &mut |_| {})
+            .into_iter()
+            .filter(|p| p.rule == "focus-not-shown")
+            .map(|p| p.message)
+            .collect()
+    }
+
+    #[test]
+    fn where_the_node_a_dialog_returns_the_focus_to_is_gone_focus_gives_it() {
+        use crate::graph::{FocusBy, focus_after, focus_after_gone};
+        let g = removing("{ removed: removedNote }", "[ { returnsFocus: [dialog, rowMenu] } ]");
+        let at = |from: &str, to: &str, gone: &[&str]| {
+            focus_after_gone(g.ui(), Some(from), to, Some("rowMenu"), gone).map(|f| (f.by, f.node))
+        };
+        let back = Some((FocusBy::ReturnsFocus, "rowMenu".to_string()));
+        // kept: the row is there, and its "⋯" has the focus again
+        assert_eq!(at("asking", "listing", &[]), back);
+        // removed still shows rowMenu, for the other rows; a walk that finds the removed row's "⋯" gone gives the
+        // focus by focus.removed, the notice that says so
+        assert_eq!(at("removing", "removed", &[]), back);
+        assert_eq!(at("removing", "removed", &["rowMenu"]), Some((FocusBy::Focus, "removedNote".to_string())));
+        assert_eq!(focus_after(g.ui(), Some("removing"), "removed", Some("rowMenu")).map(|f| (f.by, f.node)), back);
+        // a node the landing state does not show is not drawn there either: focus.<state> gives the focus, and
+        // where there is none, the graph says nothing
+        let g = removing("{ removed: removedNote }", "[ { returnsFocus: [dialog, oldMenu] } ]");
+        let f = focus_after(g.ui(), Some("removing"), "removed", None).expect("the focus is said");
+        assert_eq!((f.by, f.node.as_str()), (FocusBy::Focus, "removedNote"));
+        assert_eq!(focus_after(g.ui(), Some("asking"), "listing", None), None);
+        // a list of which the landing state draws none: whichever opened the dialog is gone
+        let g = removing("{ removed: removedNote }", "[ { returnsFocus: [dialog, [rowMenu, oldMenu]] } ]");
+        let f = focus_after_gone(g.ui(), Some("removing"), "removed", None, &["rowMenu"]).expect("the focus is said");
+        assert_eq!((f.by, f.node.as_str()), (FocusBy::Focus, "removedNote"));
+        let f = focus_after(g.ui(), Some("removing"), "removed", None).expect("the focus is said");
+        assert_eq!((f.by, f.node.as_str()), (FocusBy::ReturnsFocus, "rowMenu"));
+        // the one pressed, gone, and the one pressed, not drawn where the flow lands
+        let f = focus_after_gone(g.ui(), Some("removing"), "removed", Some("rowMenu"), &["rowMenu"]);
+        assert_eq!(f.map(|f| (f.by, f.node)), Some((FocusBy::Focus, "removedNote".to_string())));
+        let f = focus_after(g.ui(), Some("removing"), "removed", Some("oldMenu"));
+        assert_eq!(f.map(|f| (f.by, f.node)), Some((FocusBy::Focus, "removedNote".to_string())));
+    }
+
+    #[test]
+    fn a_dialog_that_returns_the_focus_to_a_node_no_state_it_closes_into_shows() {
+        let edges = "[ { returnsFocus: [dialog, oldMenu] } ]";
+        // where every state the dialog closes into gives the focus by focus.<state>, a node that is gone there is no
+        // error: the focus goes where focus says
+        assert!(not_shown("{ removed: removedNote, listing: listTitle }", edges).is_empty());
+        // where one of them does not, the focus is not said there
+        assert_eq!(
+            not_shown("{ removed: removedNote }", edges),
+            [
+                "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing has no focus.<state>, which gives the focus where the node is no longer drawn (SPEC.md §4)"
+            ]
+        );
+        assert_eq!(
+            not_shown("{}", edges),
+            [
+                "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing and removed have no focus.<state>, which gives the focus where the node is no longer drawn (SPEC.md §4)"
+            ]
+        );
+        // a node a state it closes into shows is held as before, focus or not
+        assert!(not_shown("{}", "[ { returnsFocus: [dialog, rowMenu] } ]").is_empty());
+        assert!(not_shown("{ removed: removedNote }", "[ { returnsFocus: [dialog, rowMenu] } ]").is_empty());
     }
 
     #[test]

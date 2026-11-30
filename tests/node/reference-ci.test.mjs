@@ -77,6 +77,18 @@ test('A dialog that several nodes open gives the focus back to the one pressed (
   assert.equal(at('discarding', 'editing'), 'returnsFocus cancel');
 });
 
+test('Where the node a dialog returns the focus to is gone, the rules after returnsFocus give it: focusAfter', () => {
+  const edit = load('examples/notes/edit');
+  const at = (from, to, pressed, gone) => {
+    const f = focusAfter(edit.ui, from, to, pressed, gone);
+    return f === null ? null : `${f.by} ${f.node}`;
+  };
+  assert.equal(at('discarding', 'editing', undefined, []), 'returnsFocus cancel');
+  assert.equal(at('discarding', 'editing', undefined, ['cancel']), 'initialFocus title');
+  assert.equal(at('discarding', 'editing', 'cancel', ['cancel']), 'initialFocus title');
+  assert.throws(() => focusAfter(edit.ui, 'discarding', 'editing', undefined, 'cancel'), TypeError);
+});
+
 test('Evidence is found under --app, and a walk leaves out what only missing needs draw (planned, readNeeds)', () => {
   const restore = readNeeds('examples/notes/restore');
   assert.deepEqual([...planned(restore).nodes], [['keptFor', ['says-when-it-is-erased']]]);

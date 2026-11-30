@@ -1,7 +1,7 @@
 //! graph.js: `load`, and the readers of a graph's parts (graph.ts).
 
 use delurio_core::graph::{
-    self, CHECKABLE, Graph, OPENER, State, Ui, UiNode, alternatives, focus_after, humanize, is_dialog, shown_in,
+    self, CHECKABLE, Graph, OPENER, State, Ui, UiNode, alternatives, focus_after_gone, humanize, is_dialog, shown_in,
     title_of, transition_path,
 };
 use delurio_core::js::{self, Object, Value};
@@ -113,11 +113,18 @@ pub fn is_dialog_node(node: Option<String>) -> Result<bool> {
     Ok(is_dialog(n.as_ref().filter(|v| v.is_object()).map(UiNode)))
 }
 
-/// `focusAfter(ui, from, to, pressed)`, as JSON (null when nothing has the focus)
+/// `focusAfter(ui, from, to, pressed, gone)`, as JSON (null when nothing has the focus)
 #[napi]
-pub fn focus_after_step(ui: String, from: Option<String>, to: String, pressed: Option<String>) -> Result<String> {
+pub fn focus_after_step(
+    ui: String,
+    from: Option<String>,
+    to: String,
+    pressed: Option<String>,
+    gone: Option<Vec<String>>,
+) -> Result<String> {
     let ui = parse(&ui)?;
-    match focus_after(Ui(&ui), from.as_deref(), &to, pressed.as_deref()) {
+    let gone: Vec<&str> = gone.iter().flatten().map(String::as_str).collect();
+    match focus_after_gone(Ui(&ui), from.as_deref(), &to, pressed.as_deref(), &gone) {
         Some(f) => json(&f),
         None => Ok("null".into()),
     }

@@ -172,6 +172,6 @@ export interface FocusAfter {
     by: 'returnsFocus' | 'initialFocus' | 'focus';
     from?: string;
 }
-export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string): FocusAfter | null;
+export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string, gone?: readonly string[]): FocusAfter | null;
 export declare function alternatives(spec: TransitionSpec): Transition[];
 export declare function load(dir: string, read?: (file: string) => string, exists?: (file: string) => boolean): Graph;
