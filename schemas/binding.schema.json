@@ -2077,7 +2077,7 @@
           "$ref": "#/$defs/command",
           "description": "A command and its arguments, as a list, run with no shell."
         },
-        "addPasskey": {
+        "WebAuthn.addCredential": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -2173,7 +2173,7 @@
           "description": "On a click, a fill or an attach: one the app may not ask for, such as a notice shown on some visits only. Once the page is still, its element is looked for once: where it is not there, the action is passed over, and the step's report says so. Proposed on 23 Nov 2026."
         }
       },
-      "description": "One thing the replay does: one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run and addPasskey, which may carry `as`; a click, a fill or an attach may be optional.",
+      "description": "One thing the replay does: one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run and WebAuthn.addCredential, which may carry `as`; a click, a fill or an attach may be optional.",
       "anyOf": [
         {
           "required": [
@@ -2237,11 +2237,11 @@
         },
         {
           "required": [
-            "addPasskey"
+            "WebAuthn.addCredential"
           ]
         }
       ],
-      "$comment": "an action is one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run, addPasskey",
+      "$comment": "an action is one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run, WebAuthn.addCredential",
       "allOf": [
         {
           "$comment": "an action does one thing: give each its own item",
@@ -2263,7 +2263,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2286,7 +2286,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2308,7 +2308,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2329,7 +2329,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2349,7 +2349,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2368,7 +2368,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2386,7 +2386,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2403,7 +2403,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2419,7 +2419,7 @@
               "download": false,
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2434,7 +2434,7 @@
             "properties": {
               "resize": false,
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2448,7 +2448,7 @@
           "then": {
             "properties": {
               "run": false,
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
@@ -2461,7 +2461,7 @@
           },
           "then": {
             "properties": {
-              "addPasskey": false
+              "WebAuthn.addCredential": false
             }
           }
         },
