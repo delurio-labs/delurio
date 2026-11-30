@@ -2077,6 +2077,86 @@
           "$ref": "#/$defs/command",
           "description": "A command and its arguments, as a list, run with no shell."
         },
+        "addPasskey": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rpId": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\s/:]+$",
+              "description": "The relying party id the passkey is for: a domain (the page's own, or one it ends with), never an address with a scheme or a path.",
+              "examples": [
+                "id.example.test",
+                "{rp}"
+              ]
+            },
+            "credentialId": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:[A-Za-z0-9_-]+|.*\\{[^{}]+\\}.*)$",
+              "description": "The credential's id, base64url (RFC 4648 §5, without padding), as the app's server keeps it.",
+              "examples": [
+                "{passkeys.owner.id}"
+              ]
+            },
+            "privateKey": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:[A-Za-z0-9_-]+|.*\\{[^{}]+\\}.*)$",
+              "description": "Its private key: an ECDSA P-256 key in PKCS #8, base64url. A report never shows it.",
+              "examples": [
+                "{passkeys.owner.key}"
+              ]
+            },
+            "userHandle": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?:[A-Za-z0-9_-]{1,86}|.*\\{[^{}]+\\}.*)$",
+              "description": "The user handle it is kept for (WebAuthn's user.id), base64url, at most 64 bytes. A resident passkey has one.",
+              "examples": [
+                "{passkeys.owner.user}"
+              ]
+            },
+            "resident": {
+              "type": "boolean",
+              "description": "true, the default: a discoverable credential, found with no user named. false: one the app names (allowCredentials), as a security key's is."
+            },
+            "signCount": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The signature counter it starts from. Left out, it has none, and every assertion gives 0, as a synced passkey does."
+            }
+          },
+          "required": [
+            "rpId",
+            "credentialId",
+            "privateKey"
+          ],
+          "description": "Gives the browser it is done in a passkey, in a virtual authenticator the replay adds to it the first time: a sign-in by passkey (WebAuthn) then gets it with no prompt. The app's server already holds its public key, such as one the scenario's setup registered. A browser with no virtual authenticator fails the walk at this action (SPEC.md §7).",
+          "allOf": [
+            {
+              "$comment": "a resident passkey has a user handle, as WebAuthn keeps one for every discoverable credential",
+              "if": {
+                "not": {
+                  "required": [
+                    "resident"
+                  ],
+                  "properties": {
+                    "resident": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "userHandle"
+                ]
+              }
+            }
+          ]
+        },
         "expect": {
           "type": [
             "string",
@@ -2093,7 +2173,7 @@
           "description": "On a click, a fill or an attach: one the app may not ask for, such as a notice shown on some visits only. Once the page is still, its element is looked for once: where it is not there, the action is passed over, and the step's report says so. Proposed on 23 Nov 2026."
         }
       },
-      "description": "One thing the replay does: one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize and run, which may carry `as`; a click, a fill or an attach may be optional.",
+      "description": "One thing the replay does: one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run and addPasskey, which may carry `as`; a click, a fill or an attach may be optional.",
       "anyOf": [
         {
           "required": [
@@ -2154,9 +2234,14 @@
           "required": [
             "run"
           ]
+        },
+        {
+          "required": [
+            "addPasskey"
+          ]
         }
       ],
-      "$comment": "an action is one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run",
+      "$comment": "an action is one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run, addPasskey",
       "allOf": [
         {
           "$comment": "an action does one thing: give each its own item",
@@ -2177,7 +2262,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2199,7 +2285,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2220,7 +2307,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2240,7 +2328,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2259,7 +2348,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2277,7 +2367,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2294,7 +2385,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2310,7 +2402,8 @@
               "waitResponse": false,
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2325,7 +2418,8 @@
             "properties": {
               "download": false,
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2339,7 +2433,8 @@
           "then": {
             "properties": {
               "resize": false,
-              "run": false
+              "run": false,
+              "addPasskey": false
             }
           }
         },
@@ -2352,7 +2447,21 @@
           },
           "then": {
             "properties": {
-              "run": false
+              "run": false,
+              "addPasskey": false
+            }
+          }
+        },
+        {
+          "$comment": "an action does one thing: give each its own item",
+          "if": {
+            "required": [
+              "run"
+            ]
+          },
+          "then": {
+            "properties": {
+              "addPasskey": false
             }
           }
         },
