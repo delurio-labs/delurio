@@ -141,6 +141,36 @@ session: { check: { open: "{app}/", find: { role: main } } }
     }
 }
 
+// a scenario's then gives an effect a list of entries, read in order, or one entry that holds every time (SPEC.md §7)
+#[test]
+fn a_scenario_s_then_is_a_list_of_entries_or_one_entry() {
+    let binding =
+        |then: &str| format!("kind: binding\nflow: demo.team\nscenarios:\n  s:\n    open: /\n    then: {then}\n");
+    let good = findings_of(
+        "then-good",
+        &[
+            ("binding.yaml", &binding("{ next: [ { lastStep: false }, { lastStep: true } ] }")),
+            ("binding.every.yaml", &binding("{ dialogOpens: { movingOff: false, signInSaved: false } }")),
+            ("binding.both.yaml", &binding("{ next: [ { lastStep: true } ], dialogOpens: { movingOff: false } }")),
+        ],
+    );
+    for (file, said) in good {
+        assert_eq!(said, Vec::<String>::new(), "{file}");
+    }
+    let bad = findings_of(
+        "then-bad",
+        &[
+            ("binding.yaml", &binding("{ next: [] }")),
+            ("binding.empty.yaml", &binding("{ dialogOpens: {} }")),
+            ("binding.word.yaml", &binding("{ dialogOpens: open }")),
+            ("binding.deep.yaml", &binding("{ dialogOpens: { movingOff: [false] } }")),
+        ],
+    );
+    for (file, said) in &bad {
+        assert_eq!(said.len(), 1, "{file}: {said:?}");
+    }
+}
+
 // a binding's commands get 180 s each unless `commands.timeout` says otherwise: more than 0 and at most 1800 s, so a
 // time written in milliseconds (180000) is refused rather than read as two days
 #[test]
@@ -196,7 +226,7 @@ scenarios:
     open: "{app}/team"
     setup: [{ click: { role: button, name: Reset } }]
   member: { given: { role: member } }
-  next: { open: "{app}/", then: { next: { lastStep: true } } }
+  next: { open: "{app}/", then: { next: lastStep } }
 events:
   NAVIGATE:
     - { goto: "{app}/x", click: { role: link, name: Away } }
@@ -231,7 +261,7 @@ mask: [secret, credential, credential]
             r#"31:13 pageErrors: must be "fail" or "report""#,
             r#"8:13 scenarios.owner.setup.0: "run" is missing (only commands run here: there is no page)"#,
             r#"9:11 scenarios.member: "open" is missing"#,
-            r#"10:41 scenarios.next.then.next: must be a list"#,
+            r#"10:41 scenarios.next.then.next: must be a list or an object"#,
             r#"13:33 events.NAVIGATE.0.click: is not allowed here (an action does one thing: give each its own item)"#,
             r#"14:7 events.NAVIGATE.1: "run" is missing (expect goes with run)"#,
             concat!(

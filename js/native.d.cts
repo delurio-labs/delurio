@@ -316,6 +316,21 @@ export declare function stepsTo(m: NativeModel, ex: NativeExploration, index: nu
 /** the warnings the YAML reader met since the last call (the library hands each to `process.emitWarning`), as JSON */
 export declare function takeYamlWarnings(): string
 
+/** `thenEntries(then, effect)`: every entry a scenario's `then` gives an effect, as JSON */
+export declare function thenEntriesOf(then: string | undefined | null, effect: string): string
+
+/**
+ * `thenEntry(then, effect, before)`: the entry of a scenario's `then` for the time a walk applies `effect` after
+ * `before` times, as JSON, or null (SPEC.md §7)
+ */
+export declare function thenEntryOf(then: string | undefined | null, effect: string, before: number): string
+
+/**
+ * `thenProblems(g, then)`: what a scenario's `then` names that the graph's flow does not have, as JSON
+ * (`[{ path, message }]`, SPEC.md §7)
+ */
+export declare function thenProblemsOf(g: NativeGraph, then: string): string
+
 /** `titleOf(flow, state)` */
 export declare function titleOfState(flow: NativeValue, state: string): string
 

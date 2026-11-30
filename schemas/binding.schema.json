@@ -416,7 +416,7 @@
               },
               "then": {
                 "type": "object",
-                "description": "How the steps that leave a variable to chance (havoc) come out on this scenario's walks, by the effect: a list read in order, one entry each time the walk takes a transition that applies the effect, each entry a value for some of the variables the effect's havoc lists. A variable an entry leaves out, and every variable once the list has run out, keeps its value. Proposed on 23 Nov 2026.",
+                "description": "How the steps that leave a variable to chance (havoc) come out on this scenario's walks, by the effect: a list read in order, one entry each time the walk takes a transition that applies the effect, or one entry, a map in place of the list, that holds every time it does, however often. Each entry gives a value to some of the variables the effect's havoc lists. A variable an entry leaves out, and every variable once a list has run out, keeps its value (SPEC.md §7).",
                 "examples": [
                   {
                     "next": [
@@ -427,13 +427,23 @@
                         "lastStep": true
                       }
                     ]
+                  },
+                  {
+                    "dialogOpens": {
+                      "movingOff": false,
+                      "signInSaved": false
+                    }
                   }
                 ],
                 "propertyNames": {
                   "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
                 },
                 "additionalProperties": {
-                  "type": "array",
+                  "type": [
+                    "array",
+                    "object"
+                  ],
+                  "description": "A list of entries, read in order, one each time a walked transition applies the effect; or one entry, which holds every time it does.",
                   "minItems": 1,
                   "items": {
                     "type": "object",
@@ -446,6 +456,15 @@
                         "null"
                       ]
                     }
+                  },
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
                   }
                 }
               },

@@ -32,6 +32,7 @@ pub mod schemas;
 pub mod screen_only;
 pub mod starts;
 pub mod story;
+pub mod then;
 pub mod tutorial_check;
 pub mod ui_check;
 pub mod wireframe;

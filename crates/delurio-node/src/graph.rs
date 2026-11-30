@@ -126,6 +126,43 @@ pub fn catalog_words_of(g: &NativeGraph, key: String, values: String, locale: Op
     json(&out)
 }
 
+/// `thenEntry(then, effect, before)`: the entry of a scenario's `then` for the time a walk applies `effect` after
+/// `before` times, as JSON, or null (SPEC.md §7)
+#[napi]
+pub fn then_entry_of(then: Option<String>, effect: String, before: u32) -> Result<String> {
+    let then = parse_opt(then)?;
+    let entry = delurio_core::then::then_entry(then.as_ref(), &effect, before as usize);
+    json(&entry.map_or(Value::Null, |o| Value::Object(o.clone())))
+}
+
+/// `thenEntries(then, effect)`: every entry a scenario's `then` gives an effect, as JSON
+#[napi]
+pub fn then_entries_of(then: Option<String>, effect: String) -> Result<String> {
+    let then = parse_opt(then)?;
+    let out: Vec<Value> = delurio_core::then::then_entries(then.as_ref(), &effect)
+        .into_iter()
+        .map(|o| Value::Object(o.clone()))
+        .collect();
+    json(&out)
+}
+
+/// `thenProblems(g, then)`: what a scenario's `then` names that the graph's flow does not have, as JSON
+/// (`[{ path, message }]`, SPEC.md §7)
+#[napi]
+pub fn then_problems_of(g: &NativeGraph, then: String) -> Result<String> {
+    let then = parse(&then)?;
+    let out: Vec<Value> = delurio_core::then::then_problems(g.g.flow(), &then)
+        .into_iter()
+        .map(|p| {
+            let mut o = Object::new();
+            o.insert("path", Value::Array(p.path.iter().map(|s| Value::from(s.as_str())).collect()));
+            o.insert("message", Value::from(p.message.as_str()));
+            Value::Object(o)
+        })
+        .collect();
+    json(&out)
+}
+
 /// `shownIn(n, state)`
 #[napi]
 pub fn shown_in_state(node: String, state: String) -> Result<bool> {
