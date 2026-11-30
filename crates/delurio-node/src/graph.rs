@@ -24,7 +24,9 @@ impl NativeGraph {
         let v = parse(&text)?;
         let field = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
         let dir = v.get("dir").map(js::to_js_string).unwrap_or_default();
-        Ok(NativeGraph { g: Graph { dir, flow: field("flow"), ui: field("ui"), catalog: field("catalog") } })
+        // the catalog's locale, where a caller lent the graph another one's catalog (`{ ...g, catalog, locale }`)
+        let locale = v.get("locale").and_then(Value::as_str).map(str::to_string);
+        Ok(NativeGraph { g: Graph { dir, flow: field("flow"), ui: field("ui"), catalog: field("catalog"), locale } })
     }
 
     /// the graph as the object `load` gave
@@ -35,6 +37,9 @@ impl NativeGraph {
         o.insert("flow", self.g.flow.clone());
         o.insert("ui", self.g.ui.clone());
         o.insert("catalog", self.g.catalog.clone());
+        if let Some(l) = &self.g.locale {
+            o.insert("locale", Value::from(l.as_str()));
+        }
         json(&Value::Object(o))
     }
 }
@@ -97,6 +102,28 @@ pub fn masked_nodes_of(g: &NativeGraph, mask: Vec<String>) -> Vec<String> {
     let domain = delurio_core::changes::flow_domain(&g.g, None);
     let mask: Vec<&str> = mask.iter().map(String::as_str).collect();
     delurio_core::holds::masked_nodes(&g.g, domain.as_ref(), &mask)
+}
+
+/// `catalogWords(g, key, values, locale)`: what a key's message shows with the values a walk has, as JSON:
+/// `{ "text": .. }`, `{ "pattern": .. }` (a JavaScript regular expression's source), or null where the catalog has no
+/// such message (SPEC.md §4, Catalog)
+#[napi]
+pub fn catalog_words_of(g: &NativeGraph, key: String, values: String, locale: Option<String>) -> Result<String> {
+    let values = parse(&values)?;
+    let empty = Object::new();
+    let values = values.as_object().unwrap_or(&empty);
+    let out = match delurio_core::message::catalog_words(&g.g, &key, values, locale.as_deref()) {
+        None => Value::Null,
+        Some(w) => {
+            let mut o = Object::new();
+            match w {
+                delurio_core::message::Words::Text(t) => o.insert("text", Value::from(t.as_str())),
+                delurio_core::message::Words::Pattern(p) => o.insert("pattern", Value::from(p.as_str())),
+            };
+            Value::Object(o)
+        }
+    };
+    json(&out)
 }
 
 /// `shownIn(n, state)`

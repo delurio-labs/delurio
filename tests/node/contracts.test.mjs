@@ -399,3 +399,33 @@ test('renderStageScreen reads checked over the context it is given, for each sam
   const { expected } = wireframe.renderCheckScreens(g, null, () => {});
   assert.deepEqual(expected.filter((e) => e.id === 'colour' && e.state === 'editing').map((e) => [e.index, e.name]), [[0, 'Yellow'], [1, 'Blue']]);
 });
+
+test('catalogWords and nodeTexts read a catalog message as ICU MessageFormat, a plural by its language', () => {
+  const dir = copy('examples/notes/edit');
+  edit(join(dir, 'ui.yaml'), 'samples: { body: "Milk, eggs, bread" }', 'samples: { body: "Milk, eggs, bread", count: "1" }');
+  edit(join(dir, 'ui.yaml'), '  bodyField:\n', '  words:\n    type: text\n    component: Text\n    text: { key: Edit.words, params: { count: note.words } }\n    in: [editing, saving, saved]\n  bodyField:\n');
+  const words = JSON.parse(readFileSync(join(dir, 'catalog/en.json'), 'utf8'));
+  const plural = '{project} {count, plural, one {# finding} other {# findings}}';
+  writeFileSync(join(dir, 'catalog/en.json'), JSON.stringify({ ...words, 'Edit.words': '{count, plural, one {# word} other {# words}}', 'Edit.findings': plural, 'Edit.old': 'Use { navigate', 'Edit.role': '{role, select, owner {Owner} other {Member}}' }));
+  const g = graph.load(dir);
+  assert.deepEqual(wireframe.nodeTexts(g, 'words', () => {}), ['1 word']);
+  // a count the walk knows chooses its form; one it does not know is any of them
+  assert.equal(graph.catalogWords(g, 'Edit.findings', { project: 'Shop', count: 1 }), 'Shop 1 finding');
+  assert.equal(graph.catalogWords(g, 'Edit.findings', { project: 'Shop', count: '7' }), 'Shop 7 findings');
+  const any = graph.catalogWords(g, 'Edit.findings', { project: 'Shop (EU)' });
+  assert.ok(any instanceof RegExp);
+  assert.equal(any.source, '^Shop \\(EU\\) (?:.+? finding|.+? findings)$');
+  assert.ok(any.test('Shop (EU) 1 finding') && any.test('Shop (EU) 12 findings') && !any.test('Shop 1 finding'));
+  assert.ok(graph.catalogWords(g, 'Edit.role', {}).test('Member'));
+  assert.equal(graph.catalogWords(g, 'Edit.role', { role: 'owner' }), 'Owner');
+  assert.equal(graph.catalogWords(g, 'Edit.title'), 'Edit the note');
+  assert.equal(graph.catalogWords(g, 'Nope.nope', {}), null);
+  // a message that is not ICU MessageFormat is read as before: its {name}s, and the rest as text
+  assert.equal(graph.catalogWords(g, 'Edit.old', {}), 'Use { navigate');
+  // another locale's catalog lent to the graph reads that language's rules: Turkish's one is any 1, 1.0 too
+  const tr = { ...g, catalog: { ...g.catalog, 'Edit.words': '{count, plural, one {# sözcük} other {# sözcük!}}' }, locale: 'tr' };
+  assert.equal(graph.catalogWords(tr, 'Edit.words', { count: '1.0' }), '1.0 sözcük');
+  assert.equal(graph.catalogWords(g, 'Edit.words', { count: '1.0' }), '1.0 words');
+  assert.equal(graph.catalogWords(g, 'Edit.words', { count: '1.0' }, 'tr'), '1.0 word');
+  assert.throws(() => graph.catalogWords(g, 'Edit.words', ['1']), TypeError);
+});

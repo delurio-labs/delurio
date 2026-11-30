@@ -149,6 +149,8 @@ export interface Graph {
     flow: Flow;
     ui: Ui;
     catalog: Record<string, string>;
+    /** The language of `catalog`, whose plural rules its messages read: left out for the catalog ui.yaml names, whose file is named by its locale; given where a caller lends the graph another locale's catalog. */
+    locale?: string;
 }
 export interface ErrorPlace {
     file: string;
@@ -167,6 +169,13 @@ export declare function titleOf(flow: Flow, state: string): string;
 export declare function shownIn(n: UiNode, state: string): boolean;
 export type Sensitivity = 'credential' | 'personal' | 'internal';
 export declare function maskedNodes(g: Graph, mask?: readonly Sensitivity[]): string[];
+/**
+ * What a catalog key's message shows with the values a walk has (SPEC.md §4, Catalog), read as ICU MessageFormat:
+ * a string where every argument it shows has a value, else a RegExp that each form it may take matches (a value not
+ * given matches any text; a plural or a select whose value is not given, any of its cases); null where the catalog has
+ * no such message. `locale`, whose plural rules it reads, is `g.locale`, else the name of the catalog's file.
+ */
+export declare function catalogWords(g: Graph, key: string, values?: Readonly<Record<string, Scalar>>, locale?: string): string | RegExp | null;
 export interface FocusAfter {
     node: string;
     by: 'returnsFocus' | 'initialFocus' | 'focus';

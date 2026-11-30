@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::graph::{Graph, State, Transition, alternatives, given, humanize, shown_in};
 use crate::js::{self, Object, Value};
+use crate::message;
 use crate::model::Exploration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -139,7 +140,7 @@ pub fn node_line(g: &Graph, name: &str) -> String {
 static PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{([A-Za-z0-9_]+)\}").expect("the placeholder pattern compiles"));
 
-// visible text for a catalog key, with {placeholders} filled from the samples
+// visible text for a catalog key, with its arguments filled from the samples
 pub fn plain(g: &Graph, key: &str) -> String {
     // a message that is no string (the TS crashed on it) is read as its text
     let raw = match given(&g.catalog, key) {
@@ -147,12 +148,14 @@ pub fn plain(g: &Graph, key: &str) -> String {
         Some(other) => js::to_js_string(other),
         None => key.to_string(),
     };
-    PLACEHOLDER
-        .replace_all(&raw, |c: &Captures<'_>| {
-            let p = &c[1];
-            g.ui().sample(p).filter(|v| !v.is_null()).map_or_else(|| p.to_string(), js::to_js_string)
-        })
-        .into_owned()
+    let sample = |p: &str| g.ui().sample(p).filter(|v| !v.is_null()).map(js::to_js_string);
+    // read as ICU MessageFormat (SPEC.md §4, Catalog); one that is not has its {placeholders} filled, as before
+    match message::parse(&raw) {
+        Ok(m) => m.format(&g.catalog_locale(), &sample, &|p| p.to_string()),
+        Err(_) => PLACEHOLDER
+            .replace_all(&raw, |c: &Captures<'_>| sample(&c[1]).unwrap_or_else(|| c[1].to_string()))
+            .into_owned(),
+    }
 }
 
 // the button or link text a person presses to send `event` while in `state`, if there is one

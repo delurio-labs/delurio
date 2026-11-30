@@ -8,7 +8,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+fixed_decimal = "0.7.3"
 icu_collator = "2.4.0"
+icu_locale_core = "2.4.0"
+icu_plurals = "2.4.0"
 indexmap = "2.14.2"
 regex = "1.13.1"
 ryu-js = "1.0.3"
