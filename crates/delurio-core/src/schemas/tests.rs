@@ -257,3 +257,47 @@ mask: [secret, credential, credential]
         ]
     );
 }
+
+// a field kept read-only while its form is sent (SPEC.md §4): only on a field whose role takes aria-readonly, or a
+// native date or time input
+#[test]
+fn a_field_is_read_only_only_where_it_can_be() {
+    let good = r#"schema: delurio-graph/0
+kind: ui
+id: demo.invite
+catalog: catalog/en.json
+nodes:
+  address: { type: field, component: TextField, role: textbox, in: [asking, inviting], readOnlyIn: [inviting] }
+  due: { type: field, native: date, in: [asking, inviting], readOnlyIn: [inviting] }
+  roles: { type: field, component: List, role: radiogroup, in: [asking, inviting], readOnlyIn: [inviting] }
+  send: { type: action, component: Button, role: button, in: [asking, inviting], disabledIn: [inviting], emits: SEND }
+"#;
+    let bad = r#"schema: delurio-graph/0
+kind: ui
+id: demo.invite
+catalog: catalog/en.json
+nodes:
+  send: { type: action, role: button, readOnlyIn: [inviting], emits: SEND }
+  option: { type: field, role: radio, readOnlyIn: [inviting] }
+  upload: { type: field, native: file, readOnlyIn: [inviting] }
+  bare: { type: field, readOnlyIn: [inviting] }
+  flat: { type: field, role: textbox, readOnlyIn: inviting }
+"#;
+    assert_eq!(findings_of("read-only-good", &[("ui.yaml", good)])[0].1, Vec::<String>::new());
+    let found = findings_of("read-only-bad", &[("ui.yaml", bad)]);
+    let because = concat!(
+        "(readOnlyIn is only on a field that can be read-only: one whose role takes aria-readonly (checkbox, ",
+        "columnheader, combobox, grid, gridcell, listbox, radiogroup, rowheader, searchbox, slider, spinbutton, switch, ",
+        "textbox, treegrid), or a native date, time, datetime-local, month or week input)"
+    );
+    assert_eq!(
+        found[0].1,
+        [
+            format!("6:51 nodes.send.readOnlyIn: is not allowed here {because}"),
+            format!("7:51 nodes.option.readOnlyIn: is not allowed here {because}"),
+            format!("8:52 nodes.upload.readOnlyIn: is not allowed here {because}"),
+            format!("9:36 nodes.bare.readOnlyIn: is not allowed here {because}"),
+            "10:51 nodes.flat.readOnlyIn: must be a list".to_string(),
+        ]
+    );
+}

@@ -276,6 +276,10 @@
           "description": "An expression over the flow's context (SPEC.md §3): where it holds, the node is shown but disabled, in any state that shows it, such as a button that waits until a VAT number is typed or a box is ticked. Beside disabledIn, the node is disabled where either says so. A replay compares it in each situation it stops in. A repeat node's may also read its row's place among the rows it draws: repeat.first, repeat.last and repeat.index (from 1), such as the first row's Move up (proposed on 23 Nov 2026).",
           "examples": ["not vatGiven", "not accepted", "repeat.first", "saving or repeat.last"]
         },
+        "readOnlyIn": {
+          "$ref": "#/$defs/states",
+          "description": "On a field that can be read-only: the states where it is shown read-only, such as a field while its form is sent. It keeps its value and can have the focus, and takes no input (HTML readonly, or aria-readonly), unlike a disabled one. A replay compares it in each situation it stops in, by the readonly property of the browser's accessibility tree. A state is in disabledIn or in readOnlyIn, not in both (SPEC.md §4)."
+        },
         "emits": {
           "type": "string",
           "description": "The event the node sends when pressed: an event of the flow, UPPER_SNAKE.",
@@ -353,6 +357,30 @@
           "$comment": "duringStep is only on a node that sends an event: it says where that event is handled",
           "if": { "required": ["duringStep"], "properties": { "duringStep": { "const": true } } },
           "then": { "required": ["emits"] }
+        },
+        {
+          "$comment": "readOnlyIn is only on a field that can be read-only: one whose role takes aria-readonly (checkbox, columnheader, combobox, grid, gridcell, listbox, radiogroup, rowheader, searchbox, slider, spinbutton, switch, textbox, treegrid), or a native date, time, datetime-local, month or week input",
+          "if": {
+            "not": {
+              "required": ["type"],
+              "properties": { "type": { "const": "field" } },
+              "anyOf": [
+                {
+                  "required": ["role"],
+                  "properties": {
+                    "role": {
+                      "enum": [
+                        "checkbox", "columnheader", "combobox", "grid", "gridcell", "listbox", "radiogroup", "rowheader", "searchbox",
+                        "slider", "spinbutton", "switch", "textbox", "treegrid"
+                      ]
+                    }
+                  }
+                },
+                { "required": ["native"], "properties": { "native": { "enum": ["date", "time", "datetime-local", "month", "week"] } } }
+              ]
+            }
+          },
+          "then": { "properties": { "readOnlyIn": false } }
         }
       ]
     },
