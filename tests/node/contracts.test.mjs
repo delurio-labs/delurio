@@ -429,3 +429,21 @@ test('catalogWords and nodeTexts read a catalog message as ICU MessageFormat, a 
   assert.equal(graph.catalogWords(g, 'Edit.words', { count: '1.0' }, 'tr'), '1.0 word');
   assert.throws(() => graph.catalogWords(g, 'Edit.words', ['1']), TypeError);
 });
+
+test('thenEntry, thenEntries and thenProblems read a scenario then as a list in order or one entry every time', () => {
+  const g = graph.load('examples/qauth-authorize');
+  const list = { markFresh: [{ grantCovers: false }, { grantCovers: true }] };
+  const every = { markFresh: { grantCovers: false } };
+  assert.deepEqual([0, 1, 2].map((n) => graph.thenEntry(list, 'markFresh', n)), [{ grantCovers: false }, { grantCovers: true }, null]);
+  assert.deepEqual([0, 1, 5].map((n) => graph.thenEntry(every, 'markFresh', n)), [{ grantCovers: false }, { grantCovers: false }, { grantCovers: false }]);
+  assert.equal(graph.thenEntry(undefined, 'markFresh', 0), null);
+  assert.equal(graph.thenEntry(every, 'other', 0), null);
+  assert.deepEqual(graph.thenEntries(list, 'markFresh').length, 2);
+  assert.deepEqual(graph.thenEntries(every, 'markFresh'), [{ grantCovers: false }]);
+  assert.throws(() => graph.thenEntry(every, 'markFresh', -1), TypeError);
+  assert.deepEqual(graph.thenProblems(g, every), []);
+  assert.deepEqual(
+    graph.thenProblems(g, { markFresh: { grantCovers: 'maybe' }, nope: [{ x: 1 }] }).map((p) => p.path),
+    [['markFresh', 'grantCovers'], ['nope']],
+  );
+});

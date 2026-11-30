@@ -175,6 +175,14 @@ export declare function maskedNodes(g: Graph, mask?: readonly Sensitivity[]): st
  * given matches any text; a plural or a select whose value is not given, any of its cases); null where the catalog has
  * no such message. `locale`, whose plural rules it reads, is `g.locale`, else the name of the catalog's file.
  */
+/** A scenario's `then` (SPEC.md §7): for each effect, a list of entries read in order, or one entry that holds every time. */
+export type ScenarioThen = Record<string, Array<Record<string, Scalar | null>> | Record<string, Scalar | null>>;
+/** The entry of a scenario's `then` for the time a walk applies `effect` after `before` times: a list's next entry, none once it has run out, or the one entry that holds every time. */
+export declare function thenEntry(then: ScenarioThen | undefined | null, effect: string, before: number): Record<string, Scalar | null> | null;
+/** Every entry a scenario's `then` gives an effect, in order. */
+export declare function thenEntries(then: ScenarioThen | undefined | null, effect: string): Array<Record<string, Scalar | null>>;
+/** What a scenario's `then` names that the graph's flow does not have: an effect, a variable the effect's havoc does not list, a value the variable does not have. Its shape is the binding schema's to say. */
+export declare function thenProblems(g: Graph, then: ScenarioThen): Array<{ path: string[]; message: string }>;
 export declare function catalogWords(g: Graph, key: string, values?: Readonly<Record<string, Scalar>>, locale?: string): string | RegExp | null;
 export interface FocusAfter {
     node: string;

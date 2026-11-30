@@ -26,10 +26,11 @@ use crate::model::{Model, check_assertions, explore_folded};
 use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
-use crate::schemas::{SchemaKind, schema_kind_of, validate_file};
+use crate::schemas::{SchemaKind, is_binding_name, schema_kind_of, validate_file};
 use crate::screen_only::screen_only;
 use crate::starts::check_starts;
 use crate::story::steps_by_events;
+use crate::then::then_problems;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
 use crate::ui_check::{EVENT_UNHANDLED, check_events, check_modal_focus, check_ui};
 use crate::wireframe::render_screens;
@@ -155,6 +156,7 @@ const RULES: &[Rule] = &[
     rule("state-no-way-out", "A state that is not an exit has no way out (SPEC.md §2)", E),
     rule("state-unreachable", "No situation the flow starts in reaches the state (SPEC.md §2)", E),
     rule("tutorial-mismatch", "A tutorial no longer matches its flow (SPEC.md §7)", E),
+    rule("binding-then", "A scenario's then names an effect its flow does not have, a variable the effect's havoc does not list, or a value the variable does not have (SPEC.md §7)", E),
     rule("prose-placeholder", "A {name} in the flow's title, a state's title or a transition's say is neither a sample value nor a node, and a tutorial planned from the graph says it as the bare name (SPEC.md §7)", W),
     rule("evidence-unresolved", "A need's evidence names what is not there (SPEC.md §13)", E),
     rule("need-no-evidence", "A need that is not missing names no evidence outside the graph (SPEC.md §13)", E),
@@ -669,6 +671,29 @@ fn check_flow(
             };
             let element = format!("tutorial.yaml#/{}", p.path.join("/"));
             out.push(result("tutorial-mismatch", &tutorial, at, p.message, &id, element));
+        }
+    }
+    // a scenario's then, in each binding beside the flow that binds it, names the flow's effects, the variables their
+    // havoc lists and those variables' values (SPEC.md §7)
+    for name in sorted_names(dir) {
+        if !is_binding_name(&name) {
+            continue;
+        }
+        let file = join2(dir, &name);
+        let Some(text) = read_text(&file) else { continue };
+        let Ok(doc) = read_yaml(&text) else { continue };
+        if doc.get_str("kind") != Some("binding") || doc.get_str("flow").is_none_or(|f| Some(f) != g.flow().id()) {
+            continue;
+        }
+        for (scenario, sc) in doc.get_object("scenarios").into_iter().flat_map(|o| o.iter()) {
+            let Some(then) = sc.get("then") else { continue };
+            for p in then_problems(g.flow(), then) {
+                let mut path = vec!["scenarios".to_string(), scenario.to_string(), "then".to_string()];
+                path.extend(p.path.iter().cloned());
+                let element = format!("{name}#/scenarios/{scenario}/then/{}", p.path.join("/"));
+                let message = format!("scenario {scenario}: {} (SPEC.md §7)", p.message);
+                out.push(result("binding-then", &file, key_at(&text, &path), message, &id, element));
+            }
         }
     }
     // a captured flow is read from code, so every state names the code that makes it true; an exit may leave it out, as

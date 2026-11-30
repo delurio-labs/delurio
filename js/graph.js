@@ -63,6 +63,22 @@ export function catalogWords(g, key, values = {}, locale = undefined) {
   return out.text !== undefined ? out.text : new RegExp(out.pattern);
 }
 
+// A scenario's `then` (SPEC.md §7), as a replay reads it: the entry for the time a walk applies `effect` after it has
+// applied it `before` times (a list's next entry, none once it has run out, or the one entry that holds every time), or
+// null; every entry it gives the effect; and what it names that the graph's flow does not have, each as { path, message }.
+export function thenEntry(then, effect, before) {
+  if (!Number.isInteger(before) || before < 0) throw new TypeError('thenEntry: before is how many times the effect was applied before');
+  return JSON.parse(native.thenEntryOf(then === undefined || then === null ? undefined : json(then), String(effect), before));
+}
+
+export function thenEntries(then, effect) {
+  return JSON.parse(native.thenEntriesOf(then === undefined || then === null ? undefined : json(then), String(effect)));
+}
+
+export function thenProblems(g, then) {
+  return JSON.parse(native.thenProblemsOf(nativeGraph(g), json(then ?? null)));
+}
+
 export function focusAfter(ui, from, to, pressed, gone) {
   if (gone !== undefined && gone !== null && !Array.isArray(gone))
     throw new TypeError('focusAfter: gone is a list of nodes');
