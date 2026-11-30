@@ -9,6 +9,7 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
 use crate::conv::{ReadOut, exister, json, ok, parse, parse_opt, reader};
+use crate::model::{NativeExploration, NativeModel};
 
 /// a graph the addon holds for the JavaScript object it was read into (js/internal.js keeps the pair)
 #[napi]
@@ -175,6 +176,55 @@ pub fn shown_in_state(node: String, state: String) -> Result<bool> {
 pub fn is_dialog_node(node: Option<String>) -> Result<bool> {
     let n = parse_opt(node)?;
     Ok(is_dialog(n.as_ref().filter(|v| v.is_object()).map(UiNode)))
+}
+
+/// `isModal(n)`: a dialog that makes the rest of the page absent while it is shown
+#[napi]
+pub fn is_modal_node(node: Option<String>) -> Result<bool> {
+    let n = parse_opt(node)?;
+    Ok(delurio_core::graph::is_modal(n.as_ref().filter(|v| v.is_object()).map(UiNode)))
+}
+
+/// `modalDialogs(g, m, ex)`: the graph's modal dialogs and the nodes outside them, as JSON `{ dialogs, outside }`
+/// (SPEC.md §4): over the situations of `ex` where it is given, else over every situation the flow reaches, walked as
+/// `check` walks it
+#[napi]
+pub fn modal_dialogs_of(g: &NativeGraph, m: &NativeModel, ex: Option<&NativeExploration>) -> Result<String> {
+    let modal = match ex {
+        Some(ex) => delurio_core::modal::Modal::new(&g.g, &m.m, &ex.ex),
+        None => ok(delurio_core::modal::Modal::of_flow(&g.g, &m.m))?,
+    };
+    let mut o = Object::new();
+    let list = |xs: Vec<&str>| Value::Array(xs.into_iter().map(Value::from).collect());
+    o.insert("dialogs", list(modal.dialogs()));
+    o.insert("outside", list(modal.outside_nodes()));
+    json(&Value::Object(o))
+}
+
+/// `modalAbsent(g, m, modal, state, ctx)`: the first modal dialog a situation shows and the nodes of `outside` it
+/// makes absent there, those the state shows by their `in` and `unless`, as JSON `{ dialog, absent }`; null where the
+/// situation shows no modal dialog
+#[napi]
+pub fn modal_absent_of(
+    g: &NativeGraph,
+    m: &NativeModel,
+    outside: Vec<String>,
+    state: String,
+    ctx: Uint16Array,
+) -> Result<String> {
+    let ex = delurio_core::model::Exploration::default();
+    let modal = delurio_core::modal::Modal::new(&g.g, &m.m, &ex);
+    let Some(dialog) = modal.shown_modal(&state, &ctx) else { return json(&Value::Null) };
+    let ui = g.g.ui();
+    let absent: Vec<Value> = outside
+        .iter()
+        .filter(|id| ui.node(id).is_some_and(|n| shown_in(n, &state)))
+        .map(|id| Value::from(id.as_str()))
+        .collect();
+    let mut o = Object::new();
+    o.insert("dialog", Value::from(dialog));
+    o.insert("absent", Value::Array(absent));
+    json(&Value::Object(o))
 }
 
 /// `focusAfter(ui, from, to, pressed, gone)`, as JSON (null when nothing has the focus)

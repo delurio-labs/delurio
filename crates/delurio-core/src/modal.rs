@@ -7,9 +7,12 @@
 
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
+
 use crate::error::Result;
 use crate::graph::{Graph, UiNode, is_modal, shown_in};
-use crate::model::{Exploration, Model};
+use crate::model::{Exploration, Model, explore_folded};
+use crate::screen_only::{reads_of, screen_only};
 
 /// a node's `when` made ready over the context, or None when it has none
 type Test<'a> = Option<Box<dyn Fn(&str, &[u16]) -> Result<bool> + 'a>>;
@@ -87,6 +90,53 @@ impl<'a> Modal<'a> {
             });
         }
         modal
+    }
+
+    /// The modal dialogs of a graph and the nodes outside them over every situation the flow reaches, found as `check`
+    /// walks the flow: once for the variables only its screens read (`screen_only`, SPEC.md §2), and, for a node not
+    /// found outside whose `when` reads one of them, again with those it reads kept apart, so that a node that only
+    /// some value of them shows with no modal dialog shown is found outside too. The same as `Modal::new` over every
+    /// situation (`explore`), which the tests hold, at the cost of the walk `check` makes.
+    pub fn of_flow(g: &'a Graph, m: &'a Model) -> Result<Modal<'a>> {
+        let fold = screen_only(g, m, None);
+        let ex = explore_folded(m, None, None, &fold)?;
+        let mut modal = Modal::new(g, m, &ex);
+        if modal.modals.is_empty() || fold.is_empty() {
+            return Ok(modal);
+        }
+        // the nodes not found outside whose `when` reads a folded variable, by the folded variables they read
+        let mut by_reads: IndexMap<Vec<usize>, Vec<usize>> = IndexMap::new();
+        for (k, (_, n, _)) in modal.nodes.iter().enumerate() {
+            if modal.modals.contains(&k) || modal.outside[k] {
+                continue;
+            }
+            let Some(when) = n.when() else { continue };
+            let read: Vec<usize> =
+                reads_of(g.flow(), m, when).unwrap_or_default().into_iter().filter(|i| fold.contains(i)).collect();
+            if !read.is_empty() {
+                by_reads.entry(read).or_default().push(k);
+            }
+        }
+        for (read, ks) in by_reads {
+            let kept: Vec<usize> = fold.iter().copied().filter(|i| !read.contains(i)).collect();
+            let apart = explore_folded(m, None, None, &kept)?;
+            let other = Modal::new(g, m, &apart);
+            for k in ks {
+                modal.outside[k] |= other.outside[k];
+            }
+        }
+        Ok(modal)
+    }
+
+    /// the modal dialogs, in the order of ui.yaml
+    pub fn dialogs(&self) -> Vec<&'a str> {
+        self.modals.iter().map(|&k| self.nodes[k].0).collect()
+    }
+
+    /// the nodes outside the modal dialogs, in the order of ui.yaml: each that some situation shows with no modal
+    /// dialog shown
+    pub fn outside_nodes(&self) -> Vec<&'a str> {
+        (0..self.nodes.len()).filter(|&k| self.outside[k]).map(|k| self.nodes[k].0).collect()
     }
 
     /// whether the node at `k` is shown in a situation: its state is in its `in` and not in its `unless`, and its

@@ -2,7 +2,7 @@
 // the readers of its parts. The checker is the Rust one (crates/delurio-core/src/graph.rs), run in the addon.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GraphError, Trap, call, json, native, nativeGraph, nativeValue, placed, rememberGraph, warnings } from './internal.js';
+import { GraphError, Trap, call, encode, json, native, nativeExploration, nativeGraph, nativeModel, nativeValue, placed, rememberGraph, warnings } from './internal.js';
 
 export { GraphError, placed };
 
@@ -77,6 +77,26 @@ export function thenEntries(then, effect) {
 
 export function thenProblems(g, then) {
   return JSON.parse(native.thenProblemsOf(nativeGraph(g), json(then ?? null)));
+}
+
+// a dialog that makes the rest of the page absent while it is shown: every dialog but one that says `modal: false`
+export const isModal = (n) => native.isModalNode(n === undefined ? undefined : JSON.stringify(n));
+
+// The modal dialogs of a graph and the nodes outside them (SPEC.md §4, A modal dialog): `dialogs`, in the order of
+// ui.yaml, and `outside`, each node that some situation shows with no modal dialog shown. Read over the situations of
+// `ex`, an exploration of `m` that explore() gave, where it is given; else over every situation the flow reaches, as
+// `check` reads it.
+export function modalDialogs(g, m, ex) {
+  const nx = ex === undefined || ex === null ? undefined : nativeExploration(ex);
+  return JSON.parse(call(null, () => native.modalDialogsOf(nativeGraph(g), nativeModel(m), nx)));
+}
+
+// The modal dialog a situation shows, the first in ui.yaml, and the nodes it makes absent there: those of
+// `modal.outside` (modalDialogs) that the state shows by their `in` and `unless`, read as if the state were not in
+// their `in`. Null where the situation shows no modal dialog.
+export function modalAbsent(g, m, modal, state, ctx) {
+  const outside = [...(modal?.outside ?? [])].map(String);
+  return JSON.parse(call(null, () => native.modalAbsentOf(nativeGraph(g), nativeModel(m), outside, String(state), encode(m, ctx))));
 }
 
 export function focusAfter(ui, from, to, pressed, gone) {

@@ -26,6 +26,14 @@ use crate::graph::{Flow, Graph, Transition, alternatives, is_dialog};
 use crate::js::{self, Value};
 use crate::model::Model;
 
+/// The places in the model's contexts of the variables an expression reads, through the named guards it names; None
+/// when it, or a guard it names, does not parse.
+pub fn reads_of(flow: Flow<'_>, m: &Model, src: &str) -> Option<Vec<usize>> {
+    let vars: HashSet<&str> = m.vars.iter().map(String::as_str).collect();
+    let names = reads(flow, src, &vars, &mut Vec::new())?;
+    Some(m.vars.iter().enumerate().filter(|(_, v)| names.contains(v.as_str())).map(|(i, _)| i).collect())
+}
+
 /// the variables an expression reads, through the named guards it names; None when it, or a guard it names, does not
 /// parse
 fn reads(flow: Flow<'_>, src: &str, vars: &HashSet<&str>, seen: &mut Vec<String>) -> Option<HashSet<String>> {

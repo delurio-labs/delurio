@@ -12,7 +12,8 @@ use std::time::Instant;
 
 use delurio_core::check::{check_flow_folder, graph_dirs};
 use delurio_core::graph::load;
-use delurio_core::model::Model;
+use delurio_core::modal::Modal;
+use delurio_core::model::{Model, explore};
 use delurio_core::screen_only::screen_only;
 
 /// the variables a folder's flow folds, by name
@@ -23,11 +24,25 @@ fn folded(dir: &str) -> Vec<String> {
     screen_only(&g, &m, tutorial.as_deref()).into_iter().map(|i| m.vars[i].clone()).collect()
 }
 
-/// the findings of a folder folded and whole, each as its text, which must be the same, notes and all
-fn same(dir: &str) {
-    let folded = format!("{:#?}", check_flow_folder(dir, true));
+/// the findings of a folder folded and whole, each as its text, which must be the same, notes and all; and the modal
+/// dialogs and the nodes outside them, as `Modal::of_flow` finds them with the walk folded, the same as over every
+/// situation. Whether the graph has a modal dialog with a node outside it that a folded variable decides.
+fn same(dir: &str) -> bool {
+    let found = format!("{:#?}", check_flow_folder(dir, true));
     let whole = format!("{:#?}", check_flow_folder(dir, false));
-    assert_eq!(folded, whole, "{dir}: the findings folded and whole");
+    assert_eq!(found, whole, "{dir}: the findings folded and whole");
+    let Ok(g) = load(dir) else { return false };
+    let m = Model::new(g.flow.clone());
+    let Ok(ex) = explore(&m, None, None) else { return false };
+    let every = Modal::new(&g, &m, &ex);
+    let Ok(walked) = Modal::of_flow(&g, &m) else { panic!("{dir}: the flow explores whole, and so folded") };
+    assert_eq!(walked.dialogs(), every.dialogs(), "{dir}: the modal dialogs");
+    assert_eq!(walked.outside_nodes(), every.outside_nodes(), "{dir}: the nodes outside them");
+    let vars = folded(dir);
+    !every.dialogs().is_empty()
+        && every.outside_nodes().iter().any(|id| {
+            g.ui().node(id).and_then(|n| n.when()).is_some_and(|w| vars.iter().any(|v| w.contains(v.as_str())))
+        })
 }
 
 fn examples() -> String {
@@ -249,12 +264,14 @@ fn write_made(dir: &Path, seed: u64) {
 fn flows_made_at_random_are_judged_the_same_folded() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fold");
     let _ = std::fs::remove_dir_all(&root);
-    let (mut loaded, mut with_fold, mut findings) = (0, 0, 0);
+    let (mut loaded, mut with_fold, mut findings, mut modal) = (0, 0, 0, 0);
     for seed in 0..400u64 {
         let dir = root.join(format!("made-{seed}"));
         write_made(&dir, seed);
         let d = dir.to_string_lossy().to_string();
-        same(&d);
+        if same(&d) {
+            modal += 1;
+        }
         if let Ok(found) = check_flow_folder(&d, true) {
             loaded += 1;
             findings += found.len();
@@ -263,7 +280,10 @@ fn flows_made_at_random_are_judged_the_same_folded() {
             }
         }
     }
-    eprintln!("400 flows: {loaded} loaded, {with_fold} with a variable folded, {findings} findings");
+    eprintln!(
+        "400 flows: {loaded} loaded, {with_fold} with a variable folded, {findings} findings, {modal} with a node outside a modal dialog that a folded variable shows"
+    );
+    assert!(modal > 10, "{modal} flows with a node outside a modal dialog that a folded variable shows");
     // the dice make most of them load, most of those fold something, and some do not
     assert!(loaded > 300, "{loaded} loaded");
     assert!(with_fold > 150 && with_fold < loaded, "{with_fold} of {loaded} fold");
