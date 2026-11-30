@@ -286,6 +286,10 @@
           "pattern": "^[A-Z][A-Z0-9_]*$"
         },
         "initialFocus": { "$ref": "#/$defs/nodeRef", "description": "On a page: the node that has focus when it opens, at the flow's start or when a transition shows it." },
+        "modal": {
+          "type": "boolean",
+          "description": "On a dialog (a page whose role is dialog or alertdialog): whether it is modal, true unless it says false. Where a modal dialog is shown, the nodes outside it are read as absent, as if the state were not in their `in`: the rest of the page is inert (HTML showModal, aria-modal). false: a dialog that leaves the page as it is, such as a guide's box beside the element it points to (SPEC.md §4)."
+        },
         "repeat": { "type": "string", "description": "The node is drawn once per item of this data: once per row when the samples give its rows (`samples.<data>`), else once. Its params may read the item's fields as `row.<field>`, and so may its `checked`. Adjacent nodes with the same repeat are drawn side by side, one row per item.", "examples": ["request.scopes"] },
         "frame": {
           "description": "For a page: whether it may be framed; `never` (served with CSP frame-ancestors 'none').",
@@ -381,6 +385,11 @@
             }
           },
           "then": { "properties": { "readOnlyIn": false } }
+        },
+        {
+          "$comment": "modal is only on a dialog: a page whose role is dialog or alertdialog",
+          "if": { "not": { "required": ["type", "role"], "properties": { "type": { "const": "page" }, "role": { "enum": ["dialog", "alertdialog"] } } } },
+          "then": { "properties": { "modal": false } }
         }
       ]
     },

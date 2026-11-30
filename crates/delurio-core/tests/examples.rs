@@ -123,6 +123,14 @@ fn a_tutorial_that_no_longer_matches_its_flow_stops_at_its_step() {
         tutorial_after("ui.yaml", "    disabledIn: [saving]", "    disabledIn: [editing, saving]"),
         one(&["steps", "3", "press"], "step 4: press save, which is disabled in editing")
     );
+    // a modal dialog shown on the editing page makes the page's Save absent there (SPEC.md §4)
+    assert_eq!(
+        tutorial_after("ui.yaml", "    in: [discarding]", "    in: [discarding, editing]"),
+        one(
+            &["steps", "3", "press"],
+            "step 4: press save, which the modal dialog discardDialog makes absent in editing"
+        )
+    );
     // a read-only node takes no input (SPEC.md §4)
     assert_eq!(
         tutorial_after("ui.yaml", "    emits: SAVE", "    emits: SAVE\n    readOnlyIn: [editing]"),

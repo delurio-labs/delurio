@@ -16,6 +16,7 @@ use crate::edges::{NodeKind, kind_of};
 use crate::error::{Error, Result};
 use crate::graph::{Graph, alternatives, given, row_field, shown_in};
 use crate::js::{self, Object, Value};
+use crate::modal::Modal;
 use crate::model::{Ctx, Exploration, Model, Scalar, Step};
 use crate::yaml::read_yaml;
 
@@ -414,7 +415,7 @@ pub fn check_tutorial(g: &Graph, m: &Model, ex: &Exploration, text: &str) -> Res
         return Ok(out);
     }
 
-    let replay = Replay { g, m, ex, then: Vec::new() };
+    let replay = Replay { g, m, ex, modal: Modal::new(g, m, ex), then: Vec::new() };
     let done = if diagram { replay.diagram(steps, scenario) } else { replay.screens(steps, scenario) };
     match done {
         Ok(()) => Ok(Vec::new()),
@@ -461,6 +462,8 @@ struct Replay<'a> {
     g: &'a Graph,
     m: &'a Model,
     ex: &'a Exploration,
+    /// the modal dialogs, which make the nodes outside them absent where they are shown (SPEC.md §4)
+    modal: Modal<'a>,
     /// the step's `then`: the variables' positions (None for a name that is not one) and the values
     then: Vec<(Option<usize>, Value)>,
 }
@@ -848,6 +851,13 @@ impl Replay<'_> {
                 // a read-only field keeps its value and its focus, and takes no input (SPEC.md §4)
                 if n.is_some_and(|n| n.read_only_in().contains(&&*cur.state)) {
                     return stop(where_, format!("{step}: press {press}, which is read-only in {}", cur.state));
+                }
+                // a modal dialog makes the nodes outside it absent (SPEC.md §4)
+                if let Some(dialog) = self.modal.behind(press, &cur.state, &cur.ctx) {
+                    return stop(
+                        where_,
+                        format!("{step}: press {press}, which the modal dialog {dialog} makes absent in {}", cur.state),
+                    );
                 }
                 let Some(emits) = n.and_then(|n| n.get("emits")) else {
                     return stop(where_, format!("{step}: press {press}, which sends no event"));
