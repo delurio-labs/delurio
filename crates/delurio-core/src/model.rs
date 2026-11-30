@@ -1529,38 +1529,49 @@ struct Keyer {
     layout: Rc<Layout>,
     /// for each variable, the first code with the same text as each code; None when every code's text is its own
     classes: Option<Vec<Vec<u16>>>,
+    /// the variables the key leaves out (`explore_folded`): their places in a context
+    fold: Rc<[usize]>,
     seen: Seen,
     /// the key being made, and a context made of classes
     key: Vec<u64>,
     back: Vec<u16>,
 }
 
-/// the key of a pair into `out`; `back` is room for its context of classes
+/// the key of a pair into `out`; `back` is room for its context of classes. A variable of `fold` is left out of it:
+/// its code is read as 0, whatever it is.
 fn key_of(
     layout: &Layout,
     classes: &Option<Vec<Vec<u16>>>,
+    fold: &[usize],
     at: u32,
     ctx: &[u16],
     out: &mut Vec<u64>,
     back: &mut Vec<u16>,
 ) {
     out.clear();
+    if classes.is_none() && fold.is_empty() {
+        layout.pack(at, ctx, out);
+        return;
+    }
+    back.clear();
     match classes {
-        None => layout.pack(at, ctx, out),
-        Some(classes) => {
-            back.clear();
-            back.extend(
-                ctx.iter()
-                    .enumerate()
-                    .map(|(i, &c)| classes.get(i).and_then(|cl| cl.get(c as usize)).copied().unwrap_or(c)),
-            );
-            layout.pack(at, back, out);
+        None => back.extend_from_slice(ctx),
+        Some(classes) => back.extend(
+            ctx.iter()
+                .enumerate()
+                .map(|(i, &c)| classes.get(i).and_then(|cl| cl.get(c as usize)).copied().unwrap_or(c)),
+        ),
+    }
+    for &i in fold {
+        if let Some(c) = back.get_mut(i) {
+            *c = 0;
         }
     }
+    layout.pack(at, back, out);
 }
 
 impl Keyer {
-    fn new(m: &Model, layout: Rc<Layout>, counts: &[usize]) -> Keyer {
+    fn new(m: &Model, layout: Rc<Layout>, counts: &[usize], fold: Rc<[usize]>) -> Keyer {
         let names = m.state_names.get(..m.n_states).unwrap_or(&[]);
         let ambiguous = names.iter().any(|s| s.contains('|'))
             || m.domains.iter().any(|values| values.iter().any(|v| v.written().contains(',')));
@@ -1586,17 +1597,28 @@ impl Keyer {
         } else {
             Seen::Many(PairSet { slots: vec![0; 1 << 10], len: 0 })
         };
-        Keyer { layout, classes: if trivial { None } else { Some(classes) }, seen, key: Vec::new(), back: Vec::new() }
+        let classes = if trivial { None } else { Some(classes) };
+        Keyer { layout, classes, fold, seen, key: Vec::new(), back: Vec::new() }
     }
 
     /// whether the pair is new, kept as seen when it is; `packed` holds the pairs so far, and the pair is the next
     fn add(&mut self, m: &Model, packed: &[u64], at: u32, ctx: &[u16]) -> bool {
-        let Keyer { layout, classes, seen, key, back } = self;
+        let Keyer { layout, classes, fold, seen, key, back } = self;
         if let Seen::Text(seen) = seen {
             let name = layout.names.get(at as usize).map_or("", |s| s);
-            return seen.insert(format!("{name}|{}", m.joined(ctx)));
+            if fold.is_empty() {
+                return seen.insert(format!("{name}|{}", m.joined(ctx)));
+            }
+            back.clear();
+            back.extend_from_slice(ctx);
+            for &i in fold.iter() {
+                if let Some(c) = back.get_mut(i) {
+                    *c = 0;
+                }
+            }
+            return seen.insert(format!("{name}|{}", m.joined(back)));
         }
-        key_of(layout, classes, at, ctx, key, back);
+        key_of(layout, classes, fold, at, ctx, key, back);
         match seen {
             Seen::One(set) => set.insert(key[0]),
             Seen::Many(set) => {
@@ -1604,12 +1626,12 @@ impl Keyer {
                 let (mut ctx_back, mut class_back) = (Vec::new(), Vec::new());
                 let mut stored = |p: usize, out: &mut Vec<u64>| {
                     let words = packed.get(p * w..(p + 1) * w).unwrap_or(&[]);
-                    if classes.is_none() {
+                    if classes.is_none() && fold.is_empty() {
                         out.clear();
                         out.extend_from_slice(words);
                     } else {
                         layout.ctx(words, &mut ctx_back);
-                        key_of(layout, classes, layout.state(words), &ctx_back, out, &mut class_back);
+                        key_of(layout, classes, fold, layout.state(words), &ctx_back, out, &mut class_back);
                     }
                 };
                 set.insert(key, packed.len() / w, &mut stored)
@@ -1625,6 +1647,20 @@ pub type Keep<'a> = &'a dyn Fn(&Config, &Step) -> bool;
 // Every reachable (state, context) pair, breadth first, so the first hit of a state is a shortest path to it.
 // `from` and `keep` narrow the search: the replay starts only from situations the app is bound to and takes only steps it can drive.
 pub fn explore(m: &Model, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) -> Result<Exploration> {
+    explore_folded(m, from, keep, &[])
+}
+
+/// `explore`, with the variables of `fold` (their places in a context) left out of what tells two pairs apart: a pair
+/// that differs from one already reached only in them is not walked again, and each pair keeps the values they had
+/// when it was first reached. For variables that only the screens read (`screen_only`, SPEC.md §2) the pairs are the
+/// first of each kind that `explore` reaches, in the same order, with the same parents and ways; `taken`, `at_state`
+/// and `branch_counts` count only those.
+pub fn explore_folded(
+    m: &Model,
+    from: Option<Vec<Ctx>>,
+    keep: Option<Keep<'_>>,
+    fold: &[usize],
+) -> Result<Exploration> {
     let from: Vec<Ctx> = from.unwrap_or_else(|| m.initials()).into_iter().map(|c| m.fit(c)).collect();
     // the codes a context may hold: its table's, those a caller's starts added, and any other a start holds
     let counts: Vec<usize> = {
@@ -1638,7 +1674,8 @@ pub fn explore(m: &Model, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) -> Res
     };
     let layout = Rc::new(Layout::new(m.state_names.clone(), m.way_events.clone(), &counts));
     let w = layout.words;
-    let mut key = Keyer::new(m, layout.clone(), &counts);
+    let fold: Rc<[usize]> = fold.iter().copied().filter(|&i| i < m.vars.len()).collect();
+    let mut key = Keyer::new(m, layout.clone(), &counts, fold);
     let mut packed: Vec<u64> = Vec::new();
     let mut parents: Vec<u32> = Vec::new();
     let mut ways: Vec<u32> = Vec::new();
@@ -2224,7 +2261,7 @@ mod tests {
         );
         let ex = explore(&m, None, None).unwrap();
         let layout = Rc::new(Layout::new(m.state_names.clone(), m.way_events.clone(), &[2]));
-        assert!(matches!(Keyer::new(&m, layout, &[2]).seen, Seen::Text(_)));
+        assert!(matches!(Keyer::new(&m, layout, &[2], Rc::from(Vec::new())).seen, Seen::Text(_)));
         assert_eq!(
             configs(&m, &ex),
             ["a|[\"a,b\"]|-1|null", "a|[\"c\"]|-1|null", "b|[\"a,b\"]|0|GO", "b|[\"c\"]|1|GO"]

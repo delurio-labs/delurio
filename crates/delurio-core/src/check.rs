@@ -22,11 +22,12 @@ use crate::holds::{HOLDS_UNKNOWN, check_holds};
 use crate::invokes::check_invokes;
 use crate::js::{self, Object, Value};
 use crate::kit::{Kit, resolve_kit};
-use crate::model::{Model, check_assertions, explore};
+use crate::model::{Model, check_assertions, explore_folded};
 use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
 use crate::schemas::{SchemaKind, schema_kind_of, validate_file};
+use crate::screen_only::screen_only;
 use crate::starts::check_starts;
 use crate::story::steps_by_events;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
@@ -504,7 +505,18 @@ fn kit_findings(kit: &Kit) -> Vec<CheckResult> {
         .collect()
 }
 
-fn check_flow(dir: &str, domains: &mut DomainsSeen, kits: &mut IndexSet<String>) -> Result<Vec<CheckResult>> {
+/// The findings of one flow's folder, as `check` gives them, with its exploration folded by the variables only its
+/// screens read (SPEC.md §2, `screen_only`) or walked whole: the two are the same, which the tests hold.
+pub fn check_flow_folder(dir: &str, fold: bool) -> Result<Vec<CheckResult>> {
+    check_flow(dir, &mut IndexMap::new(), &mut IndexSet::new(), fold)
+}
+
+fn check_flow(
+    dir: &str,
+    domains: &mut DomainsSeen,
+    kits: &mut IndexSet<String>,
+    fold: bool,
+) -> Result<Vec<CheckResult>> {
     let file = join2(dir, "flow.yaml");
     let mut g = load(dir)?;
     let kit = match resolve_kit(dir, g.ui().kit(), None) {
@@ -512,7 +524,11 @@ fn check_flow(dir: &str, domains: &mut DomainsSeen, kits: &mut IndexSet<String>)
         Err(err) => return Err(if g.ui().has_kit() { err.placed(ErrorPlace::at("ui.yaml", &["kit"])) } else { err }),
     };
     let model = Model::new(g.flow.clone());
-    let ex = explore(&model, None, None)?;
+    let tutorial = join2(dir, "tutorial.yaml");
+    let tutorial_text = if exists(&tutorial) { Some(read_text(&tutorial).unwrap_or_default()) } else { None };
+    // a situation that differs from one walked only in the variables only the screens read is not walked again
+    let folded = if fold { screen_only(&g, &model, tutorial_text.as_deref()) } else { Vec::new() };
+    let ex = explore_folded(&model, None, None, &folded)?;
     let mut out = Vec::new();
     // a kit's own findings once, however many flows draw with it
     if let Some(k) = &kit
@@ -645,12 +661,10 @@ fn check_flow(dir: &str, domains: &mut DomainsSeen, kits: &mut IndexSet<String>)
     for p in prose_gaps(&g) {
         out.push(result(PROSE_PLACEHOLDER, &file, key_at(&flow_text, &p.path), p.message, &id, p.element));
     }
-    let tutorial = join2(dir, "tutorial.yaml");
-    if exists(&tutorial) {
-        let text = read_text(&tutorial).unwrap_or_default();
-        for p in check_tutorial(&g, &model, &ex, &text)? {
+    if let Some(text) = &tutorial_text {
+        for p in check_tutorial(&g, &model, &ex, text)? {
             let at = match p.line {
-                None => key_at(&text, &p.path),
+                None => key_at(text, &p.path),
                 Some(line) => At { line, column: p.column.unwrap_or(1) },
             };
             let element = format!("tutorial.yaml#/{}", p.path.join("/"));
@@ -1180,7 +1194,7 @@ fn check_run(args: &[String]) -> i32 {
         let file = if exists(&join2(d, "flow.yaml")) { join2(d, "flow.yaml") } else { join2(d, "nav.yaml") };
         let checked = newer_format(&file).and_then(|newer| match newer {
             Some(newer) => Ok(Err(newer)),
-            None if file.ends_with("flow.yaml") => check_flow(d, &mut domains, &mut kits).map(Ok),
+            None if file.ends_with("flow.yaml") => check_flow(d, &mut domains, &mut kits, true).map(Ok),
             None => check_nav(d).map(Ok),
         });
         match checked {
