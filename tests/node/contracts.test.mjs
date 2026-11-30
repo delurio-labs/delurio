@@ -414,8 +414,18 @@ test('catalogWords and nodeTexts read a catalog message as ICU MessageFormat, a 
   assert.equal(graph.catalogWords(g, 'Edit.findings', { project: 'Shop', count: '7' }), 'Shop 7 findings');
   const any = graph.catalogWords(g, 'Edit.findings', { project: 'Shop (EU)' });
   assert.ok(any instanceof RegExp);
-  assert.equal(any.source, '^Shop \\(EU\\) (?:.+? finding|.+? findings)$');
-  assert.ok(any.test('Shop (EU) 1 finding') && any.test('Shop (EU) 12 findings') && !any.test('Shop 1 finding'));
+  assert.ok(any.source.startsWith('^Shop \\(EU\\) (?:'), any.source);
+  assert.ok(any.test('Shop (EU) 1 finding') && any.test('Shop (EU) 12 findings') && any.test('Shop (EU) 1,234 findings'));
+  assert.ok(!any.test('Shop 1 finding') && !any.test('Shop (EU) some findings'));
+  // delurio's project.browse: a count not known is any number, so a row that only ends like it is not it
+  const groups = { ...g, catalog: { ...g.catalog, 'Flows.groupCount': '{count, plural, one {# flow} other {# flows}}' } };
+  const count = graph.catalogWords(groups, 'Flows.groupCount', {});
+  assert.ok(count.test('3 flows') && count.test('1 flow') && count.test('1\u00a0234 flows'), count.source);
+  assert.ok(!count.test('Edit this flow') && !count.test('flows'), count.source);
+  // a number argument not known is any number too; a plain argument, any text
+  const left = { ...g, catalog: { ...g.catalog, 'Edit.left': '{count, number} left by {who}' } };
+  const leftWords = graph.catalogWords(left, 'Edit.left', {});
+  assert.ok(leftWords.test('4 left by Ada') && !leftWords.test('some left by Ada'), leftWords.source);
   assert.ok(graph.catalogWords(g, 'Edit.role', {}).test('Member'));
   assert.equal(graph.catalogWords(g, 'Edit.role', { role: 'owner' }), 'Owner');
   assert.equal(graph.catalogWords(g, 'Edit.title'), 'Edit the note');
