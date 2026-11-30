@@ -236,7 +236,7 @@ mask: [secret, credential, credential]
             r#"14:7 events.NAVIGATE.1: "run" is missing (expect goes with run)"#,
             concat!(
                 r#"15:7 events.NAVIGATE.2: "goto" or "reload" or "click" or "fill" or "attach" or "key" or "waitUrl" or "#,
-                r#""waitText" or "waitResponse" or "download" or "resize" or "run" or "addPasskey" is missing"#
+                r#""waitText" or "waitResponse" or "download" or "resize" or "run" or "WebAuthn.addCredential" is missing"#
             ),
             r#"17:13 states.inviting: "call" is missing (fail makes the state's call fail, so it needs call)"#,
             r#"18:37 states.sent.call: "methd" is not a key here; did you mean "method"?"#,
@@ -311,13 +311,13 @@ data: { keys: { json: .work/keys.json } }
 accounts:
   owner: { address: owner@example.test, passkeyId: AAEC, passkeyKey: "{keys.owner}" }
 signIn:
-  - addPasskey: { rpId: id.example.test, credentialId: "{passkeyId}", privateKey: "{passkeyKey}", userHandle: dXNlci0x }
+  - WebAuthn.addCredential: { rpId: id.example.test, credentialId: "{passkeyId}", privateKey: "{passkeyKey}", userHandle: dXNlci0x }
   - goto: "{app}/login"
   - click: { role: button, name: Sign in with a passkey }
 events:
   PASSKEY:
-    - { addPasskey: { rpId: "{rp}", credentialId: Zm9vYmFy_-, privateKey: "{keys.member}", resident: false, signCount: 3 }, as: member }
-    - { addPasskey: { rpId: localhost, credentialId: a, privateKey: b, userHandle: "user-{walk}", resident: true, signCount: 0 } }
+    - { WebAuthn.addCredential: { rpId: "{rp}", credentialId: Zm9vYmFy_-, privateKey: "{keys.member}", resident: false, signCount: 3 }, as: member }
+    - { WebAuthn.addCredential: { rpId: localhost, credentialId: a, privateKey: b, userHandle: "user-{walk}", resident: true, signCount: 0 } }
 "#;
     let long = "u".repeat(87);
     let bad = format!(
@@ -325,14 +325,14 @@ events:
 flow: demo.signIn
 events:
   PASSKEY:
-    - addPasskey: {{ rpId: "https://id.example.test", credentialId: "ab+/==", privateKey: k, userHandle: u }}
-    - addPasskey: {{ rpId: id.example.test, credentialId: abc, privateKey: k }}
-    - addPasskey: {{ rpId: id.example.test, credentialId: abc, privateKey: k, resident: false, signCount: -1, transport: usb }}
-    - {{ addPasskey: {{ rpId: id.example.test, credentialId: abc, privateKey: k, userHandle: u }}, click: {{ role: button }} }}
-    - {{ addPasskey: {{ rpId: id.example.test, credentialId: abc, privateKey: k, userHandle: u }}, optional: true }}
-    - addPasskey: {{ credentialId: abc, privateKey: k, userHandle: {long} }}
+    - WebAuthn.addCredential: {{ rpId: "https://id.example.test", credentialId: "ab+/==", privateKey: k, userHandle: u }}
+    - WebAuthn.addCredential: {{ rpId: id.example.test, credentialId: abc, privateKey: k }}
+    - WebAuthn.addCredential: {{ rpId: id.example.test, credentialId: abc, privateKey: k, resident: false, signCount: -1, transport: usb }}
+    - {{ WebAuthn.addCredential: {{ rpId: id.example.test, credentialId: abc, privateKey: k, userHandle: u }}, click: {{ role: button }} }}
+    - {{ WebAuthn.addCredential: {{ rpId: id.example.test, credentialId: abc, privateKey: k, userHandle: u }}, optional: true }}
+    - WebAuthn.addCredential: {{ credentialId: abc, privateKey: k, userHandle: {long} }}
 scenarios:
-  s: {{ open: "{{app}}/", setup: [{{ addPasskey: {{ rpId: x, credentialId: a, privateKey: k, userHandle: u }} }}] }}
+  s: {{ open: "{{app}}/", setup: [{{ WebAuthn.addCredential: {{ rpId: x, credentialId: a, privateKey: k, userHandle: u }} }}] }}
 "#
     );
     let found = findings_of("passkey", &[("binding.yaml", good), ("binding.bad.yaml", &bad)]);
@@ -341,23 +341,23 @@ scenarios:
         found[1].1,
         [
             r#"12:32 scenarios.s.setup.0: "run" is missing (only commands run here: there is no page)"#.to_string(),
-            r#"5:27 events.PASSKEY.0.addPasskey.rpId: "https://id.example.test" does not match ^[^\s/:]+$"#.to_string(),
-            r#"5:68 events.PASSKEY.0.addPasskey.credentialId: "ab+/==" does not match ^(?:[A-Za-z0-9_-]+|.*\{[^{}]+\}.*)$"#
+            r#"5:39 events.PASSKEY.0.WebAuthn.addCredential.rpId: "https://id.example.test" does not match ^[^\s/:]+$"#.to_string(),
+            r#"5:80 events.PASSKEY.0.WebAuthn.addCredential.credentialId: "ab+/==" does not match ^(?:[A-Za-z0-9_-]+|.*\{[^{}]+\}.*)$"#
                 .to_string(),
             concat!(
-                r#"6:19 events.PASSKEY.1.addPasskey: "userHandle" is missing (a resident passkey has a user handle, as "#,
+                r#"6:31 events.PASSKEY.1.WebAuthn.addCredential: "userHandle" is missing (a resident passkey has a user handle, as "#,
                 "WebAuthn keeps one for every discoverable credential)"
             )
             .to_string(),
-            r#"7:110 events.PASSKEY.2.addPasskey: "transport" is not a key here"#.to_string(),
-            "7:106 events.PASSKEY.2.addPasskey.signCount: must be >= 0".to_string(),
-            "8:21 events.PASSKEY.3.addPasskey: is not allowed here (an action does one thing: give each its own item)"
+            r#"7:122 events.PASSKEY.2.WebAuthn.addCredential: "transport" is not a key here"#.to_string(),
+            "7:118 events.PASSKEY.2.WebAuthn.addCredential.signCount: must be >= 0".to_string(),
+            "8:33 events.PASSKEY.3.WebAuthn.addCredential: is not allowed here (an action does one thing: give each its own item)"
                 .to_string(),
             r#"9:7 events.PASSKEY.4: "click" or "fill" or "attach" is missing (optional goes with click, fill or attach)"#
                 .to_string(),
-            r#"10:19 events.PASSKEY.5.addPasskey: "rpId" is missing"#.to_string(),
+            r#"10:31 events.PASSKEY.5.WebAuthn.addCredential: "rpId" is missing"#.to_string(),
             format!(
-                r#"10:67 events.PASSKEY.5.addPasskey.userHandle: "{long}" does not match ^(?:[A-Za-z0-9_-]{{1,86}}|.*\{{[^{{}}]+\}}.*)$"#
+                r#"10:79 events.PASSKEY.5.WebAuthn.addCredential.userHandle: "{long}" does not match ^(?:[A-Za-z0-9_-]{{1,86}}|.*\{{[^{{}}]+\}}.*)$"#
             ),
         ]
     );
