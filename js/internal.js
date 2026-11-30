@@ -206,13 +206,13 @@ function object(v, what) {
 const graphs = new WeakMap();
 
 export function rememberGraph(g, n) {
-  graphs.set(g, { n, dir: g.dir, flow: g.flow, ui: g.ui, catalog: g.catalog });
+  graphs.set(g, { n, dir: g.dir, flow: g.flow, ui: g.ui, catalog: g.catalog, locale: g.locale });
   return g;
 }
 
 export function nativeGraph(g) {
   const hit = graphs.get(object(g, 'the graph'));
-  if (hit !== undefined && hit.dir === g.dir && hit.flow === g.flow && hit.ui === g.ui && hit.catalog === g.catalog) return hit.n;
+  if (hit !== undefined && hit.dir === g.dir && hit.flow === g.flow && hit.ui === g.ui && hit.catalog === g.catalog && hit.locale === g.locale) return hit.n;
   const n = call(null, () => new native.NativeGraph(JSON.stringify(g)));
   rememberGraph(g, n);
   return n;

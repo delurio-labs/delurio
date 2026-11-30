@@ -21,6 +21,10 @@ pub struct Graph {
     pub flow: Value,
     pub ui: Value,
     pub catalog: Value,
+    /// the language the catalog is in, whose plural rules its messages read (SPEC.md §4, Catalog): None for the catalog
+    /// ui.yaml names, whose file is named by its locale; a caller that lends the graph another locale's catalog says
+    /// which
+    pub locale: Option<String>,
 }
 
 impl Graph {
@@ -33,6 +37,24 @@ impl Graph {
     /// the catalog's message for a key, when it is a string
     pub fn message(&self, key: &str) -> Option<&str> {
         self.catalog.get_str(key)
+    }
+    /// the locale of the catalog: `locale` when it is given, else the name of the catalog's file (`catalog/tr.json`
+    /// is `tr`)
+    pub fn catalog_locale(&self) -> String {
+        if let Some(l) = &self.locale {
+            return l.clone();
+        }
+        let file = nodepath::basename(self.ui().catalog().unwrap_or(""));
+        file.strip_suffix(".json").unwrap_or(&file).to_string()
+    }
+    /// the catalog's file, from the graph's folder: the one ui.yaml names, or, for another locale's catalog, the file
+    /// of that locale beside it
+    pub fn catalog_file(&self) -> String {
+        let named = self.ui().catalog().unwrap_or("").to_string();
+        match &self.locale {
+            None => named,
+            Some(l) => nodepath::join(&[&nodepath::dirname(&named), &format!("{l}.json")]),
+        }
     }
 }
 
@@ -992,7 +1014,7 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
     }
     disabled_when_reads(fl, ui_view)?;
     tone_reads(fl, ui_view)?;
-    Ok(Graph { dir: dir.to_string(), flow, ui, catalog })
+    Ok(Graph { dir: dir.to_string(), flow, ui, catalog, locale: None })
 }
 
 /// each expression of a node's `tone` map is one over the context (SPEC.md §3, §4), read where the node is shown: one

@@ -22,6 +22,7 @@ pub mod holds;
 pub mod invokes;
 pub mod js;
 pub mod kit;
+pub mod message;
 pub mod modal;
 pub mod model;
 pub mod nav;

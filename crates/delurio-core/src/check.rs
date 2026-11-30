@@ -134,6 +134,7 @@ const RULES: &[Rule] = &[
     rule("main-story-unwalkable", "The declared main story cannot be walked", E),
     rule("catalog-key-missing", "A catalog key the screens use is missing from a locale's catalog", E),
     rule("sample-missing", "A catalog message has a placeholder with no sample value", E),
+    rule("catalog-message-invalid", "A catalog message the screens use is not ICU MessageFormat (SPEC.md §4)", E),
     rule("no-renderer", "A component has no renderer", E),
     rule("kit-uncovered", "The kit does not cover a component, an intent or a tone", E),
     rule("list-item-outside-list", "A list item is drawn outside a list", E),
@@ -323,7 +324,11 @@ fn js_regex(pattern: &str) -> Regex {
 }
 
 static CATALOG_KEY: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^catalog key (\S+) is missing"));
-static NO_SAMPLE: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^no sample value for \{(\w+)\} in (\S+)"));
+static NO_SAMPLE: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^no sample value for \{([^{}]+)\} in (\S+)"));
+static NO_NUMBER: LazyLock<Regex> =
+    LazyLock::new(|| js_regex(r"^the sample value of \{([^{}]+)\} in (\S+) is no number"));
+static NOT_ICU: LazyLock<Regex> =
+    LazyLock::new(|| js_regex(r"^catalog message (\S+) in (\S+) is not ICU MessageFormat"));
 static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^(\S+): ListItem outside a List"));
 static KIT_NODE: LazyLock<Regex> = LazyLock::new(|| js_regex(r"\(node (\S+?)\)"));
 static NO_RENDERER: LazyLock<Regex> = LazyLock::new(|| js_regex(r"^(\S+): component .* has no wireframe renderer"));
@@ -338,8 +343,16 @@ fn from_warning(dir: &str, graph: &str, w: &str) -> CheckResult {
     if let Some(m) = CATALOG_KEY.captures(w) {
         return result("catalog-key-missing", &ui, place_of(&ui, Some(&m[1])), w, graph, &m[1]);
     }
-    if let Some(m) = NO_SAMPLE.captures(w) {
+    if let Some(m) = NO_SAMPLE.captures(w).or_else(|| NO_NUMBER.captures(w)) {
         return result("sample-missing", &ui, place_of(&ui, Some(&m[2])), w, graph, format!("{}/{}", &m[2], &m[1]));
+    }
+    // a message that is not ICU MessageFormat, at its key in its catalog (SPEC.md §4, Catalog)
+    if let Some(m) = NOT_ICU.captures(w) {
+        let file = join2(dir, &m[2]);
+        let locale = basename(&m[2]);
+        let locale = locale.strip_suffix(".json").unwrap_or(&locale).to_string();
+        let at = place_of(&file, Some(&format!("{}:", js::quote_string(&m[1]))));
+        return result("catalog-message-invalid", &file, at, w, graph, format!("{}/{locale}", &m[1]));
     }
     if let Some(m) = LIST_ITEM.captures(w) {
         return result("list-item-outside-list", &ui, place_of(&ui, Some(&format!("{}:", &m[1]))), w, graph, &m[1]);
@@ -414,19 +427,27 @@ fn check_locales(g: &mut Graph, dir: &str) -> Vec<CheckResult> {
             }
         };
         let mut missing: Vec<String> = Vec::new();
+        // a message of the locale's that is not ICU MessageFormat, once
+        let mut invalid: Vec<String> = Vec::new();
         let mut collect = |m: &str| {
             if let Some(c) = CATALOG_KEY.captures(m) {
                 let key = &c[1];
                 if !missing.iter().any(|k| k == key) {
                     missing.push(key.to_string());
                 }
+            } else if NOT_ICU.is_match(m) && !invalid.iter().any(|w| w == m) {
+                invalid.push(m.to_string());
             }
         };
+        // the locale's catalog read with its own language's plural rules, whatever categories its plurals give
         let other = if catalog.is_collection() { catalog } else { Value::Object(Object::new()) };
         let own = std::mem::replace(&mut g.catalog, other);
+        g.locale = Some(locale.clone());
         render_screens(g, &mut collect, None);
         check_ui(g, &mut collect);
         g.catalog = own;
+        g.locale = None;
+        out.extend(invalid.iter().map(|w| from_warning(dir, &id, w)));
         for key in missing {
             out.push(result(
                 "catalog-key-missing",
@@ -1348,7 +1369,13 @@ mod tests {
         assert!(STARTS.captures("a starts b: x\ry").is_none());
         assert_eq!(STARTS.captures("a starts b: x y").map(|c| c[2].to_string()), Some("b".into()));
         assert_eq!(KIT_NODE.captures("kit x (node n1) (node n2)").map(|c| c[1].to_string()), Some("n1".into()));
-        assert!(NO_SAMPLE.captures("no sample value for {é} in k").is_none());
+        // an argument of ICU MessageFormat is named by any text with no white space and no Pattern_Syntax (SPEC.md §4)
+        assert_eq!(NO_SAMPLE.captures("no sample value for {é} in k").map(|c| c[1].to_string()), Some("é".into()));
+        let not_number =
+            "the sample value of {count} in Projects.findingsShort is no number, which its plural chooses by: nine";
+        assert_eq!(NO_NUMBER.captures(not_number).map(|c| c[2].to_string()), Some("Projects.findingsShort".into()));
+        let not_icu = "catalog message A.b in catalog/tr.json is not ICU MessageFormat: {x, plural} has no case other";
+        assert_eq!(NOT_ICU.captures(not_icu).map(|c| c[2].to_string()), Some("catalog/tr.json".into()));
     }
 
     #[test]

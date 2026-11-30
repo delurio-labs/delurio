@@ -7,10 +7,8 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 use indexmap::IndexSet;
-use regex::Regex;
 use serde::Serialize;
 
 use crate::expr::{identifiers, parse_expr, source, surely};
@@ -19,7 +17,7 @@ use crate::js::{self, Object, Value};
 use crate::modal::Modal;
 use crate::model::{Exploration, Model, PathResult, path_to};
 use crate::nodepath;
-use crate::wireframe::placeholder_value;
+use crate::wireframe::read_message;
 
 /// a problem in ui.yaml: its rule (`focus-not-shown`, `returns-focus-not-dialog`, `task-locale` or `role-missing`), where in ui.yaml
 /// it is, and the words that say it; the fields in the order the TypeScript checker built them
@@ -31,8 +29,6 @@ pub struct UiProblem {
     pub element: String,
     pub message: String,
 }
-
-static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{((?-u:\w)+)\}").expect("the pattern compiles"));
 
 fn listed(xs: &[String]) -> String {
     match xs.split_last() {
@@ -265,12 +261,7 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
                 warn(&format!("catalog key {key} is missing"));
                 continue;
             };
-            for m in PLACEHOLDER.captures_iter(message) {
-                let p = &m[1];
-                if placeholder_value(g, p, v.params(), row).is_none() {
-                    warn(&format!("no sample value for {{{p}}} in {key}"));
-                }
-            }
+            read_message(g, &key, message, v.params(), row, &mut *warn);
         }
     };
     for (_, n) in ui.nodes() {

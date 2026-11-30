@@ -73,6 +73,13 @@ export declare class NativeValue {
 /** `alternatives(spec)`, as JSON */
 export declare function alternativesOf(spec?: string | undefined | null): string
 
+/**
+ * `catalogWords(g, key, values, locale)`: what a key's message shows with the values a walk has, as JSON:
+ * `{ "text": .. }`, `{ "pattern": .. }` (a JavaScript regular expression's source), or null where the catalog has no
+ * such message (SPEC.md §4, Catalog)
+ */
+export declare function catalogWordsOf(g: NativeGraph, key: string, values: string, locale?: string | undefined | null): string
+
 /** `checkAssertions(m, ex)`, as JSON */
 export declare function checkAssertions(m: NativeModel, ex: NativeExploration): string
 

@@ -7,7 +7,7 @@
   "propertyNames": { "minLength": 1 },
   "additionalProperties": {
     "type": "string",
-    "description": "An ICU MessageFormat message. Today the tools fill simple arguments: `{param}` is filled from the node's `params`, which name sample or data values.",
-    "examples": ["{client} wants access to your account"]
+    "description": "An ICU MessageFormat message (SPEC.md §4): `{param}` is filled from the node's `params`, which name sample or data values; `{count, plural, one {# finding} other {# findings}}` chooses its case by the CLDR plural rules of the catalog's language, `selectordinal` by its ordinal rules, and `{role, select, admin {..} other {..}}` by the value. Every plural and select has an `other`.",
+    "examples": ["{client} wants access to your account", "{count, plural, one {# finding} other {# findings}}"]
   }
 }

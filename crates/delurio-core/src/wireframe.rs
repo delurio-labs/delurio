@@ -13,6 +13,7 @@ use crate::expr::{evaluate, parse_expr};
 use crate::graph::{self, Graph, Label, Tone, UiNode, row_field, shown_in, title_of};
 use crate::js::{self, Object, Value};
 use crate::kit::{Fill, Kit, check_tone, draw_with, esc, mark};
+use crate::message::{self, ArgKind, Message};
 
 /// where a drawing reports what it could not draw as the graph says (a missing catalog key, a component no kit draws)
 type Warn<'w> = &'w mut dyn FnMut(&str);
@@ -64,24 +65,58 @@ struct Src<'a> {
     row: Option<&'a Object>,
 }
 
+/// A catalog message read as ICU MessageFormat (SPEC.md §4, Catalog), with what its arguments lack said: each argument
+/// it names, in every case of its plurals and selects, that neither the words' params nor the samples give a value
+/// (`no sample value for {p} in <key>`), and each plural's whose value is no number. None for a message that is not
+/// ICU MessageFormat, which is said, with each `{name}` in it that has no value, as such a message was read before:
+/// its `{name}`s are filled and the rest is its text.
+pub(crate) fn read_message(
+    g: &Graph,
+    key: &str,
+    raw: &str,
+    params: Option<&Object>,
+    row: Option<&Object>,
+    warn: Warn,
+) -> Option<Message> {
+    let value = |p: &str| placeholder_value(g, p, params, row);
+    match message::parse(raw) {
+        Ok(m) => {
+            for (p, kind) in m.arguments() {
+                match value(p) {
+                    None => warn(&format!("no sample value for {{{p}}} in {key}")),
+                    Some(v) if kind == ArgKind::Plural && message::as_number(&v).is_none() => warn(&format!(
+                        "the sample value of {{{p}}} in {key} is no number, which its plural chooses by: {v}"
+                    )),
+                    Some(_) => {}
+                }
+            }
+            Some(m)
+        }
+        Err(why) => {
+            warn(&format!("catalog message {key} in {} is not ICU MessageFormat: {why}", g.catalog_file()));
+            for m in PLACEHOLDER.captures_iter(raw) {
+                if value(&m[1]).is_none() {
+                    warn(&format!("no sample value for {{{}}} in {key}", &m[1]));
+                }
+            }
+            None
+        }
+    }
+}
+
 fn fill(g: &Graph, key: &str, src: Src<'_>, warn: Warn) -> String {
     // a message that is no string is read as missing (the TypeScript checker could not fill it)
     let Some(raw) = g.message(key) else {
         warn(&format!("catalog key {key} is missing"));
         return format!("⟨missing {key}⟩");
     };
-    PLACEHOLDER
-        .replace_all(raw, |m: &Captures| {
-            let p = &m[1];
-            match placeholder_value(g, p, src.params, src.row) {
-                None => {
-                    warn(&format!("no sample value for {{{p}}} in {key}"));
-                    format!("⟨{p}⟩")
-                }
-                Some(sample) => sample,
-            }
-        })
-        .into_owned()
+    let value = |p: &str| placeholder_value(g, p, src.params, src.row);
+    match read_message(g, key, raw, src.params, src.row, warn) {
+        Some(m) => m.format(&g.catalog_locale(), &value, &|p| format!("⟨{p}⟩")),
+        None => PLACEHOLDER
+            .replace_all(raw, |m: &Captures| value(&m[1]).unwrap_or_else(|| format!("⟨{}⟩", &m[1])))
+            .into_owned(),
+    }
 }
 
 /// a key of a node's words as `g.catalog[k]` and `g.ui.nodes[k]` look it up, when it is there (`t.key !== undefined`):
@@ -1150,6 +1185,68 @@ nodes:
                 .replace("checked: \"row.id == answer\", ", "")
         });
         assert_eq!(node_texts(&flat, "option", &mut |_| {}), ["Any"]);
+    }
+
+    #[test]
+    fn a_plural_takes_its_case_from_each_rows_number_in_the_catalogs_language() {
+        let ui = EXAM_UI.replace("OPTION", "ListItem").replace("score: '75'", "score: 1");
+        let load = |catalog: String, locale: Option<&str>| {
+            let ui = ui.clone();
+            let read = move |f: &str| -> crate::error::Result<String> {
+                Ok(match f {
+                    "flow.yaml" => EXAM_FLOW.to_string(),
+                    "ui.yaml" => ui.clone(),
+                    _ => catalog.clone(),
+                })
+            };
+            let mut g = graph::load_with("exam", &read, &|f| f != "tutorial.yaml").expect("the exam loads");
+            g.locale = locale.map(str::to_string);
+            g
+        };
+        let words = |score: &str| EXAM_CATALOG.replace(r#""{score}""#, &format!("\"{score}\""));
+        let g = load(words("{score, plural, one {# point} other {# points}}"), None);
+        let mut warnings = Vec::new();
+        assert_eq!(node_texts(&g, "rowScore", &mut |m| warnings.push(m.to_string())), ["90 points", "1 point"]);
+        assert_eq!(warnings, Vec::<String>::new());
+        // the same words in a language whose catalog gives one case only, and in Polish, which has few and many
+        assert_eq!(
+            node_texts(&load(words("{score} puan"), Some("tr")), "rowScore", &mut |_| {}),
+            ["90 puan", "1 puan"]
+        );
+        let pl = words("{score, plural, one {# punkt} few {# punkty} many {# punktów} other {# punktu}}");
+        assert_eq!(node_texts(&load(pl, Some("pl")), "rowScore", &mut |_| {}), ["90 punktów", "1 punkt"]);
+        // what a plural lacks is said: a value that is no number, a case's argument with no value, a message that is not
+        // ICU MessageFormat, which is drawn as before
+        let bad = load(words("{score, plural, one {# point by {who}} other {# points}}"), None);
+        let mut warnings = Vec::new();
+        assert_eq!(node_texts(&bad, "rowName", &mut |_| {}), ["Ada", "Bo"]);
+        node_texts(&bad, "rowScore", &mut |m| warnings.push(m.to_string()));
+        assert_eq!(warnings, ["no sample value for {who} in Exam.score", "no sample value for {who} in Exam.score"]);
+        let broken = load(words("{score, plural, one {# point}} of {score}"), None);
+        let mut warnings = Vec::new();
+        assert_eq!(
+            node_texts(&broken, "rowScore", &mut |m| warnings.push(m.to_string())),
+            ["{score, plural, one {# point}} of 90", "{score, plural, one {# point}} of 1"]
+        );
+        assert_eq!(
+            warnings[0],
+            "catalog message Exam.score in catalog/en.json is not ICU MessageFormat: {score, plural} has no case other, which every plural has"
+        );
+        let named = EXAM_UI.replace("OPTION", "ListItem").replace("score: '75'", "score: lots");
+        let read = move |f: &str| -> crate::error::Result<String> {
+            Ok(match f {
+                "flow.yaml" => EXAM_FLOW.to_string(),
+                "ui.yaml" => named.clone(),
+                _ => words("{score, plural, one {# point} other {# points}}"),
+            })
+        };
+        let lots = graph::load_with("exam", &read, &|f| f != "tutorial.yaml").expect("the exam loads");
+        let mut warnings = Vec::new();
+        assert_eq!(node_texts(&lots, "rowScore", &mut |m| warnings.push(m.to_string())), ["90 points", "lots points"]);
+        assert_eq!(
+            warnings,
+            ["the sample value of {score} in Exam.score is no number, which its plural chooses by: lots"]
+        );
     }
 
     #[test]
