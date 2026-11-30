@@ -112,7 +112,7 @@
             },
             "locale": {
               "$ref": "#/$defs/locale",
-              "description": "The BCP 47 tag the browser is set to; every screen is read against the flow's catalog of that language."
+              "description": "The BCP 47 tag the browser is set to; every screen is read against the flow's catalog of that language, or, where the flow has none, of the language the page is in (its lang; SPEC.md §7)."
             },
             "timezone": {
               "type": "string",
@@ -1084,7 +1084,7 @@
             },
             "locale": {
               "$ref": "#/$defs/locale",
-              "description": "The BCP 47 tag the browser is set to; every screen is read against the flow's catalog of that language."
+              "description": "The BCP 47 tag the browser is set to; every page is read against the navigation graph's catalog of that language."
             },
             "timezone": {
               "type": "string",
