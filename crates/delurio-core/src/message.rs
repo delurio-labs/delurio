@@ -25,8 +25,10 @@ use crate::js;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Part {
     Text(String),
-    /// an argument that writes its value: `{name}`, `{name, number}`, `{name, date, short}`
+    /// an argument that writes its value: `{name}`, `{name, date, short}` and ICU's other types but `number`
     Arg(String),
+    /// `{name, number}` and `{name, number, <style>}`: an argument that writes its value, a number
+    NumberArg(String),
     /// `#` in a message of a plural: its number, less the plural's offset
     Number,
     /// `{name, plural, ..}` (`ordinal`: `selectordinal`), its offset, and each case's key (`=<number>` or a
@@ -60,7 +62,8 @@ pub struct Message {
 
 /// What a message shows with the values given: its words, when every argument it shows has a value, or a pattern
 /// (JavaScript's regular expression syntax, `^…$`) that each form it may take matches, where an argument it shows has
-/// none: such a value matches any text, and a plural or a select whose value is not known matches each of its cases.
+/// none: a plural or a select whose value is not known matches each of its cases, a number not known (a plural's, a
+/// `number` argument's) matches any number, and any other value not known any text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Words {
     Text(String),
@@ -239,6 +242,7 @@ impl Reader {
                 self.choice(depth, name, &kind)
             }
             k if TYPES.contains(&k) => {
+                let number = k == "number";
                 match self.peek() {
                     Some('}') => {}
                     Some(',') => {
@@ -273,7 +277,7 @@ impl Reader {
                     _ => return Err(format!("the argument {{{name}, {kind}}} is never closed with }}")),
                 }
                 self.i += 1;
-                Ok(Part::Arg(name))
+                Ok(if number { Part::NumberArg(name) } else { Part::Arg(name) })
             }
             "" => Err(format!("{{{name}, ..}} names no type after its ,")),
             other => Err(format!(
@@ -452,6 +456,11 @@ pub fn escape_pattern(s: &str) -> String {
 /// what a pattern matches any text with, where a value is not known
 const ANY: &str = ".+?";
 
+/// what a pattern matches a number with, where a plural's or a `number` argument's value is not known: digits, after a
+/// sign or not, grouped by threes as ICU groups them (`1,234`, `1.234`, `1 234` with a space or a no-break one,
+/// `1’234`) or not, and with a fraction after a `.` or a `,` or not
+const NUMBER: &str = r"(?:[-+\u2212]?(?:\d{1,3}(?:[,.\u00a0\u202f\u2019 ]\d{3})+|\d+)(?:[.,]\d+)?)";
+
 impl Message {
     /// Every argument the message names, in the order it writes them, each time it names one, in every case of its
     /// plurals and selects: its name, and its kind.
@@ -460,7 +469,7 @@ impl Message {
             for p in parts {
                 match p {
                     Part::Text(_) | Part::Number => {}
-                    Part::Arg(name) => out.push((name, ArgKind::Value)),
+                    Part::Arg(name) | Part::NumberArg(name) => out.push((name, ArgKind::Value)),
                     Part::Plural { name, cases, .. } => {
                         out.push((name, ArgKind::Plural));
                         cases.iter().for_each(|(_, m)| walk(m, out));
@@ -498,7 +507,9 @@ impl Message {
             for p in parts {
                 match p {
                     Part::Text(t) => out.push_str(t),
-                    Part::Arg(name) => out.push_str(&value(name).unwrap_or_else(|| missing(name))),
+                    Part::Arg(name) | Part::NumberArg(name) => {
+                        out.push_str(&value(name).unwrap_or_else(|| missing(name)))
+                    }
                     Part::Number => out.push_str(number.unwrap_or("#")),
                     Part::Plural { name, ordinal, offset, cases } => {
                         let v = value(name);
@@ -521,7 +532,10 @@ impl Message {
     }
 
     /// What the message shows with the values given, in a language, for a replay to expect (`Words`): a plural with
-    /// a value that is a number, and a select with a value, show the case it chooses; one without, each of its cases.
+    /// a value that is a number, and a select with a value, show the case it chooses; one without, each of its cases,
+    /// and a plural whose value is no number, its `other`, as `format` writes it. A number not known, a plural's (its
+    /// `#`, and its argument written as `{name}`) or a `number` argument's, is any number (`NUMBER`); any other value not
+    /// known is any text.
     pub fn words(&self, locale: &str, value: &dyn Fn(&str) -> Option<String>) -> Words {
         /// a form's pattern, and its words where it has no pattern of its own
         struct Form {
@@ -536,6 +550,23 @@ impl Message {
         }
         fn any() -> Form {
             Form { pattern: ANY.to_string(), text: None }
+        }
+        fn any_number() -> Form {
+            Form { pattern: NUMBER.to_string(), text: None }
+        }
+        // the arguments the message reads as numbers: a plural's, a selectordinal's, a `number` argument's
+        fn numbers<'m>(parts: &'m [Part], out: &mut Vec<&'m str>) {
+            for p in parts {
+                match p {
+                    Part::NumberArg(name) => out.push(name),
+                    Part::Plural { name, cases, .. } => {
+                        out.push(name);
+                        cases.iter().for_each(|(_, m)| numbers(m, out));
+                    }
+                    Part::Select { cases, .. } => cases.iter().for_each(|(_, m)| numbers(m, out)),
+                    Part::Text(_) | Part::Arg(_) | Part::Number => {}
+                }
+            }
         }
         fn one_of(forms: Vec<Form>) -> Form {
             let mut seen: Vec<Form> = Vec::new();
@@ -554,34 +585,45 @@ impl Message {
             parts: &[Part],
             locale: &str,
             value: &dyn Fn(&str) -> Option<String>,
+            numeric: &[&str],
             number: Option<Option<&str>>,
         ) -> Form {
             let mut out = exact("");
             for p in parts {
                 let next = match p {
                     Part::Text(t) => exact(t),
-                    Part::Arg(name) => value(name).map_or_else(any, |v| exact(&v)),
+                    Part::Arg(name) => match value(name) {
+                        Some(v) => exact(&v),
+                        None if numeric.contains(&name.as_str()) => any_number(),
+                        None => any(),
+                    },
+                    Part::NumberArg(name) => value(name).map_or_else(any_number, |v| exact(&v)),
                     Part::Number => match number {
                         Some(Some(n)) => exact(n),
-                        Some(None) => any(),
+                        Some(None) => any_number(),
                         None => exact("#"),
                     },
-                    Part::Plural { name, ordinal, offset, cases } => {
-                        match value(name).as_deref().and_then(|t| plural_case(cases, locale, *ordinal, *offset, t)) {
-                            Some((case, shown)) => form(case, locale, value, Some(Some(&shown))),
-                            None => one_of(cases.iter().map(|(_, m)| form(m, locale, value, Some(None))).collect()),
+                    Part::Plural { name, ordinal, offset, cases } => match value(name) {
+                        Some(v) => match plural_case(cases, locale, *ordinal, *offset, &v) {
+                            Some((case, shown)) => form(case, locale, value, numeric, Some(Some(&shown))),
+                            None => form(select_case(cases, None), locale, value, numeric, Some(Some(&v))),
+                        },
+                        None => {
+                            one_of(cases.iter().map(|(_, m)| form(m, locale, value, numeric, Some(None))).collect())
                         }
-                    }
+                    },
                     Part::Select { name, cases } => match value(name) {
-                        Some(v) => form(select_case(cases, Some(&v)), locale, value, number),
-                        None => one_of(cases.iter().map(|(_, m)| form(m, locale, value, number)).collect()),
+                        Some(v) => form(select_case(cases, Some(&v)), locale, value, numeric, number),
+                        None => one_of(cases.iter().map(|(_, m)| form(m, locale, value, numeric, number)).collect()),
                     },
                 };
                 out = join(out, next);
             }
             out
         }
-        let f = form(&self.parts, locale, value, None);
+        let mut numeric = Vec::new();
+        numbers(&self.parts, &mut numeric);
+        let f = form(&self.parts, locale, value, &numeric, None);
         match f.text {
             Some(t) => Words::Text(t),
             None => Words::Pattern(format!("^{}$", f.pattern)),
@@ -747,18 +789,49 @@ mod tests {
     #[test]
     fn a_replay_expects_the_form_a_known_count_chooses_and_any_form_of_one_not_known() {
         let words = |t: &str, pairs: &[(&str, &str)]| parse(t).unwrap().words("en", &values(pairs));
+        let n = NUMBER;
         assert_eq!(words(FINDINGS, &[("count", "1")]), Words::Text("1 finding".into()));
-        assert_eq!(words(FINDINGS, &[]), Words::Pattern("^(?:.+? finding|.+? findings)$".into()));
+        // a count not known is any number, so the message's forms are told from other words that end alike
+        assert_eq!(words(FINDINGS, &[]), Words::Pattern(format!("^(?:{n} finding|{n} findings)$")));
         assert_eq!(
             words("{project} {count, plural, one {# finding} other {# findings}}", &[("project", "Shop (EU)")]),
-            Words::Pattern("^Shop \\(EU\\) (?:.+? finding|.+? findings)$".into())
+            Words::Pattern(format!("^Shop \\(EU\\) (?:{n} finding|{n} findings)$"))
         );
+        // a plain argument and a select not known are any text; a number argument and a plural's own argument, any
+        // number
         assert_eq!(words("{project}: {count}", &[("project", "a.b")]), Words::Pattern("^a\\.b: .+?$".into()));
+        assert_eq!(words("{count, number} left", &[]), Words::Pattern(format!("^{n} left$")));
+        assert_eq!(words("{count, number, integer} left", &[("count", "4")]), Words::Text("4 left".into()));
+        assert_eq!(
+            words("{n, plural, offset:1 =0 {nobody} other {{who} and {n} in all}}", &[]),
+            Words::Pattern(format!("^(?:nobody|.+? and {n} in all)$"))
+        );
         assert_eq!(words("Plain words", &[]), Words::Text("Plain words".into()));
         // cases that read the same are one form, and a select not known is each of its cases
-        assert_eq!(words("{n, plural, one {#} other {#}}", &[]), Words::Pattern("^.+?$".into()));
+        assert_eq!(words("{n, plural, one {#} other {#}}", &[]), Words::Pattern(format!("^{n}$")));
         assert_eq!(words("{r, select, a {Admin} other {Member}}", &[]), Words::Pattern("^(?:Admin|Member)$".into()));
         assert_eq!(words("{r, select, a {Admin} other {Member}}", &[("r", "a")]), Words::Text("Admin".into()));
         assert_eq!(words("{n, plural, =0 {none} other {# left}}", &[("n", "0")]), Words::Text("none".into()));
+        // a plural's value that is no number shows its other, as the page draws it
+        assert_eq!(words(FINDINGS, &[("count", "some")]), Words::Text("some findings".into()));
+    }
+
+    // delurio's project.browse: a group of flows is named "3 flows" or "1 flow", and a row named "Edit this flow" is
+    // another node, which a count not known no longer matches (it did when the count was any text)
+    #[test]
+    fn a_count_not_known_matches_a_number_and_nothing_else() {
+        let Words::Pattern(p) = parse("{count, plural, one {# flow} other {# flows}}").unwrap().words("en", &|_| None)
+        else {
+            panic!("a pattern")
+        };
+        let re = regex::Regex::new(&p).expect("the pattern is one the regex crate reads too");
+        for yes in
+            ["3 flows", "1 flow", "12 flows", "1,234 flows", "1.234 flows", "1\u{a0}234 flows", "2.5 flows", "-1 flows"]
+        {
+            assert!(re.is_match(yes), "{yes} matches {p}");
+        }
+        for no in ["Edit this flow", "flows", " flows", "many flows", "1 2 flows", "3 flowsx", "3 flow 4"] {
+            assert!(!re.is_match(no), "{no} does not match {p}");
+        }
     }
 }

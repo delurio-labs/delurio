@@ -53,7 +53,8 @@ export function maskedNodes(g, mask = ['credential']) {
 
 // What a catalog key's message shows with the values a walk has (SPEC.md §4, Catalog), for a replay to expect of a node's
 // words and name: a string where every argument it shows has a value, else a RegExp that each form it may take matches
-// (a value not given matches any text; a plural or a select whose value is not given, any of its cases); null where
+// (a plural or a select whose value is not given, any of its cases; a number not given, a plural's or a `number`
+// argument's, any number; any other value not given, any text); null where
 // the catalog has no such message. `values` maps an argument's name to its value; `locale`, the catalog's language,
 // whose plural rules it reads, is `g.locale`, else the name of the catalog's file.
 export function catalogWords(g, key, values = {}, locale = undefined) {

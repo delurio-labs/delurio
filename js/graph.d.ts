@@ -195,9 +195,9 @@ export type Sensitivity = 'credential' | 'personal' | 'internal';
 export declare function maskedNodes(g: Graph, mask?: readonly Sensitivity[]): string[];
 /**
  * What a catalog key's message shows with the values a walk has (SPEC.md §4, Catalog), read as ICU MessageFormat:
- * a string where every argument it shows has a value, else a RegExp that each form it may take matches (a value not
- * given matches any text; a plural or a select whose value is not given, any of its cases); null where the catalog has
- * no such message. `locale`, whose plural rules it reads, is `g.locale`, else the name of the catalog's file.
+ * a string where every argument it shows has a value, else a RegExp that each form it may take matches (a plural or a
+ * select whose value is not given, any of its cases; a number not given, a plural's or a `number` argument's, any
+ * number; any other value not given, any text); null where the catalog has no such message. `locale`, whose plural rules it reads, is `g.locale`, else the name of the catalog's file.
  */
 /** A scenario's `then` (SPEC.md §7): for each effect, a list of entries read in order, or one entry that holds every time. */
 export type ScenarioThen = Record<string, Array<Record<string, Scalar | null>> | Record<string, Scalar | null>>;
