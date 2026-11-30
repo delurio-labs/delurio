@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::expr::{identifiers, parse_expr, source, surely};
 use crate::graph::{Graph, Label, OPENER, State, UiNode, alternatives, is_dialog, is_row_place, shown_in};
 use crate::js::{self, Object, Value};
+use crate::modal::Modal;
 use crate::model::{Exploration, Model, PathResult, path_to};
 use crate::nodepath;
 use crate::wireframe::placeholder_value;
@@ -357,6 +358,49 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
     out
 }
 
+/// `focus.<state>` to a node that a modal dialog makes absent in every situation of the state the flow reaches: the
+/// node is inert there, outside the dialog that has the focus (SPEC.md §4, A modal dialog), so it is focus-not-shown
+pub fn check_modal_focus(g: &Graph, m: &Model, ex: &Exploration) -> Vec<UiProblem> {
+    let Some(focus) = g.ui().focus() else { return Vec::new() };
+    let modal = Modal::new(g, m, ex);
+    if !modal.any() || focus.is_empty() {
+        return Vec::new();
+    }
+    // for each entry: whether a situation of its state was reached, and the dialog that made the node absent in each
+    // (None once one situation did not)
+    let entries: Vec<(&String, String)> = focus.iter().map(|(s, n)| (s, js::to_js_string(n))).collect();
+    let mut seen: Vec<(bool, Option<&str>)> = vec![(false, None); entries.len()];
+    let mut ctx = Vec::new();
+    for i in 0..ex.len() {
+        let state = ex.state(i);
+        let mut filled = false;
+        for (k, (s, node)) in entries.iter().enumerate() {
+            if s.as_str() != state || (seen[k].0 && seen[k].1.is_none()) {
+                continue;
+            }
+            if !filled {
+                ex.ctx_into(i, &mut ctx);
+                filled = true;
+            }
+            let behind = modal.behind(node, state, &ctx);
+            seen[k] = (true, if seen[k].0 { seen[k].1.and(behind) } else { behind });
+        }
+    }
+    let mut out = Vec::new();
+    for ((state, node), (reached, behind)) in entries.iter().zip(seen) {
+        let (true, Some(dialog)) = (reached, behind) else { continue };
+        out.push(UiProblem {
+            rule: "focus-not-shown",
+            path: vec!["focus".to_string(), state.to_string()],
+            element: format!("focus/{state}"),
+            message: format!(
+                "focus.{state} gives the focus to {node}, which the modal dialog {dialog} makes absent wherever the flow is in {state}: while a modal dialog is shown, the nodes outside it are inert, and the focus is inside the dialog (SPEC.md §4)"
+            ),
+        });
+    }
+    out
+}
+
 /// the node key that keeps a node usable while its state's step runs, its event handled once the step ends, by the
 /// state the step's outcome enters (SPEC.md §4)
 pub const DURING_STEP: &str = "duringStep";
@@ -622,6 +666,8 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
     if pending.is_empty() {
         return Vec::new();
     }
+    // a node outside a modal dialog the situation shows is absent there, so it is not pressed (SPEC.md §4)
+    let modal = Modal::new(g, m, ex);
     // a repeat node's disabledWhen that reads its place among the rows disables it only where it holds in every row:
     // the flow does not know how many rows the app draws, so a row in which it does not hold may always be there
     let disabled_srcs: Vec<Option<String>> = pending.iter().map(|p| every_row(p.n, p.disabled_when)).collect();
@@ -664,12 +710,14 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
                 continue;
             }
             let p = &pending[k];
-            match enabled_in(&testers[k], state, &ctx) {
+            let here = enabled_in(&testers[k], state, &ctx).map(|e| e && modal.behind(p.node, state, &ctx).is_none());
+            match here {
                 // a press while the step runs waits for its outcome: held where that leads, from every situation
                 Some(true) if p.marked => {
                     let enabled = |s: &str, c: &[u16]| {
                         let shown = shown_in(p.n, s) && !takes_no_input(p.n, s);
-                        if shown { enabled_in(&testers[k], s, c) } else { Some(false) }
+                        let enabled = if shown { enabled_in(&testers[k], s, c) } else { Some(false) };
+                        enabled.map(|e| e && modal.behind(p.node, s, c).is_none())
                     };
                     let stops = stops.get_or_insert_with(|| outcome_stops(g, m, state, &ctx));
                     if let Some(l) = lands_unhandled(g, m, p.event, &enabled, stops, &mut waited[k]) {
@@ -856,6 +904,68 @@ states:
         assert!(
             steps_for("emits: NOTE, in: [viewing, saving, failed], readOnlyIn: [failed], duringStep: true").is_empty()
         );
+    }
+
+    /// a graph of FLOW whose ui.yaml has the nodes given, and `focus` as written
+    fn load_nodes(focus: &str, nodes: &str) -> Graph {
+        let ui = format!(
+            "schema: delurio-graph/0\nkind: ui\nid: t\nflow: t\ncatalog: catalog/en.json\nfocus: {focus}\nnodes:\n{nodes}"
+        );
+        let read = |file: &str| -> Result<String> {
+            match file {
+                "flow.yaml" => Ok(FLOW.to_string()),
+                "ui.yaml" => Ok(ui.clone()),
+                "catalog/en.json" => Ok("{}".to_string()),
+                _ => Err(Error::graph(format!("no {file}"), None)),
+            }
+        };
+        load_with("t", &read, &|file| matches!(file, "flow.yaml" | "ui.yaml" | "catalog/en.json"))
+            .expect("the graph loads")
+    }
+
+    // the page's Save, and a dialog shown while the save runs
+    const BEHIND: &str = "  page: { type: page, role: main, in: [editing, saving] }
+  button: { type: action, role: button, in: [editing, saving], emits: SAVE }
+  wait: { type: page, role: dialog, in: [saving] }
+  waitText: { type: status, role: status, in: [saving] }
+";
+
+    #[test]
+    fn a_node_outside_a_modal_dialog_is_not_pressed() {
+        let found = |nodes: &str| {
+            let g = load_nodes("{}", nodes);
+            let m = Model::new(g.flow.clone());
+            let ex = explore(&m, None, None).expect("the flow explores");
+            check_events(&g, &m, &ex).into_iter().map(|u| u.state).collect::<Vec<_>>()
+        };
+        // the dialog makes the page behind it absent while the save runs: its Save is not pressed there
+        assert!(found(BEHIND).is_empty());
+        // a dialog that is not modal leaves it as it is
+        assert_eq!(found(&BEHIND.replace("role: dialog,", "role: dialog, modal: false,")), ["saving"]);
+        // with no dialog, as before
+        assert_eq!(found(&BEHIND.replace("role: dialog,", "role: region,")), ["saving"]);
+    }
+
+    #[test]
+    fn the_focus_a_state_gives_to_a_node_behind_a_modal_dialog_is_not_shown() {
+        let said = |focus: &str, nodes: &str| {
+            let g = load_nodes(focus, nodes);
+            let m = Model::new(g.flow.clone());
+            let ex = explore(&m, None, None).expect("the flow explores");
+            check_modal_focus(&g, &m, &ex).into_iter().map(|p| (p.element, p.message)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said("{ saving: button }", BEHIND),
+            [(
+                "focus/saving".to_string(),
+                "focus.saving gives the focus to button, which the modal dialog wait makes absent wherever the flow is in saving: while a modal dialog is shown, the nodes outside it are inert, and the focus is inside the dialog (SPEC.md §4)".to_string()
+            )]
+        );
+        assert!(said("{ saving: waitText }", BEHIND).is_empty());
+        assert!(said("{ saving: button }", &BEHIND.replace("role: dialog,", "role: dialog, modal: false,")).is_empty());
+        // a dialog shown in some situations of the state only: the focus may be on the page in the others
+        let when = BEHIND.replace("in: [saving] }\n  waitText", "in: [saving], when: ready }\n  waitText");
+        assert!(said("{ saving: button }", &when).is_empty());
     }
 
     #[test]

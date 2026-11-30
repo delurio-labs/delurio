@@ -362,3 +362,27 @@ scenarios:
         ]
     );
 }
+
+// a dialog says whether it is modal; no other node does (SPEC.md §4)
+#[test]
+fn only_a_dialog_says_whether_it_is_modal() {
+    let ui = r#"schema: delurio-graph/0
+kind: ui
+id: demo.guide
+catalog: catalog/en.json
+nodes:
+  box: { type: page, role: dialog, modal: false, in: [shown] }
+  ask: { type: page, role: alertdialog, modal: true, in: [asking] }
+  page: { type: page, role: main, modal: false, in: [shown] }
+  note: { type: text, modal: true, in: [shown] }
+"#;
+    let found = findings_of("modal", &[("ui.yaml", ui)]);
+    let because = "(modal is only on a dialog: a page whose role is dialog or alertdialog)";
+    assert_eq!(
+        found[0].1,
+        [
+            format!("8:42 nodes.page.modal: is not allowed here {because}"),
+            format!("9:30 nodes.note.modal: is not allowed here {because}"),
+        ]
+    );
+}

@@ -568,6 +568,12 @@ pub fn is_dialog(n: Option<UiNode<'_>>) -> bool {
     n.is_some_and(|n| n.kind() == Some("page") && matches!(n.role(), Some("dialog" | "alertdialog")))
 }
 
+/// a dialog that makes the rest of the page absent while it is shown: every dialog but one that says `modal: false`
+/// (SPEC.md §4, A modal dialog)
+pub fn is_modal(n: Option<UiNode<'_>>) -> bool {
+    is_dialog(n) && !matches!(n.and_then(|n| n.get("modal")), Some(Value::Bool(false)))
+}
+
 /// the file a graph names, read as YAML, a YAML error carrying the file it is in
 fn read_graph_file(read: &dyn Fn(&str) -> Result<String>, file: &str) -> Result<Value> {
     read(file).and_then(|text| read_yaml(&text)).map_err(|e| e.placed(ErrorPlace::file(file)))

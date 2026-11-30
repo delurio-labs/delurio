@@ -30,7 +30,7 @@ use crate::schemas::{SchemaKind, schema_kind_of, validate_file};
 use crate::starts::check_starts;
 use crate::story::steps_by_events;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
-use crate::ui_check::{EVENT_UNHANDLED, check_events, check_ui};
+use crate::ui_check::{EVENT_UNHANDLED, check_events, check_modal_focus, check_ui};
 use crate::wireframe::render_screens;
 use crate::yaml::{key_at, parsing_once, read_yaml};
 
@@ -566,6 +566,10 @@ fn check_flow(dir: &str, domains: &mut DomainsSeen, kits: &mut IndexSet<String>)
         let ui = join2(dir, "ui.yaml");
         let text = read_text(&ui).unwrap_or_default();
         for p in check_ui(&g, &mut warn) {
+            out.push(result(p.rule, &ui, key_at(&text, &p.path), p.message, &id, p.element));
+        }
+        // the focus a state gives to a node that a modal dialog makes absent wherever the flow is there (SPEC.md §4)
+        for p in check_modal_focus(&g, &model, &ex) {
             out.push(result(p.rule, &ui, key_at(&text, &p.path), p.message, &id, p.element));
         }
         // a node's event is handled in every situation the exploration reached that shows the node enabled (SPEC.md §4)
