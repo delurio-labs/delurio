@@ -1,3 +1,4 @@
+import type { Exploration, Model } from './model.js';
 export type Scalar = string | number | boolean;
 export interface Transition {
     target: string;
@@ -109,6 +110,10 @@ export interface UiNode {
     /** How the node looks, never all it says (SPEC.md §4): a fixed tone, or each tone with the expression over the context under which the node takes it; the first that holds wins. */
     tone?: Tone | Partial<Record<Tone, string>>;
     duringStep?: boolean;
+    /** On a field: the states where it is shown read-only, keeping its value and its focus and taking no input (SPEC.md §4). */
+    readOnlyIn?: string[];
+    /** On a dialog: false where it leaves the page behind it as it is; every other dialog is modal (SPEC.md §4). */
+    modal?: boolean;
 }
 /** The tones a node may take (SPEC.md §4). */
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
@@ -122,6 +127,25 @@ export interface UiEdge {
 export declare const OPENER = "opener";
 export declare const CHECKABLE: readonly ['checkbox', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'switch'];
 export declare const isDialog: (n: UiNode | undefined) => boolean;
+/** A dialog that makes the rest of the page absent while it is shown: every dialog but one that says `modal: false` (SPEC.md §4). */
+export declare const isModal: (n: UiNode | undefined) => boolean;
+/** A graph's modal dialogs and the nodes outside them (SPEC.md §4, A modal dialog). */
+export interface ModalDialogs {
+    /** The modal dialogs, in the order of ui.yaml. */
+    dialogs: string[];
+    /** Each node that some situation shows with no modal dialog shown: the nodes a modal dialog makes absent where it is shown. */
+    outside: string[];
+}
+/**
+ * A graph's modal dialogs and the nodes outside them, over the situations of `ex` (an exploration of `m`) where it is
+ * given, else over every situation the flow reaches, as `check` reads it.
+ */
+export declare function modalDialogs(g: Graph, m: Model, ex?: Exploration | null): ModalDialogs;
+/**
+ * The modal dialog a situation shows (the first in ui.yaml), and the nodes of `modal.outside` it makes absent there:
+ * those the state shows by `in` and `unless`. Null where the situation shows no modal dialog.
+ */
+export declare function modalAbsent(g: Graph, m: Model, modal: ModalDialogs, state: string, ctx: Scalar[]): { dialog: string; absent: string[] } | null;
 export interface Ui {
     absent?: boolean;
     id: string;

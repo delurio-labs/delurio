@@ -160,6 +160,9 @@ export declare function identifiers(e: string): Array<string>
 /** `isDialog(n)` */
 export declare function isDialogNode(node?: string | undefined | null): boolean
 
+/** `isModal(n)`: a dialog that makes the rest of the page absent while it is shown */
+export declare function isModalNode(node?: string | undefined | null): boolean
+
 /** `keyAt(text, path)`, as JSON */
 export declare function keyAt(text: string, path: Array<string>): string
 
@@ -201,6 +204,20 @@ export declare function maskedNodesOf(g: NativeGraph, mask: Array<string>): Arra
 
 /** `menuRows(g, views)`, as JSON */
 export declare function menuRows(g: NativeNav, views: string): string
+
+/**
+ * `modalAbsent(g, m, modal, state, ctx)`: the first modal dialog a situation shows and the nodes of `outside` it
+ * makes absent there, those the state shows by their `in` and `unless`, as JSON `{ dialog, absent }`; null where the
+ * situation shows no modal dialog
+ */
+export declare function modalAbsentOf(g: NativeGraph, m: NativeModel, outside: Array<string>, state: string, ctx: Uint16Array): string
+
+/**
+ * `modalDialogs(g, m, ex)`: the graph's modal dialogs and the nodes outside them, as JSON `{ dialogs, outside }`
+ * (SPEC.md §4): over the situations of `ex` where it is given, else over every situation the flow reaches, walked as
+ * `check` walks it
+ */
+export declare function modalDialogsOf(g: NativeGraph, m: NativeModel, ex?: NativeExploration | undefined | null): string
 
 /** `narrate(g, m, steps)`, as JSON */
 export declare function narrate(g: NativeGraph, m: NativeModel, steps: PathSteps): string

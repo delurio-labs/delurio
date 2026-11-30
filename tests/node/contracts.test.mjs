@@ -447,3 +447,25 @@ test('thenEntry, thenEntries and thenProblems read a scenario then as a list in 
     [['markFresh', 'grantCovers'], ['nope']],
   );
 });
+
+test('modalDialogs and modalAbsent give the checker own reading of a modal dialog, and isModal says which is one', () => {
+  const dir = copy('examples/notes/edit');
+  // the page's title is drawn behind the dialog that asks before discarding
+  edit(join(dir, 'ui.yaml'), "    text: { key: Edit.title }\n    in: [editing, saving, saved]\n", "    text: { key: Edit.title }\n    in: [editing, saving, saved, discarding]\n");
+  const g = graph.load(dir);
+  const m = new model.Model(g.flow);
+  assert.equal(graph.isModal(g.ui.nodes.discardDialog), true);
+  assert.equal(graph.isModal({ ...g.ui.nodes.discardDialog, modal: false }), false);
+  assert.equal(graph.isModal(g.ui.nodes.title), false);
+  const md = graph.modalDialogs(g, m);
+  assert.deepEqual(md.dialogs, ['discardDialog']);
+  assert.ok(md.outside.includes('title') && md.outside.includes('save') && !md.outside.includes('keep'), md.outside.join(', '));
+  // over an exploration the caller gives: the same here, as it reaches every situation
+  assert.deepEqual(graph.modalDialogs(g, m, model.explore(m)), md);
+  assert.deepEqual(graph.modalAbsent(g, m, md, 'discarding', [false]), { dialog: 'discardDialog', absent: ['title'] });
+  assert.equal(graph.modalAbsent(g, m, md, 'editing', [false]), null);
+  // a dialog that says modal: false leaves the page as it is
+  const open = { ...g, ui: { ...g.ui, nodes: { ...g.ui.nodes, discardDialog: { ...g.ui.nodes.discardDialog, modal: false } } } };
+  assert.deepEqual(graph.modalDialogs(open, m), { dialogs: [], outside: [] });
+  assert.equal(graph.modalAbsent(open, m, graph.modalDialogs(open, m), 'discarding', [false]), null);
+});
