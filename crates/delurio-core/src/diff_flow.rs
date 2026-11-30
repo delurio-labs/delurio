@@ -815,7 +815,7 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
         };
         out.push(Change::new("screens", "ui samples", op_of(p, q), Some(say)).field(k).before(p).after(q));
     }
-    const NODE_KNOWN: [&str; 12] = [
+    const NODE_KNOWN: [&str; 13] = [
         "type",
         "component",
         "role",
@@ -826,6 +826,7 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
         "unless",
         "when",
         "disabledIn",
+        "readOnlyIn",
         "emits",
         "source",
     ];
@@ -858,16 +859,20 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
         let what = node_words(&a.g, &id, yn);
         let cap = capital(&what);
         out.extend(field_changes("screens", &key, raw(x), raw(y), &NODE_KNOWN, &|f, p, q| match f {
-            "in" | "unless" | "disabledIn" => {
+            "in" | "unless" | "disabledIn" | "readOnlyIn" => {
                 let list = |n: Option<&Value>| {
-                    if f == "disabledIn" {
-                        strings(member(n, "disabledIn")).into_iter().map(str::to_string).collect()
+                    if f == "disabledIn" || f == "readOnlyIn" {
+                        strings(member(n, f)).into_iter().map(str::to_string).collect()
                     } else {
                         shown_on(n)
                     }
                 };
                 let ch = word_changes(&list(x), &list(y));
-                let verb = if f == "disabledIn" { "disabled" } else { "shown" };
+                let verb = match f {
+                    "disabledIn" => "disabled",
+                    "readOnlyIn" => "read-only",
+                    _ => "shown",
+                };
                 let names =
                     |g: &Graph, xs: &[String]| join_words(&xs.iter().map(|s| state_name(g, s)).collect::<Vec<_>>());
                 let parts: Vec<String> = [
@@ -1387,6 +1392,26 @@ pub fn flow_same_behaviour(r: &FlowRun<'_>) -> String {
 mod tests {
     use super::*;
     use crate::wireframe::tests::exam;
+
+    // a field made read-only in a state, and no longer, is said as disabledIn is (SPEC.md §4)
+    #[test]
+    fn a_field_read_only_in_a_state_is_said_so() {
+        let side = |g: Graph| FlowSide { g, domain: None };
+        let said = |b: Graph, a: Graph| -> Vec<String> {
+            let s = flow_structure(&side(b), &side(a)).expect("compared");
+            s.changes.into_iter().filter(|c| c.key == "ui node option").filter_map(|c| c.say).collect()
+        };
+        let read_only = |u: String| {
+            u.replace(
+                "in: [answering], emits: CHOOSE }\n  results",
+                "in: [answering], readOnlyIn: [answering], emits: CHOOSE }\n  results",
+            )
+        };
+        let now = said(exam("ListItem", &|u| u), exam("ListItem", &read_only));
+        assert_eq!(now, ["List item “option” is now read-only on “Answering”."]);
+        let no_longer = said(exam("ListItem", &read_only), exam("ListItem", &|u| u));
+        assert_eq!(no_longer, ["List item “option” is no longer read-only on “Answering”."]);
+    }
 
     // a repeat's sample rows are compared as their JSON, and said so (SPEC.md §4)
     #[test]

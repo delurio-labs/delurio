@@ -123,6 +123,11 @@ fn a_tutorial_that_no_longer_matches_its_flow_stops_at_its_step() {
         tutorial_after("ui.yaml", "    disabledIn: [saving]", "    disabledIn: [editing, saving]"),
         one(&["steps", "3", "press"], "step 4: press save, which is disabled in editing")
     );
+    // a read-only node takes no input (SPEC.md §4)
+    assert_eq!(
+        tutorial_after("ui.yaml", "    emits: SAVE", "    emits: SAVE\n    readOnlyIn: [editing]"),
+        one(&["steps", "3", "press"], "step 4: press save, which is read-only in editing")
+    );
     assert_eq!(
         tutorial_after("flow.yaml", "      DONE: saved", "      DONE: editing"),
         one(&["steps", "5", "end"], "step 6: the tutorial ends in saved, and the flow is in editing here")

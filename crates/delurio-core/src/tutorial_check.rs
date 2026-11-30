@@ -845,6 +845,10 @@ impl Replay<'_> {
                 if n.is_some_and(|n| n.disabled_in().contains(&&*cur.state)) {
                     return stop(where_, format!("{step}: press {press}, which is disabled in {}", cur.state));
                 }
+                // a read-only field keeps its value and its focus, and takes no input (SPEC.md §4)
+                if n.is_some_and(|n| n.read_only_in().contains(&&*cur.state)) {
+                    return stop(where_, format!("{step}: press {press}, which is read-only in {}", cur.state));
+                }
                 let Some(emits) = n.and_then(|n| n.get("emits")) else {
                     return stop(where_, format!("{step}: press {press}, which sends no event"));
                 };

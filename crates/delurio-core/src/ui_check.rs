@@ -336,7 +336,12 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
         let why = if n.emits() == Some(NAVIGATE) {
             "it sends NAVIGATE, the person leaving the page, which is possible in every state (SPEC.md §2)".to_string()
         } else if !g.flow().states().any(|(s, st)| step_shows_enabled(n, s, st)) {
-            "no state that runs a step (invoke) shows it enabled, by its in, unless and disabledIn".to_string()
+            let by = if n.get("readOnlyIn").is_some() {
+                "in, unless, disabledIn and readOnlyIn"
+            } else {
+                "in, unless and disabledIn"
+            };
+            format!("no state that runs a step (invoke) shows it enabled, by its {by}")
         } else {
             continue;
         };
@@ -369,9 +374,16 @@ fn runs_step(st: State<'_>) -> bool {
     st.invoke().is_some()
 }
 
-/// whether a state that runs a step shows a node, by its `in` and `unless`, and does not disable it by `disabledIn`
+/// whether a state that runs a step shows a node, by its `in` and `unless`, and does not disable it by `disabledIn` or
+/// make it read-only by `readOnlyIn`
 fn step_shows_enabled(n: UiNode<'_>, state: &str, st: State<'_>) -> bool {
-    runs_step(st) && !st.is_final() && shown_in(n, state) && !n.disabled_in().contains(&state)
+    runs_step(st) && !st.is_final() && shown_in(n, state) && !takes_no_input(n, state)
+}
+
+/// whether a node takes no input in a state, whatever the context: it is disabled there (`disabledIn`), or a field
+/// shown read-only there (`readOnlyIn`), which keeps its value and its focus and sends no event (SPEC.md §4)
+pub fn takes_no_input(n: UiNode<'_>, state: &str) -> bool {
+    n.disabled_in().contains(&state) || n.read_only_in().contains(&state)
 }
 
 /// whether an event ends a step: DONE, or FAIL.<class> (SPEC.md §2, Events)
@@ -449,8 +461,9 @@ fn holds<F: Fn(&str, &[u16]) -> crate::error::Result<bool>>(
     t.as_ref().ok().and_then(|test| test(state, ctx).ok())
 }
 
-/// whether a node that its state shows and does not disable, by its `in`, `unless` and `disabledIn`, is shown enabled
-/// in a situation of that state: its `when` holds there and its `disabledWhen` does not; None when either throws there
+/// whether a node that its state shows and does not disable, by its `in`, `unless`, `disabledIn` and `readOnlyIn`, is
+/// shown enabled in a situation of that state: its `when` holds there and its `disabledWhen` does not; None when either
+/// throws there
 fn enabled_in<F: Fn(&str, &[u16]) -> crate::error::Result<bool>>(
     (when, disabled_when): &(Option<crate::error::Result<F>>, Option<crate::error::Result<F>>),
     state: &str,
@@ -572,7 +585,8 @@ fn lands_unhandled(
 /// Every node whose event (`emits`) a state that shows it enabled does not handle, once per node and state, in the
 /// order of the nodes and then of the states (SPEC.md §4). A node is shown enabled in a situation (a state and a
 /// context) the exploration reached when the state is in its `in` and not in its `unless`, its `when` holds in that
-/// context, the state is not in its `disabledIn`, and its `disabledWhen` does not hold there. The state handles the
+/// context, the state is not in its `disabledIn` nor, for a field, its `readOnlyIn` (a read-only field takes no input,
+/// so it sends no event there), and its `disabledWhen` does not hold there. The state handles the
 /// event when it has a transition on it in its `on`. Flows have no nested states and no transitions outside their
 /// states (SPEC.md §2, Several flows), so a state's `on` is all it handles. Three are not held (SPEC.md §2):
 /// - `NAVIGATE`, the person leaving the page, which is always possible: a node that sends it is never one;
@@ -596,11 +610,10 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
         let (Some(when), Some(disabled_when)) = (expression(n, "when"), expression(n, "disabledWhen")) else {
             continue;
         };
-        let disabled_in = n.disabled_in();
         let marked = during_step(n);
         for (state, st) in g.flow().states() {
             let passed = st.is_final() || st.0.get_array("always").is_some();
-            if passed || !shown_in(n, state) || disabled_in.contains(&state) || st.on_event(event).is_some() {
+            if passed || !shown_in(n, state) || takes_no_input(n, state) || st.on_event(event).is_some() {
                 continue;
             }
             pending.push(Pending { node, n, state, event, when, disabled_when, marked: marked && runs_step(st) });
@@ -655,7 +668,7 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
                 // a press while the step runs waits for its outcome: held where that leads, from every situation
                 Some(true) if p.marked => {
                     let enabled = |s: &str, c: &[u16]| {
-                        let shown = shown_in(p.n, s) && !p.n.disabled_in().contains(&s);
+                        let shown = shown_in(p.n, s) && !takes_no_input(p.n, s);
                         if shown { enabled_in(&testers[k], s, c) } else { Some(false) }
                     };
                     let stops = stops.get_or_insert_with(|| outcome_stops(g, m, state, &ctx));
@@ -832,6 +845,17 @@ states:
     fn a_node_disabled_in_the_state_is_not_held_to_it() {
         assert!(states_for("emits: SAVE, in: [editing, saving], disabledIn: [saving]").is_empty());
         assert_eq!(states_for("emits: SAVE, in: [editing, saving], disabledIn: [editing]"), ["saving"]);
+    }
+
+    #[test]
+    fn a_field_read_only_in_the_state_takes_no_input_there() {
+        // a field kept read-only while its form is sent sends no event there, as a disabled one does not (SPEC.md §4)
+        assert!(states_for("emits: SAVE, in: [editing, saving], readOnlyIn: [saving]").is_empty());
+        assert_eq!(states_for("emits: SAVE, in: [editing, saving], readOnlyIn: [editing]"), ["saving"]);
+        // a press while a step runs: the field read-only where the step's failure leads is not held there
+        assert!(
+            steps_for("emits: NOTE, in: [viewing, saving, failed], readOnlyIn: [failed], duringStep: true").is_empty()
+        );
     }
 
     #[test]
@@ -1218,8 +1242,15 @@ edges: {edges}
             found[0].message,
             "button is marked duringStep, but no state that runs a step (invoke) shows it enabled, by its in, unless and disabledIn: the marker keeps a node usable while its state's step runs, and holds its event where the step's outcome leads, so here it changes nothing (SPEC.md §4)"
         );
-        // shown in a step, but disabled there
+        // shown in a step, but disabled there, or read-only there
         assert_eq!(unused("emits: NOTE, in: [viewing, saving], disabledIn: [saving], duringStep: true").len(), 1);
+        let read_only = unused("emits: NOTE, in: [viewing, saving], readOnlyIn: [saving], duringStep: true");
+        assert_eq!(read_only.len(), 1);
+        assert!(
+            read_only[0].contains("shows it enabled, by its in, unless, disabledIn and readOnlyIn:"),
+            "{}",
+            read_only[0]
+        );
         assert_eq!(unused("emits: NOTE, in: [viewing, saving], unless: [saving], duringStep: true").len(), 1);
         // leaving the page is possible in every state
         let navigate = unused("emits: NAVIGATE, in: [viewing, saving], duringStep: true");

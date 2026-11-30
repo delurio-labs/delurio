@@ -415,6 +415,10 @@ impl<'a> UiNode<'a> {
     pub fn disabled_in(&self) -> Vec<&'a str> {
         strings(self.0.get("disabledIn"))
     }
+    /// `readOnlyIn`: the states where a field is shown read-only, keeping its value and its focus (SPEC.md §4)
+    pub fn read_only_in(&self) -> Vec<&'a str> {
+        strings(self.0.get("readOnlyIn"))
+    }
     pub fn disabled_when(&self) -> Option<&'a str> {
         str_of(self.0, "disabledWhen")
     }
@@ -909,7 +913,7 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
     }
     let ui_view = Ui(&ui);
     for (id, node) in ui_view.nodes() {
-        for key in ["in", "unless", "disabledIn"] {
+        for key in ["in", "unless", "disabledIn", "readOnlyIn"] {
             for (i, s) in strings(node.get(key)).into_iter().enumerate() {
                 if !fl.has_state(s) {
                     return Err(Error::graph(
@@ -918,6 +922,16 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
                     ));
                 }
             }
+        }
+        // a disabled control takes no focus and is not read as a value, a read-only one keeps both: a state says one
+        let disabled = node.disabled_in();
+        if let Some((i, s)) = node.read_only_in().into_iter().enumerate().find(|(_, s)| disabled.contains(s)) {
+            return Err(Error::graph(
+                format!(
+                    "ui node {id} is both disabled and read-only in {s}: a disabled field cannot have the focus and is not read as a value, while a read-only one keeps its value and its focus and takes no input, so a state is in one of disabledIn and readOnlyIn (SPEC.md §4)"
+                ),
+                Some(ErrorPlace::at("ui.yaml", &["nodes", id, "readOnlyIn", &i.to_string()])),
+            ));
         }
         // `checked` is an expression over the context (SPEC.md §3), read when the node is shown; a repeat node's may
         // read the row it is drawn for (`row.<field>`)
@@ -1071,6 +1085,24 @@ mod tests {
         assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at);
         // a variable, a guard and `state` are read
         assert!(load_node("when: \"ready and canSave and state == 'editing'\"").is_ok());
+    }
+
+    #[test]
+    fn a_field_is_read_only_in_states_of_the_flow_and_not_disabled_there_too() {
+        assert!(load_node("readOnlyIn: [editing]").is_ok());
+        assert!(load_node("disabledIn: [saved], readOnlyIn: [editing]").is_ok());
+        let e = load_node("readOnlyIn: [edting]").expect_err("it does not load");
+        assert_eq!(e.message, "ui node button names the unknown state edting");
+        let at =
+            |i: &str| Some(vec!["nodes".to_string(), "button".to_string(), "readOnlyIn".to_string(), i.to_string()]);
+        assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at("0"));
+        // a disabled field takes no focus and is not read as a value; a read-only one keeps both (SPEC.md §4)
+        let e = load_node("disabledIn: [editing], readOnlyIn: [saved, editing]").expect_err("it does not load");
+        assert_eq!(
+            e.message,
+            "ui node button is both disabled and read-only in editing: a disabled field cannot have the focus and is not read as a value, while a read-only one keeps its value and its focus and takes no input, so a state is in one of disabledIn and readOnlyIn (SPEC.md §4)"
+        );
+        assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at("1"));
     }
 
     #[test]
