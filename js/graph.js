@@ -51,8 +51,11 @@ export function maskedNodes(g, mask = ['credential']) {
   return native.maskedNodesOf(nativeGraph(g), [...mask]);
 }
 
-export function focusAfter(ui, from, to, pressed) {
-  return JSON.parse(native.focusAfterStep(json(ui), from ?? undefined, String(to), pressed ?? undefined));
+export function focusAfter(ui, from, to, pressed, gone) {
+  if (gone !== undefined && gone !== null && !Array.isArray(gone))
+    throw new TypeError('focusAfter: gone is a list of nodes');
+  const left = gone === undefined || gone === null ? undefined : gone.map(String);
+  return JSON.parse(native.focusAfterStep(json(ui), from ?? undefined, String(to), pressed ?? undefined, left));
 }
 
 export function alternatives(spec) {

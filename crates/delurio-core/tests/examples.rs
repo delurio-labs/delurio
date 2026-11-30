@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use delurio_core::graph::{FocusBy, file_exists, focus_after, load, load_with, read_file};
+use delurio_core::graph::{FocusBy, file_exists, focus_after, focus_after_gone, load, load_with, read_file};
 use delurio_core::model::{By, Config, Model, Step, cover, explore};
 use delurio_core::tutorial_check::check_tutorial;
 
@@ -34,6 +34,10 @@ fn the_focus_after_a_step() {
     assert_eq!(at(Some("saving"), "saved").as_deref(), Some("focus savedStatus"));
     assert_eq!(at(Some("editing"), "saving"), None);
     assert_eq!(at(Some("editing"), "editing"), None);
+    // where the node returnsFocus names is no longer drawn, the rules after it give the focus: the page under the
+    // dialog opens again at its initialFocus (SPEC.md §4, an opener that is gone)
+    let gone = focus_after_gone(edit.ui(), Some("discarding"), "editing", None, &["cancel"]).map(|f| (f.by, f.node));
+    assert_eq!(gone, Some((FocusBy::InitialFocus, "title".to_string())));
 }
 
 // "Paths cover every reachable state and every transition, the same in every run"

@@ -127,8 +127,8 @@ export declare function finalPaths(m: NativeModel, ex: NativeExploration): strin
 /** `findings(g, views, goals)`, as JSON */
 export declare function findings(g: NativeNav, views: string, goals: string): string
 
-/** `focusAfter(ui, from, to, pressed)`, as JSON (null when nothing has the focus) */
-export declare function focusAfterStep(ui: string, from: string | undefined | null, to: string, pressed?: string | undefined | null): string
+/** `focusAfter(ui, from, to, pressed, gone)`, as JSON (null when nothing has the focus) */
+export declare function focusAfterStep(ui: string, from: string | undefined | null, to: string, pressed?: string | undefined | null, gone?: Array<string> | undefined | null): string
 
 /** `frameLevel(e)`, the entry as JSON */
 export declare function frameLevel(entry: string): boolean

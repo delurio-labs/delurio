@@ -671,17 +671,36 @@ pub struct FocusAfter {
 
 /// The node that has focus once the flow has moved from the state `from` (None when it starts) into another state
 /// `to`, both states the flow stops in (SPEC.md §4, Focus): a dialog that closes gives it back to its `returnsFocus`
-/// node when `to` shows that node; else a page that opens gives it to its `initialFocus`, a dialog's before the page it
-/// covers; else `focus.<to>`. None when the graph does not say, and on a move from a state to itself. `pressed` is the
-/// node that was pressed to open the dialog, which a replay knows and the graph does not: a returnsFocus that lists
-/// several nodes, or says OPENER, gives the focus to it. Without it, a list gives the one node of it that `to` shows,
-/// and OPENER, or a list of which `to` shows several, gives None.
+/// node when that node is still drawn in `to`; else a page that opens gives it to its `initialFocus`, a dialog's before
+/// the page it covers; else `focus.<to>`. None when the graph does not say, and on a move from a state to itself.
+/// `pressed` is the node that was pressed to open the dialog, which a replay knows and the graph does not: a
+/// returnsFocus that lists several nodes, or says OPENER, gives the focus to it. Without it, a list gives the one node
+/// of it that `to` shows; a list of which `to` shows none gives way to the rules after returnsFocus; and OPENER, or a
+/// list of which `to` shows several, gives None. A node is drawn in `to` when `to` shows it, by its `in` and `unless`;
+/// what else takes it away, a `when` that does not hold or a row the step removed, only a walk knows
+/// (`focus_after_gone`).
 pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&str>) -> Option<FocusAfter> {
+    focus_after_gone(ui, from, to, pressed, &[])
+}
+
+/// `focus_after`, where the walk found the nodes `gone` no longer drawn in `to` although `to` shows them by their `in`
+/// and `unless`: a node whose `when` does not hold there, or one whose element the focus would go back to has left the
+/// page, such as the "⋯" of a row the step removed (SPEC.md §4, an opener that is gone). A returnsFocus to a node that
+/// is gone gives way to the rules after it: a page's `initialFocus`, then `focus.<to>`.
+pub fn focus_after_gone(
+    ui: Ui<'_>,
+    from: Option<&str>,
+    to: &str,
+    pressed: Option<&str>,
+    gone: &[&str],
+) -> Option<FocusAfter> {
     if from == Some(to) {
         return None;
     }
     let shown =
         |id: &str, state: Option<&str>| -> bool { state.is_some_and(|s| ui.node(id).is_some_and(|n| shown_in(n, s))) };
+    // still drawn where the flow lands: shown there, and not found gone by the walk
+    let drawn = |id: &str| shown(id, Some(to)) && !gone.contains(&id);
     let back = |node: &str, dialog: &str| FocusAfter {
         node: node.to_string(),
         by: FocusBy::ReturnsFocus,
@@ -698,7 +717,7 @@ pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&st
         if let FocusTarget::One(t) = &target
             && *t != OPENER
         {
-            if shown(t, Some(to)) {
+            if drawn(t) {
                 return Some(back(t, dialog));
             }
             continue;
@@ -709,17 +728,21 @@ pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&st
             FocusTarget::Any(list) => list.contains(&id),
         };
         if let Some(p) = pressed {
-            if allowed(p) && shown(p, Some(to)) {
+            if allowed(p) && drawn(p) {
                 return Some(back(p, dialog));
             }
             continue;
         }
         let candidates: Vec<&str> = match &target {
-            FocusTarget::Any(list) => list.iter().copied().filter(|id| shown(id, Some(to))).collect(),
+            FocusTarget::Any(list) => list.iter().copied().filter(|id| drawn(id)).collect(),
             FocusTarget::One(_) => Vec::new(),
         };
         if candidates.len() == 1 {
             return Some(back(candidates[0], dialog));
+        }
+        // no node of the list is drawn: whichever opened the dialog is gone, and the rules after this one say
+        if candidates.is_empty() && matches!(target, FocusTarget::Any(_)) {
+            continue;
         }
         return None;
     }
