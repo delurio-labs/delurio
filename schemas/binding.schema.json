@@ -1424,6 +1424,14 @@
                   ]
                 },
                 "description": "The :params of its route for this page, over the binding's own."
+              },
+              "serial": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "The personas or accounts that open this page one at a time, while their other visits go at once: what the page holds is one person's at a time, such as an editor's lock."
               }
             }
           }
