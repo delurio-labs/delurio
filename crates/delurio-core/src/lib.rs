@@ -29,6 +29,7 @@ pub mod nav;
 pub mod needs;
 pub mod nodepath;
 pub mod schemas;
+pub mod screen_only;
 pub mod starts;
 pub mod story;
 pub mod tutorial_check;
