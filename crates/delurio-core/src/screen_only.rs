@@ -13,8 +13,8 @@
 //!   flow, names only effects the flow has, which change no other variable, and has a guard that can never throw
 //!   (`Model::pure`): what the alternatives do then differs only in the variables they change;
 //! - no expression reads it, through the named guards it names, but the guards of those alternatives and the `when` of
-//!   a node that sends no event, is no dialog and is no node `focus` names: no other transition's guard, no assertion,
-//!   no `starts.given`, no `disabledWhen`, `checked` or `tone`;
+//!   a node that sends no event, is no dialog and is no node `focus` or a `whenGone` names: no other transition's guard,
+//!   no assertion, no `starts.given`, no `disabledWhen`, `checked` or `tone`;
 //! - the flow's tutorial names neither it nor a node whose `when` reads it, as a word anywhere in tutorial.yaml.
 //!
 //! A flow that has an expression that does not parse, or a guard or an assertion that is no expression, has none.
@@ -180,7 +180,10 @@ fn screen_only_names<'a>(g: &'a Graph, m: &'a Model, tutorial: Option<&str>) -> 
     // the screens: a node's `when` may read one only where the node sends no event, is no dialog and has no focus
     // given to it; nothing else of a node may
     let ui = g.ui();
-    let focused: HashSet<String> = ui.focus().into_iter().flat_map(|f| f.values()).flat_map(focus_nodes).collect();
+    // the nodes focus names, and those a whenGone names, of a node or of an edge (SPEC.md §4)
+    let mut focused: HashSet<String> = ui.focus().into_iter().flat_map(|f| f.values()).flat_map(focus_nodes).collect();
+    focused.extend(ui.nodes().flat_map(|(_, n)| n.when_gone()).map(str::to_string));
+    focused.extend(ui.edges().iter().flat_map(|e| e.when_gone()).map(str::to_string));
     let mut by_screens: Vec<(&str, HashSet<String>)> = Vec::new();
     for (id, n) in ui.nodes() {
         if let Some(Value::String(src)) = n.get("when") {

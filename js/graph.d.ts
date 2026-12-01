@@ -114,6 +114,8 @@ export interface UiNode {
     readOnlyIn?: string[];
     /** On a dialog: false where it leaves the page behind it as it is; every other dialog is modal (SPEC.md §4). */
     modal?: boolean;
+    /** On a node that sends an event: the node that has focus when this node was pressed and the state the flow lands in no longer draws it, or a list of nodes of which the first drawn has it (SPEC.md §4, a pressed node that is gone). */
+    whenGone?: string | string[];
 }
 /** The tones a node may take (SPEC.md §4). */
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
@@ -211,10 +213,11 @@ export declare function thenEntries(then: ScenarioThen | undefined | null, effec
 /** What a scenario's `then` names that the graph's flow does not have: an effect, a variable the effect's havoc does not list, a value the variable does not have. Its shape is the binding schema's to say. */
 export declare function thenProblems(g: Graph, then: ScenarioThen): Array<{ path: string[]; message: string }>;
 export declare function catalogWords(g: Graph, key: string, values?: Readonly<Record<string, Scalar>>, locale?: string): string | RegExp | null;
-/** The node that has focus after a move, and which part of ui.yaml gives it: `returnsFocus` (the node it names, or its edge's `whenGone` where that node is gone) from the dialog that closes, the `initialFocus` of the page that opens, or `focus.<state>` (the first of its list drawn). */
+/** The node that has focus after a move, and which part of ui.yaml gives it: `returnsFocus` (the node it names, or its edge's `whenGone` where that node is gone) from the dialog that closes, the `initialFocus` of the page that opens, or `focus`: `focus.<state>` (the first of its list drawn), or, from the node pressed, that node's own `whenGone` where the move took it away. */
 export interface FocusAfter {
     node: string;
     by: 'returnsFocus' | 'initialFocus' | 'focus';
+    /** The dialog that closed, the page that opened, or, by `focus`, the node pressed whose own `whenGone` gave the focus. */
     from?: string;
 }
 export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string, gone?: readonly string[]): FocusAfter | null;

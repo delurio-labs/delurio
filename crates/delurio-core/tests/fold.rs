@@ -378,6 +378,9 @@ fn a_variable_is_folded_only_where_nothing_but_its_own_toggle_and_passive_words_
     assert_eq!(disclosure("dialog", f, &dialog, None), Vec::<String>::new());
     let focused = edit(u, "nodes:\n", "focus: { page: folded }\nnodes:\n");
     assert_eq!(disclosure("focused", f, &focused, None), Vec::<String>::new());
+    // words a pressed node gives the focus to where it is gone (whenGone)
+    let gone = edit(u, "in: [page], emits: SAVE", "in: [page], emits: SAVE, whenGone: [folded]");
+    assert_eq!(disclosure("gone", f, &gone, None), Vec::<String>::new());
     // a toggle that leaves its state, that changes another variable too, whose guard may throw, in a step's state
     let leaves = edit(f, "- { target: page, effect: [closed] }", "- { target: saved, effect: [closed] }");
     assert_eq!(disclosure("leaves", &leaves, u, None), ["other"]);

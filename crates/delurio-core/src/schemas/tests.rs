@@ -497,3 +497,27 @@ nodes:
         ]
     );
 }
+
+// a node that sends an event says where the focus goes when it was pressed and is gone; no other node does (SPEC.md §4)
+#[test]
+fn a_node_s_when_gone_is_on_a_node_that_sends_an_event() {
+    let ui = r#"schema: delurio-graph/0
+kind: ui
+id: demo.invitations
+catalog: catalog/en.json
+nodes:
+  sendAgain: { type: action, role: button, emits: SEND_AGAIN, whenGone: resentNote }
+  replay: { type: action, role: button, emits: REPLAY, whenGone: [replayingStatus, replayFailedAlert] }
+  resentNote: { type: status, role: status, whenGone: sendAgain }
+  resend: { type: action, role: button, emits: RESEND, whenGone: [] }
+"#;
+    let because =
+        "(whenGone is only on a node that sends an event: where the focus goes when the node pressed is gone)";
+    assert_eq!(
+        findings_of("node-when-gone", &[("ui.yaml", ui)])[0].1,
+        [
+            format!("8:55 nodes.resentNote.whenGone: is not allowed here {because}"),
+            "9:66 nodes.resend.whenGone: needs at least 1 item".to_string()
+        ]
+    );
+}

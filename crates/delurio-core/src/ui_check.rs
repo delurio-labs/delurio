@@ -117,6 +117,31 @@ fn closes_into(g: &Graph, dialog: &str) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// the states a press of a node leads to (SPEC.md §4, a pressed node that is gone): from each state that shows it, the
+/// states the flow stops in after its event, past states with `always`; and past a state that runs a step, the states
+/// the step's outcomes lead to, as far as steps go, where the person can act again
+fn press_leads_to(g: &Graph, n: UiNode<'_>) -> Vec<String> {
+    let Some(emits) = n.get("emits") else { return Vec::new() };
+    // the event a node sends, as the key `on[emits ?? '']` looks up
+    let event = if emits.is_null() { String::new() } else { js::to_js_string(emits) };
+    let mut todo: VecDeque<String> = VecDeque::new();
+    for s in g.flow().state_names() {
+        if shown_in(n, s) {
+            todo.extend(stops_after(g, s, Some(&event)));
+        }
+    }
+    let mut out: IndexSet<String> = IndexSet::new();
+    while let Some(t) = todo.pop_front() {
+        if !out.insert(t.clone()) {
+            continue;
+        }
+        if g.flow().state(&t).is_some_and(|st| st.invoke().is_some()) {
+            todo.extend(stops_after(g, &t, None));
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// the nodes that open a dialog: each is shown in a state that does not show the dialog, and sends an event that leads
 /// from there to a state that shows it (SPEC.md §4, the node that opened a dialog)
 fn openers_of(g: &Graph, dialog: &str) -> Vec<String> {
@@ -315,6 +340,44 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
                 path.clone(),
                 at,
                 format!("returnsFocus gives the focus of {dialog} {who} but {place} (SPEC.md §4)"),
+            );
+        }
+    }
+    // a node's own whenGone (SPEC.md §4, a pressed node that is gone): each node of it shown, by its in and unless, in
+    // a state a press of the node leads to; one that is no node keeps the graph from loading, and one on a node that
+    // sends no event is the schema's to say
+    for (id, n) in ui.nodes() {
+        let (one, raw): (bool, Vec<&Value>) = match n.get("whenGone") {
+            Some(Value::Array(items)) => (false, items.iter().collect()),
+            Some(w) => (true, vec![w]),
+            None => continue,
+        };
+        let Some(emits) = n.get("emits") else { continue };
+        let event = if emits.is_null() { String::new() } else { js::to_js_string(emits) };
+        let leads = press_leads_to(g, n);
+        for (j, v) in raw.into_iter().enumerate() {
+            let Some((w, wn)) = v.as_str().and_then(|w| ui.node(w).map(|wn| (w, wn))) else { continue };
+            if leads.iter().any(|s| shown_in(wn, s)) {
+                continue;
+            }
+            let place = if leads.is_empty() {
+                format!("its event {event} leads to no state the flow stops in")
+            } else {
+                format!("no state its event {event} leads to shows it ({})", listed(&leads))
+            };
+            let mut at = vec!["nodes".to_string(), id.to_string(), "whenGone".to_string()];
+            let mut element = format!("nodes/{id}/whenGone");
+            if !one {
+                at.push(j.to_string());
+                element = format!("{element}/{w}");
+            }
+            push(
+                "focus-not-shown",
+                at,
+                element,
+                format!(
+                    "whenGone of {id} gives the focus to {w} where {id}, pressed, is gone, but {place} (SPEC.md §4)"
+                ),
             );
         }
     }
@@ -1556,6 +1619,135 @@ edges: {edges}
             [
                 "whenGone gives the focus of dialog to title where the node its returnsFocus names is gone, but no state dialog closes into shows it (listing and removed) (SPEC.md §4)",
                 "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing has no focus.<state> and does not show removedNote or title, the edge's whenGone, which give the focus where the node is no longer drawn (SPEC.md §4)"
+            ]
+        );
+    }
+
+    // Invitations: an open one's Resend sends it again and keeps its row; a ran-out one's Send again (sendAgain) moves
+    // its row to the open ones, and the note that says so takes the focus. Both run the same step; ask opens a dialog.
+    const RESEND: &str = "schema: delurio-graph/0
+kind: flow
+id: t
+initial: listing
+states:
+  listing:
+    on:
+      RESEND: resending
+      SEND_AGAIN: resending
+      ASK: asking
+      NOPE: listing
+  resending:
+    invoke: { action: resend }
+    on:
+      DONE: listing
+      FAIL: listing
+  asking:
+    on:
+      KEEP: listing
+";
+
+    /// a graph of RESEND whose page is shown in `page_in`, whose sendAgain says `when_gone`, with `focus` as written
+    fn resending(page_in: &str, when_gone: &str, focus: &str) -> Graph {
+        let ui = format!(
+            "schema: delurio-graph/0
+kind: ui
+id: t
+flow: t
+catalog: catalog/en.json
+focus: {focus}
+nodes:
+  page: {{ type: page, component: Page, role: main, in: {page_in}, initialFocus: title }}
+  title: {{ type: text, component: Heading, role: heading, in: [listing, resending, asking] }}
+  resend: {{ type: action, component: Button, role: button, repeat: open, in: [listing, resending], disabledIn: [resending], emits: RESEND }}
+  sendAgain: {{ type: action, component: Button, role: button, repeat: expired, in: [listing, resending], disabledIn: [resending], emits: SEND_AGAIN, whenGone: {when_gone} }}
+  resentNote: {{ type: status, component: Status, role: status, in: [listing] }}
+  working: {{ type: status, component: Status, role: status, in: [resending] }}
+  ask: {{ type: action, component: Button, role: button, in: [listing], emits: ASK, whenGone: resentNote }}
+  dialog: {{ type: page, component: Page, role: alertdialog, in: [asking], initialFocus: keep }}
+  keep: {{ type: action, component: Button, role: button, in: [asking], emits: KEEP }}
+  orphan: {{ type: action, component: Button, role: button, in: [asking], emits: NOPE, whenGone: title }}
+edges:
+  - {{ returnsFocus: [dialog, ask] }}
+"
+        );
+        let read = |file: &str| -> Result<String> {
+            match file {
+                "flow.yaml" => Ok(RESEND.to_string()),
+                "ui.yaml" => Ok(ui.clone()),
+                "catalog/en.json" => Ok("{}".to_string()),
+                _ => Err(Error::graph(format!("no {file}"), None)),
+            }
+        };
+        load_with("t", &read, &|file| matches!(file, "flow.yaml" | "ui.yaml" | "catalog/en.json"))
+            .expect("the graph loads")
+    }
+
+    #[test]
+    fn a_pressed_node_that_the_step_takes_away_gives_the_focus_to_its_when_gone() {
+        use crate::graph::{FocusBy, focus_after_gone};
+        let all = "[listing, resending, asking]";
+        let at = |g: &Graph, from: Option<&str>, to: &str, pressed: &str, gone: &[&str]| {
+            focus_after_gone(g.ui(), from, to, Some(pressed), gone).map(|f| (f.by, f.node, f.from))
+        };
+        let own = |node: &str| Some((FocusBy::Focus, node.to_string(), Some("sendAgain".to_string())));
+        // Send again: its row moved away with it, and the first of its whenGone the page draws has the focus
+        let g = resending(all, "[working, resentNote]", "{}");
+        assert_eq!(at(&g, Some("resending"), "listing", "sendAgain", &["sendAgain"]), own("resentNote"));
+        assert_eq!(at(&g, Some("resending"), "listing", "sendAgain", &["sendAgain", "resentNote"]), None);
+        // still drawn (another ran-out row), or a node that says no whenGone (Resend): nothing more, as before
+        assert_eq!(at(&g, Some("resending"), "listing", "sendAgain", &[]), None);
+        assert_eq!(at(&g, Some("resending"), "listing", "resend", &["resend"]), None);
+        // before focus.<state>, and before the initialFocus of a page that opens
+        let g = resending(all, "resentNote", "{ listing: title }");
+        assert_eq!(at(&g, Some("resending"), "listing", "sendAgain", &["sendAgain"]), own("resentNote"));
+        let f = at(&g, Some("resending"), "listing", "sendAgain", &["sendAgain", "resentNote"]);
+        assert_eq!(f, Some((FocusBy::Focus, "title".to_string(), None)));
+        let g = resending("[listing, asking]", "resentNote", "{}");
+        assert_eq!(at(&g, Some("resending"), "listing", "sendAgain", &["sendAgain"]), own("resentNote"));
+        let f = at(&g, Some("resending"), "listing", "sendAgain", &[]);
+        assert_eq!(f, Some((FocusBy::InitialFocus, "title".to_string(), Some("page".to_string()))));
+        // where a dialog closes on the move, its edge says, and the node's own whenGone does not
+        let g = resending(all, "resentNote", "{}");
+        assert_eq!(at(&g, Some("asking"), "listing", "ask", &["ask"]), None);
+        // a page loaded anew: nothing was pressed on it
+        let f = at(&g, None, "listing", "sendAgain", &["sendAgain"]);
+        assert_eq!(f, Some((FocusBy::InitialFocus, "title".to_string(), Some("page".to_string()))));
+    }
+
+    #[test]
+    fn a_pressed_node_s_when_gone_is_shown_where_its_event_leads() {
+        let said = |when_gone: &str| -> Vec<(String, String, String)> {
+            check_ui(&resending("[listing, resending, asking]", when_gone, "{}"), &mut |_| {})
+                .into_iter()
+                .filter(|p| p.rule == "focus-not-shown")
+                .map(|p| (p.path.join("."), p.element, p.message))
+                .collect()
+        };
+        // the event leads to the step's state and, past the step, to the page again: resentNote is shown there. Ask's
+        // leads to its dialog only, which gives the focus back by its edge when it closes: its own whenGone is never
+        // used, and the check says so; orphan's event leads nowhere
+        let ask = (
+            "nodes.ask.whenGone".to_string(),
+            "nodes/ask/whenGone".to_string(),
+            "whenGone of ask gives the focus to resentNote where ask, pressed, is gone, but no state its event ASK leads to shows it (asking) (SPEC.md §4)".to_string(),
+        );
+        let orphan = (
+            "nodes.orphan.whenGone".to_string(),
+            "nodes/orphan/whenGone".to_string(),
+            "whenGone of orphan gives the focus to title where orphan, pressed, is gone, but its event NOPE leads to no state the flow stops in (SPEC.md §4)".to_string(),
+        );
+        assert_eq!(said("resentNote"), [ask.clone(), orphan.clone()]);
+        assert_eq!(said("[working, resentNote]"), [ask.clone(), orphan.clone()]);
+        assert_eq!(
+            said("[resentNote, keep]"),
+            [
+                (
+                    "nodes.sendAgain.whenGone.1".to_string(),
+                    "nodes/sendAgain/whenGone/keep".to_string(),
+                    "whenGone of sendAgain gives the focus to keep where sendAgain, pressed, is gone, but no state its event SEND_AGAIN leads to shows it (resending and listing) (SPEC.md §4)".to_string()
+                ),
+                ask,
+                orphan
             ]
         );
     }
