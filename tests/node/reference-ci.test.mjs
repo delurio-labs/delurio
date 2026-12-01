@@ -89,6 +89,20 @@ test('Where the node a dialog returns the focus to is gone, the rules after retu
   assert.throws(() => focusAfter(edit.ui, 'discarding', 'editing', undefined, 'cancel'), TypeError);
 });
 
+test('Where the node a dialog returns the focus to is gone, its whenGone has it, before the rules after: focusAfter', () => {
+  const edit = load('examples/notes/edit');
+  edit.ui.edges = edit.ui.edges.map((e) => (e.returnsFocus === undefined ? e : { ...e, whenGone: 'bodyField' }));
+  const at = (from, to, pressed, gone) => {
+    const f = focusAfter(edit.ui, from, to, pressed, gone);
+    return f === null ? null : `${f.by} ${f.node}${f.from === undefined ? '' : ` from ${f.from}`}`;
+  };
+  assert.equal(at('discarding', 'editing', undefined, []), 'returnsFocus cancel from discardDialog');
+  assert.equal(at('discarding', 'editing', undefined, ['cancel']), 'returnsFocus bodyField from discardDialog');
+  assert.equal(at('discarding', 'editing', 'cancel', ['cancel']), 'returnsFocus bodyField from discardDialog');
+  assert.equal(at('discarding', 'editing', 'cancel', ['cancel', 'bodyField']), 'initialFocus title from page');
+  assert.equal(at('discarding', 'left', 'cancel', ['cancel']), null);
+});
+
 test('Evidence is found under --app, and a walk leaves out what only missing needs draw (planned, readNeeds)', () => {
   const restore = readNeeds('examples/notes/restore');
   assert.deepEqual([...planned(restore).nodes], [['keptFor', ['says-when-it-is-erased']]]);
