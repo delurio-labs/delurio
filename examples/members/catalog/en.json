@@ -1,0 +1,18 @@
+{
+  "Members.title": "Members",
+  "Members.member": "{name}",
+  "Members.remove": "Remove {name}",
+  "Members.invitation": "{address}, invited",
+  "Members.cancel": "Cancel the invitation to {address}",
+  "Members.removed": "The member is removed",
+  "Members.cancelled": "The invitation is cancelled",
+  "Remove.title": "Remove this member from the workspace?",
+  "Remove.confirm": "Remove",
+  "Remove.keep": "Keep the member",
+  "Remove.working": "Removing the member",
+  "Cancel.title": "Cancel this invitation?",
+  "Cancel.confirm": "Cancel the invitation",
+  "Cancel.keep": "Keep the invitation",
+  "Cancel.working": "Cancelling the invitation",
+  "Changes.note": "Removing a member takes away their access to the workspace's notes at once; cancelling an invitation makes its link stop working. Either can be undone only by inviting them again."
+}

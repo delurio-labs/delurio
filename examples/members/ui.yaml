@@ -1,0 +1,169 @@
+# The members page: a row for each member and each invitation, with its own button. Removing a member, and cancelling
+# an invitation, each ask first in a dialog. Keeping gives the focus back to the button pressed; done, the row is gone
+# with its button, and the focus goes to the notice that says what was done: each dialog's own (whenGone), as
+# focus.listing could name one node for both (SPEC.md §4).
+schema: delurio-graph/0
+kind: ui
+id: example.members
+flow: example.members
+status: proposed
+catalog: catalog/en.json
+locales: [en]
+samples:
+  members: [{ name: Ada Lovelace }, { name: Alan Turing }]
+  invitations: [{ address: grace@example.com }]
+changes: { key: Changes.note }
+
+nodes:
+  page:
+    type: page
+    component: Page
+    role: main
+    name: { labelledBy: title }
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    initialFocus: title
+  title:
+    type: text
+    component: Heading
+    role: heading
+    text: { key: Members.title }
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+  removedNote:
+    type: status
+    component: Status
+    role: status
+    text: { key: Members.removed }
+    in: [listing]
+    when: "done == 'removed'"
+  cancelledNote:
+    type: status
+    component: Status
+    role: status
+    text: { key: Members.cancelled }
+    in: [listing]
+    when: "done == 'cancelled'"
+  members:
+    type: list
+    component: List
+    role: list
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+  member:
+    type: text
+    component: ListItem
+    role: listitem
+    repeat: members
+    text: { key: Members.member, params: { name: row.name } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+  memberRemove:
+    type: action
+    component: Button
+    role: button
+    intent: secondary
+    repeat: members
+    text: { key: Members.remove, params: { name: row.name } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    emits: REMOVE
+  invitations:
+    type: list
+    component: List
+    role: list
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+  invitation:
+    type: text
+    component: ListItem
+    role: listitem
+    repeat: invitations
+    text: { key: Members.invitation, params: { address: row.address } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+  invitationCancel:
+    type: action
+    component: Button
+    role: button
+    intent: secondary
+    repeat: invitations
+    text: { key: Members.cancel, params: { address: row.address } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    emits: CANCEL_INVITATION
+
+  removeDialog:
+    type: page
+    component: Page
+    role: alertdialog
+    name: { labelledBy: removeTitle }
+    in: [askingRemove, removing]
+    initialFocus: removeTitle
+  removeTitle:
+    type: text
+    component: Heading
+    role: heading
+    text: { key: Remove.title }
+    in: [askingRemove, removing]
+  removeConfirm:
+    type: action
+    component: Button
+    role: button
+    intent: confirm
+    text: { key: Remove.confirm }
+    in: [askingRemove, removing]
+    disabledIn: [removing]
+    emits: CONFIRM
+  removeKeep:
+    type: action
+    component: Button
+    role: button
+    intent: dismiss
+    text: { key: Remove.keep }
+    in: [askingRemove, removing]
+    disabledIn: [removing]
+    emits: KEEP
+  removeWorking:
+    type: status
+    component: Status
+    role: status
+    text: { key: Remove.working }
+    in: [removing]
+
+  cancelDialog:
+    type: page
+    component: Page
+    role: alertdialog
+    name: { labelledBy: cancelTitle }
+    in: [askingCancel, cancelling]
+    initialFocus: cancelTitle
+  cancelTitle:
+    type: text
+    component: Heading
+    role: heading
+    text: { key: Cancel.title }
+    in: [askingCancel, cancelling]
+  cancelConfirm:
+    type: action
+    component: Button
+    role: button
+    intent: confirm
+    text: { key: Cancel.confirm }
+    in: [askingCancel, cancelling]
+    disabledIn: [cancelling]
+    emits: CONFIRM
+  cancelKeep:
+    type: action
+    component: Button
+    role: button
+    intent: dismiss
+    text: { key: Cancel.keep }
+    in: [askingCancel, cancelling]
+    disabledIn: [cancelling]
+    emits: KEEP
+  cancelWorking:
+    type: status
+    component: Status
+    role: status
+    text: { key: Cancel.working }
+    in: [cancelling]
+
+edges:
+  - { labelledBy: [page, title] }
+  - { labelledBy: [removeDialog, removeTitle] }
+  - { labelledBy: [cancelDialog, cancelTitle] }
+  - { returnsFocus: [removeDialog, memberRemove], whenGone: removedNote }
+  - { returnsFocus: [cancelDialog, invitationCancel], whenGone: cancelledNote }

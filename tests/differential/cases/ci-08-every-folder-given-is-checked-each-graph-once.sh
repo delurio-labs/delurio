@@ -10,7 +10,7 @@ grep -F 'delurio check: 4 graphs' "$TMPDIR_CASE/second.txt"
 
 "$DELURIO" check examples examples/notes --strict > "$TMPDIR_CASE/twice.txt" 2>&1
 cat "$TMPDIR_CASE/twice.txt"
-grep -F 'delurio check: 5 graphs, 0 errors' "$TMPDIR_CASE/twice.txt"
+grep -F 'delurio check: 6 graphs, 0 errors' "$TMPDIR_CASE/twice.txt"
 
 code=0
 "$DELURIO" check examples "$TMPDIR_CASE/nowhere" --strict > "$TMPDIR_CASE/nowhere.txt" 2>&1 || code=$?
