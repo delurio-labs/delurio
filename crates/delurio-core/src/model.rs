@@ -635,7 +635,7 @@ impl Model {
     }
 
     /// the position of a state in flow.states
-    fn state_index(&self, state: &str) -> u32 {
+    pub(crate) fn state_index(&self, state: &str) -> u32 {
         self.state_at.get(state).copied().unwrap_or(NO_STATE)
     }
 
@@ -1114,6 +1114,37 @@ impl Model {
         Ok(())
     }
 
+    /// The contexts a pair leaves by the way named `taken` (`<state>|<event>|<alternative>`), where it takes that way:
+    /// the alternatives of its event are tried in order, as `steps` tries them, and none of the state's other events;
+    /// each context is handed to `each`. Nothing where the way is not the first alternative whose guard holds. A pair
+    /// the exploration reached has had all its steps made already, so nothing here throws that `steps` would not.
+    pub fn each_taken(
+        &self,
+        state: &str,
+        ctx: &[u16],
+        taken: &str,
+        each: &mut dyn FnMut(&[u16]) -> Result<()>,
+    ) -> Result<()> {
+        let Some(ways) = self.ways.get(self.state_index(state) as usize) else { return Ok(()) };
+        let Some(group) = ways.groups.iter().find(|g| g.iter().any(|a| &*a.taken == taken)) else { return Ok(()) };
+        let n = ctx.len();
+        let (mut out, mut tmp) = (Vec::new(), Vec::new());
+        for a in group {
+            if !self.passes(a, state, ctx)? {
+                continue;
+            }
+            if &*a.taken != taken {
+                return Ok(());
+            }
+            let count = self.apply(&a.effects, ctx, &mut out, &mut tmp)?;
+            for k in 0..count {
+                each(&out[k * n..(k + 1) * n])?;
+            }
+            return Ok(());
+        }
+        Ok(())
+    }
+
     pub fn steps(&self, state: &str, ctx: &[u16]) -> Result<Vec<Step>> {
         let mut out = Vec::new();
         let mut scratch = (Vec::new(), Vec::new());
@@ -1151,6 +1182,19 @@ impl Model {
     }
 
     pub fn initials(&self) -> Vec<Ctx> {
+        let (choices, total) = self.initial_choices();
+        let mut out = Vec::with_capacity(total);
+        let mut c = vec![0u16; choices.len()];
+        for k in 0..total {
+            nth_start(&choices, k, &mut c);
+            out.push(c.clone().into_boxed_slice());
+        }
+        out
+    }
+
+    /// the starting values of each variable, and how many combinations of them there are (none where they are more than
+    /// a number can hold): every combination, the first variable slowest, is a start (`initial_at`)
+    fn initial_choices(&self) -> (Vec<Vec<u16>>, usize) {
         // every combination of the starting values, the first variable slowest: the order the nested lists gave
         let choices: Vec<Vec<u16>> = (0..self.vars.len())
             .map(|i| match self.initial_codes[i] {
@@ -1158,18 +1202,8 @@ impl Model {
                 Some(c) => vec![c],
             })
             .collect();
-        let Some(total) = choices.iter().try_fold(1usize, |n, c| n.checked_mul(c.len())) else { return Vec::new() };
-        let mut out = Vec::with_capacity(total);
-        for k in 0..total {
-            let mut c = vec![0u16; choices.len()];
-            let mut rest = k;
-            for i in (0..choices.len()).rev() {
-                c[i] = choices[i][rest % choices[i].len()];
-                rest /= choices[i].len();
-            }
-            out.push(c.into_boxed_slice());
-        }
-        out
+        let total = choices.iter().try_fold(1usize, |n, c| n.checked_mul(c.len())).unwrap_or(0);
+        (choices, total)
     }
 
     /// the values of the variables that start from any value: the starting situation a context is
@@ -1196,6 +1230,15 @@ impl Model {
     /// a structure that holds contexts, ready to be written with their values
     pub fn show<'a, T: ?Sized>(&'a self, value: &'a T) -> Shown<'a, T> {
         Shown { model: self, value }
+    }
+}
+
+/// the `k`th combination of the starting values `choices`, the first variable slowest, into `out`
+fn nth_start(choices: &[Vec<u16>], k: usize, out: &mut [u16]) {
+    let mut rest = k;
+    for i in (0..choices.len()).rev() {
+        out[i] = choices[i][rest % choices[i].len()];
+        rest /= choices[i].len();
     }
 }
 
@@ -1661,13 +1704,20 @@ pub fn explore_folded(
     keep: Option<Keep<'_>>,
     fold: &[usize],
 ) -> Result<Exploration> {
-    let from: Vec<Ctx> = from.unwrap_or_else(|| m.initials()).into_iter().map(|c| m.fit(c)).collect();
+    // the starts a caller gives, or every combination of the starting values, made one at a time as they are walked
+    // rather than all held at once (a flow may have millions)
+    let given: Option<Vec<Ctx>> = from.map(|f| f.into_iter().map(|c| m.fit(c)).collect());
+    let (choices, total) = if given.is_some() { (Vec::new(), 0) } else { m.initial_choices() };
     // the codes a context may hold: its table's, those a caller's starts added, and any other a start holds
     let counts: Vec<usize> = {
         let extra = m.extra.borrow();
         (0..m.vars.len())
             .map(|i| {
-                let given = from.iter().filter_map(|c| c.get(i)).map(|&c| usize::from(c) + 1).max().unwrap_or(0);
+                let given = match &given {
+                    Some(from) => from.iter().filter_map(|c| c.get(i)).map(|&c| usize::from(c) + 1).max().unwrap_or(0),
+                    None if total > 0 => choices[i].iter().map(|&c| usize::from(c) + 1).max().unwrap_or(0),
+                    None => 0,
+                };
                 (m.tables[i].values.len() + extra.get(i).map_or(0, |t| t.values.len())).max(given)
             })
             .collect()
@@ -1685,14 +1735,27 @@ pub fn explore_folded(
     let mut at_slot: Vec<Option<usize>> = vec![None; m.state_names.len()];
     let mut branch_counts: IndexMap<Rc<str>, Vec<usize>> = IndexMap::new();
     let initial_at = m.state_index(&initial_name(m.flow()));
-    for c in &from {
-        if key.add(m, &packed, initial_at, c) {
-            layout.pack(initial_at, c, &mut packed);
+    let start = |c: &[u16], key: &mut Keyer, packed: &mut Vec<u64>, parents: &mut Vec<u32>, ways: &mut Vec<u32>| {
+        if key.add(m, packed, initial_at, c) {
+            layout.pack(initial_at, c, packed);
             parents.push(NONE);
             ways.push(NONE);
         }
+    };
+    match given {
+        Some(from) => {
+            for c in &from {
+                start(c, &mut key, &mut packed, &mut parents, &mut ways);
+            }
+        }
+        None => {
+            let mut c = vec![0u16; choices.len()];
+            for k in 0..total {
+                nth_start(&choices, k, &mut c);
+                start(&c, &mut key, &mut packed, &mut parents, &mut ways);
+            }
+        }
     }
-    drop(from);
     let starts = parents.len();
     let mut scratch = (Vec::new(), Vec::new());
     let mut cur: Vec<u16> = Vec::new();
@@ -1863,12 +1926,80 @@ fn first_hit(m: &Model, ex: &Exploration, src: &str) -> Result<Option<usize>> {
     Ok(None)
 }
 
+/// The first pair, in the exploration's order, at which each of several expressions holds, all in one pass over the
+/// pairs: only for expressions that can never throw (`Model::pure`), as each is then read at the same pairs as alone
+/// (`first_hit`), and gives the same first pair. Each context is read out once for them all.
+fn first_hits(m: &Model, ex: &Exploration, srcs: &[&str]) -> Result<Vec<Option<usize>>> {
+    let mut hits: Vec<Option<usize>> = vec![None; srcs.len()];
+    let tests = srcs.iter().map(|src| m.tester(src)).collect::<Result<Vec<_>>>()?;
+    // what the state alone decides, read once a state for each
+    let mut fixed: Vec<Vec<Option<Option<bool>>>> = vec![vec![None; ex.layout.names.len()]; srcs.len()];
+    let mut open = srcs.len();
+    let mut ctx = Vec::new();
+    for i in 0..ex.len() {
+        if open == 0 {
+            break;
+        }
+        let at = ex.state_at(i) as usize;
+        let state = ex.state(i);
+        let mut filled = false;
+        for (k, src) in srcs.iter().enumerate() {
+            if hits[k].is_some() {
+                continue;
+            }
+            let decided = match fixed[k].get(at).copied().flatten() {
+                Some(d) => d,
+                None => {
+                    let d = m.in_state(src, state)?.map(|v| v.truthy());
+                    if let Some(slot) = fixed[k].get_mut(at) {
+                        *slot = Some(d);
+                    }
+                    d
+                }
+            };
+            let hit = match decided {
+                Some(d) => d,
+                None => {
+                    if !filled {
+                        ex.ctx_into(i, &mut ctx);
+                        filled = true;
+                    }
+                    tests[k](state, &ctx)?
+                }
+            };
+            if hit {
+                hits[k] = Some(i);
+                open -= 1;
+            }
+        }
+    }
+    Ok(hits)
+}
+
 pub fn check_assertions(m: &Model, ex: &Exploration) -> Result<Vec<AssertionResult>> {
     let mut out = Vec::new();
+    // the assertions that can never throw, read together in one pass; each other one alone, where it may throw
+    let pure: Vec<(usize, &str)> = m
+        .flow()
+        .assertions()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, a)| match a.get("never") {
+            Some(Value::String(src)) if m.pure(src) => Some((i, src.as_str())),
+            _ => None,
+        })
+        .collect();
+    let together: Vec<&str> = pure.iter().map(|(_, src)| *src).collect();
+    let found = first_hits(m, ex, &together).map(|hits| pure.iter().map(|(i, _)| *i).zip(hits).collect::<Vec<_>>());
     for (i, a) in m.flow().assertions().into_iter().enumerate() {
         let place = || in_flow(vec!["assertions".into(), i.to_string(), "never".into()]);
         let never = a.get("never");
         let hit = match never {
+            Some(Value::String(_)) if pure.iter().any(|(k, _)| *k == i) => match &found {
+                Ok(hits) => Ok(hits.iter().find(|(k, _)| *k == i).and_then(|(_, h)| *h)),
+                // a tester that cannot be made: what reading it alone gives
+                Err(_) => first_hit(m, ex, never.and_then(Value::as_str).unwrap_or_default()),
+            },
             Some(Value::String(src)) => first_hit(m, ex, src),
             // an expression that is no string is read at the first pair, as the TS model read it
             _ if ex.is_empty() => Ok(None),

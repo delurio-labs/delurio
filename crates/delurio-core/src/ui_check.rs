@@ -498,19 +498,26 @@ pub fn check_modal_focus(g: &Graph, m: &Model, ex: &Exploration) -> Vec<UiProble
     // for each entry: whether a situation of its state was reached, and the dialog that made the node absent in each
     // (None once one situation did not)
     let mut seen: Vec<(bool, Option<&str>)> = vec![(false, None); entries.len()];
+    // each entry's state by its place among the walk's states, and whether its node is outside the modal dialogs; the
+    // modal dialog a situation shows is read once for all its entries (Modal::behind, for each)
+    let at_of: Vec<u32> = entries.iter().map(|(s, ..)| m.state_index(s)).collect();
+    let outside: Vec<bool> = entries.iter().map(|(_, node, ..)| modal.is_outside(node)).collect();
     let mut ctx = Vec::new();
     for i in 0..ex.len() {
-        let state = ex.state(i);
-        let mut filled = false;
-        for (k, (s, node, _, _)) in entries.iter().enumerate() {
-            if s.as_str() != state || (seen[k].0 && seen[k].1.is_none()) {
+        let at = ex.state_at(i);
+        let mut shown: Option<Option<&str>> = None;
+        for k in 0..entries.len() {
+            if at_of[k] != at || (seen[k].0 && seen[k].1.is_none()) {
                 continue;
             }
-            if !filled {
-                ex.ctx_into(i, &mut ctx);
-                filled = true;
-            }
-            let behind = modal.behind(node, state, &ctx);
+            let behind = if outside[k] {
+                *shown.get_or_insert_with(|| {
+                    ex.ctx_into(i, &mut ctx);
+                    modal.shown_modal(ex.state(i), &ctx)
+                })
+            } else {
+                None
+            };
             seen[k] = (true, if seen[k].0 { seen[k].1.and(behind) } else { behind });
         }
     }
