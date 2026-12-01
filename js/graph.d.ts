@@ -123,8 +123,8 @@ export interface UiEdge {
     labelledBy?: [string, string];
     triggers?: [string, string];
     returnsFocus?: [string, string | string[]];
-    /** On a returnsFocus: the node that has focus when the dialog closes and the node returnsFocus names is no longer drawn, where the new state draws it (SPEC.md §4, each dialog's own node where its opener is gone). */
-    whenGone?: string;
+    /** On a returnsFocus: the node that has focus when the dialog closes and the node returnsFocus names is no longer drawn, where the new state draws it, or a list of nodes of which the first so drawn has it (SPEC.md §4, each dialog's own node where its opener is gone). */
+    whenGone?: string | string[];
 }
 export declare const OPENER = "opener";
 export declare const CHECKABLE: readonly ['checkbox', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'switch'];
@@ -167,7 +167,8 @@ export interface Ui {
     task?: {
         key: string;
     };
-    focus?: Record<string, string>;
+    /** By state: the node that has focus once a step has led into it, or a list of nodes of which the first the state draws has it (SPEC.md §4). */
+    focus?: Record<string, string | string[]>;
     edges?: UiEdge[];
 }
 export interface Graph {
@@ -210,7 +211,7 @@ export declare function thenEntries(then: ScenarioThen | undefined | null, effec
 /** What a scenario's `then` names that the graph's flow does not have: an effect, a variable the effect's havoc does not list, a value the variable does not have. Its shape is the binding schema's to say. */
 export declare function thenProblems(g: Graph, then: ScenarioThen): Array<{ path: string[]; message: string }>;
 export declare function catalogWords(g: Graph, key: string, values?: Readonly<Record<string, Scalar>>, locale?: string): string | RegExp | null;
-/** The node that has focus after a move, and which part of ui.yaml gives it: `returnsFocus` (the node it names, or its edge's `whenGone` where that node is gone) from the dialog that closes, the `initialFocus` of the page that opens, or `focus.<state>`. */
+/** The node that has focus after a move, and which part of ui.yaml gives it: `returnsFocus` (the node it names, or its edge's `whenGone` where that node is gone) from the dialog that closes, the `initialFocus` of the page that opens, or `focus.<state>` (the first of its list drawn). */
 export interface FocusAfter {
     node: string;
     by: 'returnsFocus' | 'initialFocus' | 'focus';

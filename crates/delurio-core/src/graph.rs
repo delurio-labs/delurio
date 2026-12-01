@@ -385,7 +385,7 @@ impl<'a> Ui<'a> {
     pub fn task(&self) -> Option<&'a Value> {
         self.0.get("task")
     }
-    /// `ui.focus`: state -> node
+    /// `ui.focus`: state -> a node, or a list of nodes (`focus_nodes`)
     pub fn focus(&self) -> Option<&'a Object> {
         self.0.get_object("focus")
     }
@@ -562,10 +562,25 @@ impl<'a> UiEdge<'a> {
         };
         Some((dialog, target))
     }
-    /// `whenGone`, on a `returnsFocus` edge: the node that has the focus when the dialog closes and the node its
-    /// `returnsFocus` names is no longer drawn (SPEC.md §4, each dialog's own node where its opener is gone)
-    pub fn when_gone(&self) -> Option<&'a str> {
-        str_of(self.0, "whenGone")
+    /// `whenGone`, on a `returnsFocus` edge: the node, or the list of nodes of which the first drawn, that has the
+    /// focus when the dialog closes and the node its `returnsFocus` names is no longer drawn (SPEC.md §4, each
+    /// dialog's own node where its opener is gone; a list of nodes, the first drawn). An item that is no name is the
+    /// schema's to say, and is passed over.
+    pub fn when_gone(&self) -> Vec<&'a str> {
+        match self.0.get("whenGone") {
+            Some(Value::String(w)) => vec![w.as_str()],
+            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// the nodes a `focus.<state>` gives, in order: one node, or a list of nodes of which the first the state draws has the
+/// focus (SPEC.md §4, a list of nodes, the first drawn); a node is read as its text, as a single one always was
+pub fn focus_nodes(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(items) => items.iter().map(js::to_js_string).collect(),
+        other => vec![js::to_js_string(other)],
     }
 }
 
@@ -708,9 +723,10 @@ pub struct FocusAfter {
 
 /// The node that has focus once the flow has moved from the state `from` (None when it starts) into another state
 /// `to`, both states the flow stops in (SPEC.md §4, Focus): a dialog that closes gives it back to its `returnsFocus`
-/// node when that node is still drawn in `to`, else to its edge's `whenGone` when `to` draws that; else a page that
-/// opens gives it to its `initialFocus`, a dialog's before the page it covers; else `focus.<to>`. None when the graph
-/// does not say, and on a move from a state to itself.
+/// node when that node is still drawn in `to`, else to its edge's `whenGone` when `to` draws that (the first of a list
+/// that `to` draws); else a page that opens gives it to its `initialFocus`, a dialog's before the page it covers; else
+/// `focus.<to>` (one node, or the first of a list that `to` draws). None when the graph does not say, and on a move
+/// from a state to itself.
 /// `pressed` is the node that was pressed to open the dialog, which a replay knows and the graph does not: a
 /// returnsFocus that lists several nodes, or says OPENER, gives the focus to it. Without it, a list gives the one node
 /// of it that `to` shows; a list of which `to` shows none gives way to the rules after returnsFocus; and OPENER, or a
@@ -725,8 +741,10 @@ pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&st
 /// and `unless`: a node whose `when` does not hold there, or one whose element the focus would go back to has left the
 /// page, such as the "⋯" of a row the step removed (SPEC.md §4, an opener that is gone). A returnsFocus to a node that
 /// is gone gives the focus to its edge's `whenGone`, where `to` draws that node (shown by its `in` and `unless`, and
-/// not in `gone`), and else gives way to the rules after it: a page's `initialFocus`, then `focus.<to>`. The node a
-/// `whenGone` gives is given as a `returnsFocus` is, from the dialog that closes.
+/// not in `gone`; of a list, the first so drawn), and else gives way to the rules after it: a page's `initialFocus`,
+/// then `focus.<to>`. The node a `whenGone` gives is given as a `returnsFocus` is, from the dialog that closes. A list
+/// that `focus.<to>` gives has the focus on its first node so drawn, and none where none is; a single node is given
+/// as it always was.
 pub fn focus_after_gone(
     ui: Ui<'_>,
     from: Option<&str>,
@@ -754,8 +772,8 @@ pub fn focus_after_gone(
         if !shown(dialog, from) || shown(dialog, Some(to)) {
             continue;
         }
-        // where the node it names is gone: the edge's own whenGone, when the flow lands where it is drawn
-        let instead = e.when_gone().filter(|w| drawn(w));
+        // where the node it names is gone: the edge's own whenGone, the first of it the flow lands where it is drawn
+        let instead = e.when_gone().into_iter().find(|w| drawn(w));
         if let FocusTarget::One(t) = &target
             && *t != OPENER
         {
@@ -810,8 +828,12 @@ pub fn focus_after_gone(
         return Some(FocusAfter { node, by: FocusBy::InitialFocus, from: Some((*id).to_string()) });
     }
     from?;
-    let node = ui.focus()?.get(to)?;
-    Some(FocusAfter { node: js::to_js_string(node), by: FocusBy::Focus, from: None })
+    let node = match ui.focus()?.get(to)? {
+        // a list: the first of it that `to` draws, none where none is
+        list @ Value::Array(_) => focus_nodes(list).into_iter().find(|id| drawn(id))?,
+        node => js::to_js_string(node),
+    };
+    Some(FocusAfter { node, by: FocusBy::Focus, from: None })
 }
 
 /// Node's message for a file that cannot be read, as `readFileSync` throws it
@@ -1035,11 +1057,22 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
     // the node a dialog gives the focus to where the one its returnsFocus names is gone is a node of the page, as a
     // state that focus names is a state of the flow (SPEC.md §4, each dialog's own node where its opener is gone)
     for (i, e) in ui_view.edges().iter().enumerate() {
-        let Some(Value::String(w)) = e.value().get("whenGone") else { continue };
-        if ui_view.node(w).is_none() {
+        // one node, or each node of a list, at its place
+        let (one, nodes): (bool, Vec<&Value>) = match e.value().get("whenGone") {
+            Some(Value::Array(items)) => (false, items.iter().collect()),
+            Some(w) => (true, vec![w]),
+            None => continue,
+        };
+        for (j, w) in nodes.into_iter().enumerate() {
+            let Value::String(w) = w else { continue };
+            if ui_view.node(w).is_some() {
+                continue;
+            }
+            let (i, j) = (i.to_string(), j.to_string());
+            let path: Vec<&str> = if one { vec!["edges", &i, "whenGone"] } else { vec!["edges", &i, "whenGone", &j] };
             return Err(Error::graph(
                 format!("ui edge {i}: whenGone names the unknown node {w}"),
-                Some(ErrorPlace::at("ui.yaml", &["edges", &i.to_string(), "whenGone"])),
+                Some(ErrorPlace::at("ui.yaml", &path)),
             ));
         }
     }
@@ -1191,8 +1224,15 @@ mod tests {
         // opener is a word of returnsFocus, and no node
         let e = load_edges("[ { returnsFocus: [dialog, ask], whenGone: opener } ]").expect_err("it does not load");
         assert_eq!(e.message, "ui edge 0: whenGone names the unknown node opener");
+        // each node of a list, at its place in it
+        assert!(load_edges("[ { returnsFocus: [dialog, ask], whenGone: [note, keep] } ]").is_ok());
+        let e =
+            load_edges("[ { returnsFocus: [dialog, ask], whenGone: [note, nate] } ]").expect_err("it does not load");
+        assert_eq!(e.message, "ui edge 0: whenGone names the unknown node nate");
+        let at = Some(vec!["edges".to_string(), "0".to_string(), "whenGone".to_string(), "1".to_string()]);
+        assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at);
         // a whenGone that is not a node's name is the schema's to say
-        assert!(load_edges("[ { returnsFocus: [dialog, ask], whenGone: [note] } ]").is_ok());
+        assert!(load_edges("[ { returnsFocus: [dialog, ask], whenGone: { node: note } } ]").is_ok());
     }
 
     #[test]

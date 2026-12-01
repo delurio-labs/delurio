@@ -22,7 +22,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::expr::{identifiers, parse_expr};
-use crate::graph::{Flow, Graph, Transition, alternatives, is_dialog};
+use crate::graph::{Flow, Graph, Transition, alternatives, focus_nodes, is_dialog};
 use crate::js::{self, Value};
 use crate::model::Model;
 
@@ -180,7 +180,7 @@ fn screen_only_names<'a>(g: &'a Graph, m: &'a Model, tutorial: Option<&str>) -> 
     // the screens: a node's `when` may read one only where the node sends no event, is no dialog and has no focus
     // given to it; nothing else of a node may
     let ui = g.ui();
-    let focused: HashSet<String> = ui.focus().into_iter().flat_map(|f| f.values()).map(js::to_js_string).collect();
+    let focused: HashSet<String> = ui.focus().into_iter().flat_map(|f| f.values()).flat_map(focus_nodes).collect();
     let mut by_screens: Vec<(&str, HashSet<String>)> = Vec::new();
     for (id, n) in ui.nodes() {
         if let Some(Value::String(src)) = n.get("when") {

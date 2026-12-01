@@ -417,7 +417,8 @@ nodes:
     );
 }
 
-// where the node a returnsFocus names is gone, the edge's whenGone has the focus; no other edge says one (SPEC.md §4)
+// where the node a returnsFocus names is gone, the edge's whenGone has the focus, one node or the first drawn of a list;
+// no other edge says one (SPEC.md §4)
 #[test]
 fn a_when_gone_is_one_node_on_a_returns_focus() {
     let good = r#"schema: delurio-graph/0
@@ -430,6 +431,7 @@ edges:
   - { returnsFocus: [removeDialog, memberMenu], whenGone: removedNote }
   - { returnsFocus: [removeDialog, [memberMenu, inviteMenu]], whenGone: removedNote }
   - { returnsFocus: [removeDialog, opener] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: [pausedStatus, waitingStatus] }
 "#;
     let bad = r#"schema: delurio-graph/0
 kind: ui
@@ -440,10 +442,13 @@ nodes:
 edges:
   - { labelledBy: [removeDialog, title], whenGone: removedNote }
   - { whenGone: removedNote }
-  - { returnsFocus: [removeDialog, memberMenu], whenGone: [removedNote, title] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: { node: removedNote } }
   - { returnsFocus: [removeDialog, memberMenu], whenGone: Removed }
   - { triggers: [send, sending], labelledBy: [send, title] }
   - { returnsFocus: [removeDialog, memberMenu], whenGone: removedNote, triggers: [send, sending] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: [] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: [removedNote, removedNote] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: [removedNote, Gone] }
 "#;
     assert_eq!(findings_of("when-gone-good", &[("ui.yaml", good)])[0].1, Vec::<String>::new());
     let found = findings_of("when-gone-bad", &[("ui.yaml", bad)]);
@@ -453,11 +458,42 @@ edges:
         [
             format!("8:52 edges.0.whenGone: is not allowed here {because}"),
             format!("9:17 edges.1.whenGone: is not allowed here {because}"),
-            "10:59 edges.2.whenGone: must be a string".to_string(),
+            "10:59 edges.2.whenGone: must be a string or a list".to_string(),
             r#"11:59 edges.3.whenGone: "Removed" does not match ^[a-z][A-Za-z0-9]*$"#.to_string(),
             "12:5 edges.4: has more than 1 key (an edge is one relation: labelledBy, triggers, or returnsFocus with its whenGone)"
                 .to_string(),
             "13:5 edges.5: has more than 2 keys".to_string(),
+            "14:59 edges.6.whenGone: needs at least 1 item".to_string(),
+            "15:59 edges.7.whenGone: must NOT have duplicate items (items ## 0 and 1 are identical)".to_string(),
+            r#"16:73 edges.8.whenGone.1: "Gone" does not match ^[a-z][A-Za-z0-9]*$"#.to_string(),
+        ]
+    );
+}
+
+// focus.<state> gives one node, or a list of them of which the first the state draws (SPEC.md §4)
+#[test]
+fn a_focus_is_a_node_or_a_list_of_nodes() {
+    let ui = r#"schema: delurio-graph/0
+kind: ui
+id: demo.members
+catalog: catalog/en.json
+focus:
+  teamPage: [goneAlert, approvedNote, requestDeclinedNote, resentNote]
+  saved: savedNote
+  asking: []
+  inviting: [sentNote, sentNote]
+  sending: [sentNote, Sent]
+  removed: { node: removedNote }
+nodes:
+  page: { type: page, role: main, in: [teamPage] }
+"#;
+    assert_eq!(
+        findings_of("focus-list", &[("ui.yaml", ui)])[0].1,
+        [
+            "8:11 focus.asking: needs at least 1 item",
+            "9:13 focus.inviting: must NOT have duplicate items (items ## 0 and 1 are identical)",
+            r#"10:23 focus.sending.1: "Sent" does not match ^[a-z][A-Za-z0-9]*$"#,
+            "11:12 focus.removed: must be a string or a list",
         ]
     );
 }
