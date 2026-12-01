@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use delurio_core::changes::Domain;
+use delurio_core::check::count;
 use delurio_core::edges::{EdgeKind, NodeKind, collect_edges, exit_line, kind_of, press_label, response_line};
 use delurio_core::error::Result;
 use delurio_core::expr::{identifiers, parse_expr};
@@ -64,6 +65,8 @@ pub struct PageInput<'a> {
     pub hand_overs: &'a [HandOver],
     /// the domain the flow names, when it is found among the graphs beside it
     pub domain: Option<&'a Domain>,
+    /// how many variables only the screens read the walk left out of what tells two situations apart (SPEC.md §2)
+    pub folded: usize,
 }
 
 // how an action of the domain is called (SPEC.md §5): an HTTP operation others call, a server function only the
@@ -480,8 +483,13 @@ pub fn render_page(p: &PageInput<'_>) -> Result<String> {
 
     out.push("<h2>What is guaranteed</h2>".into());
     out.push(format!(
-        "<p>These hold in all {} situations the model can reach, from {} different starting situations{}.</p>",
+        "<p>These hold in all {} situations the model can reach{}, from {} different starting situations{}.</p>",
         ex.len(),
+        if p.folded == 0 {
+            String::new()
+        } else {
+            format!(" (told apart by all but {}, which only the screens read)", count(p.folded, "variable"))
+        },
         ex.starts,
         if holds == assertions.len() {
             String::new()

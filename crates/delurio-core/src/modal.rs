@@ -164,6 +164,11 @@ impl<'a> Modal<'a> {
         self.shown_modal(state, ctx)
     }
 
+    /// whether a node is outside the modal dialogs: some situation the flow reaches shows it and shows none of them
+    pub fn is_outside(&self, node: &str) -> bool {
+        self.at.get(node).is_some_and(|&k| self.outside[k])
+    }
+
     /// whether a graph has a modal dialog at all
     pub fn any(&self) -> bool {
         !self.modals.is_empty()

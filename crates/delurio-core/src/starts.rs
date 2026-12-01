@@ -3,7 +3,7 @@
 //! transition is taken must give it a beginning it accepts; when it is not written yet, that is a note, not a failure.
 //! The port of starts.ts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -14,6 +14,7 @@ use crate::graph::{Transition, alternatives, given};
 use crate::js::{self, Object, Value};
 use crate::model::{Exploration, Model, Scalar};
 use crate::nodepath;
+use crate::screen_only::reads_of;
 use crate::yaml::read_yaml;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -125,20 +126,37 @@ pub fn check_starts(g: &Graph, m: &Model, ex: &Exploration) -> Result<Vec<HandOv
                 }
             }
             let taken = format!("{name}|{}|{i}", event.unwrap_or("always"));
+            // what `given` reads of the context the transition leaves: a context that gives it what an earlier one gave
+            // says what that one said, and is passed over (none where an expression cannot be read, as it throws)
+            let reads: Option<Vec<usize>> = entries.iter().try_fold(Vec::new(), |mut all, (_, expr)| {
+                if let Value::String(e) = expr {
+                    all.extend(reads_of(g.flow(), m, e)?);
+                }
+                Some(all)
+            });
+            let mut seen: HashSet<Vec<u16>> = HashSet::new();
             let mut ctx = Vec::new();
+            let at = m.state_index(name);
             for c in 0..ex.len() {
-                if ex.state(c) != name {
+                if ex.state_at(c) != at {
                     continue;
                 }
                 ex.ctx_into(c, &mut ctx);
-                for s in m.steps(name, &ctx)? {
-                    if *s.taken != *taken {
+                let mut left: Vec<Vec<u16>> = Vec::new();
+                m.each_taken(name, &ctx, &taken, &mut |after| {
+                    left.push(after.to_vec());
+                    Ok(())
+                })?;
+                for after in left {
+                    if let Some(reads) = &reads
+                        && !seen.insert(reads.iter().map(|&i| after.get(i).copied().unwrap_or(u16::MAX)).collect())
+                    {
                         continue;
                     }
                     for (k, expr) in &entries {
                         let Some(cv) = context.and_then(|c| c.get(k.as_str())) else { continue };
                         let v = match expr {
-                            Value::String(e) => m.scalar_value(e, name, &s.ctx)?,
+                            Value::String(e) => m.scalar_value(e, name, &after)?,
                             other => Scalar::of(other),
                         };
                         let values = cv.get_array("values").map(Vec::as_slice).unwrap_or(&[]);

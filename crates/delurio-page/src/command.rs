@@ -19,9 +19,10 @@ use delurio_core::error::Error;
 use delurio_core::graph::{given, humanize, load, read_error};
 use delurio_core::js;
 use delurio_core::kit::{KIT_FONT, resolve_kit};
-use delurio_core::model::{Model, check_assertions, explore, final_paths};
+use delurio_core::model::{Model, check_assertions, explore_folded, final_paths};
 use delurio_core::nav::{Level, check_goals, findings, load_nav, menu_rows, view_of};
 use delurio_core::nodepath::{basename, join2, relative, resolve1};
+use delurio_core::screen_only::screen_only;
 use delurio_core::starts::check_starts;
 use delurio_core::story::{main_story_index, narrate, steps_by_events, steps_to};
 use delurio_core::wireframe::render_screens;
@@ -151,7 +152,13 @@ fn flow_page(dir: &str, out: &str, args: &[String], said: &mut Said) -> Result<P
     let g = load(dir)?;
     let kit = resolve_kit(dir, g.ui().kit(), flag(args, "--kit"))?;
     let model = Model::new(g.flow.clone());
-    let ex = explore(&model, None, None)?;
+    // the walk `check` makes: a situation that differs from one walked only in the variables only the screens read is
+    // not walked again (SPEC.md §2), which keeps the first situation of every finding and every way and state the flow
+    // takes, and keeps a flow with many such variables from outgrowing the machine
+    let tutorial = join2(dir, "tutorial.yaml");
+    let tutorial_text = if exists(&tutorial) { std::fs::read_to_string(&tutorial).ok() } else { None };
+    let folded = screen_only(&g, &model, tutorial_text.as_deref());
+    let ex = explore_folded(&model, None, None, &folded)?;
     let assertions = check_assertions(&model, &ex)?;
     let finals = final_paths(&model, &ex);
     let main_index = main_story_index(&g, &ex);
@@ -199,16 +206,22 @@ fn flow_page(dir: &str, out: &str, args: &[String], said: &mut Said) -> Result<P
         kit: kit.as_ref(),
         hand_overs: &hand_overs,
         domain: domain.as_ref(),
+        folded: folded.len(),
     })?;
     write(&join2(out, "index.html"), &page)?;
     write(&join2(out, "flow.mmd"), &render_mermaid(&g, &ex))?;
     let violated: Vec<&str> = assertions.iter().filter(|a| a.violation.is_some()).map(|a| a.id.as_str()).collect();
     let id = g.flow().id_text();
     said.out(format!(
-        "{id}: {}, {} from {}, {}/{} assertions hold",
+        "{id}: {}, {} from {}{}, {}/{} assertions hold",
         count(g.flow().state_names().len(), "state"),
         count(ex.len(), "configuration"),
         count(ex.starts, "start"),
+        if folded.is_empty() {
+            String::new()
+        } else {
+            format!(" (told apart by all but {}, only the screens read)", count(folded.len(), "variable"))
+        },
         assertions.len() - violated.len(),
         assertions.len()
     ));
@@ -502,6 +515,60 @@ mod tests {
         assert!(number_of("abc").is_nan());
         assert_eq!(number_of("12.5"), 12.5);
         assert_eq!(number_of("-1"), -1.0);
+    }
+
+    // A page of 24 disclosures, each a variable only the screens read: walked whole, 2^24 situations (16 million,
+    // beyond what a page may hold), walked as check walks it, one (SPEC.md §2). The page is written, and its count
+    // says how it walked.
+    #[test]
+    fn a_page_walks_a_flow_as_check_does() {
+        let dir = std::env::temp_dir().join(format!("delurio-page-folded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("catalog")).expect("the folder is made");
+        let n = 24;
+        let mut flow =
+            String::from("schema: delurio-graph/0\nkind: flow\nid: demo.disclosures\ninitial: page\ncontext:\n");
+        let mut effects = String::from("effects:\n");
+        let mut on = String::from("states:\n  page:\n    on:\n      LEAVE: left\n");
+        let mut nodes = String::from(
+            "nodes:\n  page: { type: page, component: Page, role: main, name: { literal: Page }, in: [page] }\n",
+        );
+        for i in 0..n {
+            flow.push_str(&format!("  open{i}: {{ values: [false, true], initial: false }}\n"));
+            effects.push_str(&format!(
+                "  show{i}: {{ set: {{ open{i}: true }} }}\n  hide{i}: {{ set: {{ open{i}: false }} }}\n"
+            ));
+            on.push_str(&format!(
+                "      TOGGLE{i}: [{{ guard: \"not open{i}\", target: page, effect: [show{i}] }}, {{ target: page, effect: [hide{i}] }}]\n"
+            ));
+            nodes.push_str(&format!(
+                "  more{i}: {{ type: action, component: Button, role: button, text: {{ literal: More }}, in: [page], emits: TOGGLE{i} }}\n  words{i}: {{ type: text, component: Text, text: {{ literal: Words }}, in: [page], when: open{i} }}\n"
+            ));
+        }
+        on.push_str("  left: { type: final, leavesPage: true }\n");
+        let flow = format!("{flow}{effects}{on}");
+        let ui = format!(
+            "schema: delurio-graph/0\nkind: ui\nid: demo.disclosures\nflow: demo.disclosures\ncatalog: catalog/en.json\n{nodes}"
+        );
+        std::fs::write(dir.join("flow.yaml"), flow).expect("flow.yaml is written");
+        std::fs::write(dir.join("ui.yaml"), ui).expect("ui.yaml is written");
+        std::fs::write(dir.join("catalog/en.json"), "{}").expect("the catalog is written");
+        let (d, out) = (dir.to_string_lossy().to_string(), dir.join("viz").to_string_lossy().to_string());
+        let mut said = Said::default();
+        let paged = flow_page(&d, &out, &[], &mut said);
+        assert!(paged.is_ok(), "{:?}", paged.err());
+        let lines: Vec<&str> = said.0.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(
+            lines.first().copied(),
+            Some(
+                "demo.disclosures: 2 states, 2 configurations from 1 start (told apart by all but 24 variables, only the screens read), 0/0 assertions hold"
+            )
+        );
+        let page = std::fs::read_to_string(dir.join("viz/index.html")).expect("the page is written");
+        assert!(page.contains(
+            "in all 2 situations the model can reach (told apart by all but 24 variables, which only the screens read)"
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

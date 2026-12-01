@@ -519,6 +519,24 @@ fn check_flow(
     kits: &mut IndexSet<String>,
     fold: bool,
 ) -> Result<Vec<CheckResult>> {
+    let (kit, mut found) = check_flow_parts(dir, domains, fold)?;
+    let mut out = Vec::new();
+    // a kit's own findings once, however many flows draw with it
+    if let Some((file, findings)) = kit
+        && kits.insert(file)
+    {
+        out.extend(findings);
+    }
+    out.append(&mut found);
+    Ok(out)
+}
+
+/// a kit's file and its own findings
+type KitFound = Option<(String, Vec<CheckResult>)>;
+
+/// what `check` finds in a flow: its kit's own findings apart, as several flows may draw with one kit, which gives them
+/// once; and the rest
+fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<(KitFound, Vec<CheckResult>)> {
     let file = join2(dir, "flow.yaml");
     let mut g = load(dir)?;
     let kit = match resolve_kit(dir, g.ui().kit(), None) {
@@ -532,12 +550,7 @@ fn check_flow(
     let folded = if fold { screen_only(&g, &model, tutorial_text.as_deref()) } else { Vec::new() };
     let ex = explore_folded(&model, None, None, &folded)?;
     let mut out = Vec::new();
-    // a kit's own findings once, however many flows draw with it
-    if let Some(k) = &kit
-        && kits.insert(k.file.clone())
-    {
-        out.extend(kit_findings(k));
-    }
+    let kit_found = kit.as_ref().map(|k| (k.file.clone(), kit_findings(k)));
     let flow_text = read_text(&file).unwrap_or_default();
     let id = g.flow().id_text();
     // a state the flow stops in for good though it is no exit, and a state no situation reaches (SPEC.md §2)
@@ -719,7 +732,7 @@ fn check_flow(
             ));
         }
     }
-    Ok(out)
+    Ok((kit_found, out))
 }
 
 // what only an HTTP operation has (SPEC.md §5), and why a server function has none of it
@@ -1159,6 +1172,66 @@ fn sarif(results: &[CheckResult], exit_code: i32, said: &[String]) -> Value {
 }
 
 /// `delurio check <args>`: every text the check reads is parsed once in it (`parsing_once`), however many graphs read it
+/// what a graph's check found: its kit's own findings apart and the rest, the format it is written in where this checker
+/// does not read it, or the error that kept it from loading
+type Checked = Result<std::result::Result<(KitFound, Vec<CheckResult>), String>>;
+
+/// one graph checked, with the domains it finds remembered for the next graphs on the same thread
+fn check_one(d: &str, domains: &mut DomainsSeen) -> Checked {
+    let file = if exists(&join2(d, "flow.yaml")) { join2(d, "flow.yaml") } else { join2(d, "nav.yaml") };
+    newer_format(&file).and_then(|newer| match newer {
+        Some(newer) => Ok(Err(newer)),
+        None if file.ends_with("flow.yaml") => check_flow_parts(d, domains, true).map(Ok),
+        None => check_nav(d).map(|found| Ok((None, found))),
+    })
+}
+
+/// how many graphs are checked at once: one per core, at most 8; `DELURIO_CHECK_THREADS=<n>` sets another number (1:
+/// one graph after the other), for a machine with little memory to spare, as a large flow's walk holds its situations
+fn check_threads(graphs: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = std::env::var("DELURIO_CHECK_THREADS").ok().and_then(|n| n.parse().ok()).unwrap_or(cores);
+    cores.clamp(1, 8).min(graphs.max(1))
+}
+
+// the stack a graph is checked on: a deep YAML file or expression recurses
+const CHECK_STACK: usize = 256 * 1024 * 1024;
+
+/// every graph of `dirs` checked, on several threads, each whole on one; in the order of `dirs`
+fn each_checked(dirs: &[String]) -> Vec<Checked> {
+    let jobs = check_threads(dirs.len());
+    if jobs <= 1 {
+        let mut domains: DomainsSeen = IndexMap::new();
+        return dirs.iter().map(|d| check_one(d, &mut domains)).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done: std::sync::Mutex<Vec<Option<Checked>>> = std::sync::Mutex::new((0..dirs.len()).map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            let (next, done) = (&next, &done);
+            let spawned = std::thread::Builder::new().stack_size(CHECK_STACK).spawn_scoped(s, move || {
+                // the domains found, for every flow on this thread that names one
+                let mut domains: DomainsSeen = IndexMap::new();
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(d) = dirs.get(i) else { break };
+                    let checked = check_one(d, &mut domains);
+                    if let Ok(mut done) = done.lock() {
+                        done[i] = Some(checked);
+                    }
+                }
+            });
+            if spawned.is_err() {
+                break;
+            }
+        }
+    });
+    let done = done.into_inner().unwrap_or_default();
+    // a graph that no thread could take is checked here
+    let mut domains: DomainsSeen = IndexMap::new();
+    done.into_iter().zip(dirs).map(|(c, d)| c.unwrap_or_else(|| check_one(d, &mut domains))).collect()
+}
+
 pub fn check_main(args: &[String]) -> i32 {
     parsing_once(|| check_run(args))
 }
@@ -1212,15 +1285,24 @@ fn check_run(args: &[String]) -> i32 {
     let app = if no_app { None } else { Some(resolve1(app_given.unwrap_or("."))) };
 
     let mut results: Vec<CheckResult> = Vec::new();
-    let mut domains: DomainsSeen = IndexMap::new(); // the domains found, for every flow that names one
     let mut kits: IndexSet<String> = IndexSet::new(); // the kits whose own findings are given
     let mut broken = false;
-    for d in &dirs_of_graphs {
+    let dirs_of_graphs: Vec<String> = dirs_of_graphs.into_iter().collect();
+    // the graphs are checked on several threads, each whole on one, and taken in the folders' order: a kit's own
+    // findings are given by the first flow that draws with it, as they were one graph after the other
+    for (d, checked) in dirs_of_graphs.iter().zip(each_checked(&dirs_of_graphs)) {
         let file = if exists(&join2(d, "flow.yaml")) { join2(d, "flow.yaml") } else { join2(d, "nav.yaml") };
-        let checked = newer_format(&file).and_then(|newer| match newer {
-            Some(newer) => Ok(Err(newer)),
-            None if file.ends_with("flow.yaml") => check_flow(d, &mut domains, &mut kits, true).map(Ok),
-            None => check_nav(d).map(Ok),
+        let checked = checked.map(|c| {
+            c.map(|(kit, mut found)| {
+                let mut out = Vec::new();
+                if let Some((file, findings)) = kit
+                    && kits.insert(file)
+                {
+                    out.extend(findings);
+                }
+                out.append(&mut found);
+                out
+            })
         });
         match checked {
             Ok(Ok(found)) => results.extend(found),
