@@ -12,7 +12,7 @@ use indexmap::IndexSet;
 use serde::Serialize;
 
 use crate::expr::{identifiers, parse_expr, source, surely};
-use crate::graph::{Graph, Label, OPENER, State, UiNode, alternatives, is_dialog, is_row_place, shown_in};
+use crate::graph::{Graph, Label, OPENER, State, UiNode, alternatives, focus_nodes, is_dialog, is_row_place, shown_in};
 use crate::js::{self, Object, Value};
 use crate::modal::Modal;
 use crate::model::{Exploration, Model, PathResult, path_to};
@@ -35,6 +35,32 @@ fn listed(xs: &[String]) -> String {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         _ => xs.join(""),
     }
+}
+
+/// `a, b or c`
+fn either(xs: &[String]) -> String {
+    match xs.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => xs.join(""),
+    }
+}
+
+/// each node `focus` gives the focus to, with its state, its place in ui.yaml and its element: one node, or each node
+/// of a list, at its own place (SPEC.md §4, a list of nodes, the first drawn)
+fn focus_entries(g: &Graph) -> Vec<(String, String, Vec<String>, String)> {
+    let mut out = Vec::new();
+    for (state, v) in g.ui().focus().into_iter().flat_map(|o| o.iter()) {
+        let one = !v.is_array();
+        for (j, node) in focus_nodes(v).into_iter().enumerate() {
+            let (path, element) = if one {
+                (vec!["focus".to_string(), state.clone()], format!("focus/{state}"))
+            } else {
+                (vec!["focus".to_string(), state.clone(), j.to_string()], format!("focus/{state}/{node}"))
+            };
+            out.push((state.clone(), node, path, element));
+        }
+    }
+    out
 }
 
 /// the targets of a state's transitions, `always` first
@@ -134,10 +160,8 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
     let mut push = |rule: &'static str, path: Vec<String>, element: String, message: String| {
         out.push(UiProblem { rule, path, element, message });
     };
-    for (state, node) in ui.focus().into_iter().flat_map(|o| o.iter()) {
-        let path = vec!["focus".to_string(), state.clone()];
-        let element = format!("focus/{state}");
-        let node = js::to_js_string(node);
+    // one node, or each node of a list (SPEC.md §4, a list of nodes, the first drawn), held as one node is
+    for (state, node, path, element) in focus_entries(g) {
         match ui.node(&node) {
             None => push(
                 "focus-not-shown",
@@ -145,7 +169,7 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
                 element,
                 format!("focus.{state} names {node}, which is no node of ui.yaml"),
             ),
-            Some(n) if !shown_in(n, state) => push(
+            Some(n) if !shown_in(n, &state) => push(
                 "focus-not-shown",
                 path,
                 element,
@@ -204,22 +228,39 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             continue;
         }
         let into = closes_into(g, &dialog);
-        // the edge's whenGone: the node that has the focus where the one it names is gone (SPEC.md §4, each dialog's
-        // own node where its opener is gone), shown, by its in and unless, in a state the dialog closes into; one that
-        // is no node keeps the graph from loading, and one that is no name is the schema's to say
-        let when_gone = e.when_gone().and_then(|w| ui.node(w).map(|n| (w, n)));
-        if let Some((w, n)) = when_gone
-            && !into.iter().any(|s| shown_in(n, s))
-        {
+        // the edge's whenGone: the node, or each node of a list, that has the focus where the one it names is gone
+        // (SPEC.md §4, each dialog's own node where its opener is gone), shown, by its in and unless, in a state the
+        // dialog closes into; one that is no node keeps the graph from loading, and one that is no name is the
+        // schema's to say
+        let (one, raw): (bool, Vec<&Value>) = match e.value().get("whenGone") {
+            Some(Value::Array(items)) => (false, items.iter().collect()),
+            Some(w) => (true, vec![w]),
+            None => (true, Vec::new()),
+        };
+        let when_gone: Vec<(usize, &str, UiNode<'_>)> = raw
+            .into_iter()
+            .enumerate()
+            .filter_map(|(j, v)| v.as_str().and_then(|w| ui.node(w).map(|n| (j, w, n))))
+            .collect();
+        for &(j, w, n) in &when_gone {
+            if into.iter().any(|s| shown_in(n, s)) {
+                continue;
+            }
             let place = if into.is_empty() {
                 format!("the dialog {dialog} never closes into a state the flow stops in")
             } else {
                 format!("no state {dialog} closes into shows it ({})", listed(&into))
             };
+            let mut at = vec!["edges".to_string(), i.to_string(), "whenGone".to_string()];
+            let mut element = format!("edges/whenGone/{dialog}");
+            if !one {
+                at.push(j.to_string());
+                element = format!("{element}/{w}");
+            }
             push(
                 "focus-not-shown",
-                vec!["edges".to_string(), i.to_string(), "whenGone".to_string()],
-                format!("edges/whenGone/{dialog}"),
+                at,
+                element,
                 format!(
                     "whenGone gives the focus of {dialog} to {w} where the node its returnsFocus names is gone, but {place} (SPEC.md §4)"
                 ),
@@ -244,7 +285,7 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             // a whenGone shown there or a focus of its own
             let unsaid: Vec<String> = into
                 .iter()
-                .filter(|s| when_gone.is_none_or(|(_, n)| !shown_in(n, s)))
+                .filter(|s| !when_gone.iter().any(|&(_, _, n)| shown_in(n, s)))
                 .filter(|s| ui.focus().is_none_or(|f| f.get(s.as_str()).is_none()))
                 .cloned()
                 .collect();
@@ -254,14 +295,13 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             let place = if into.is_empty() {
                 format!("the dialog {dialog} never closes into a state the flow stops in")
             } else {
-                let one = unsaid.len() == 1;
-                let has = if one { "has" } else { "have" };
-                let neither = match when_gone {
-                    Some((w, _)) => {
-                        let does = if one { "does" } else { "do" };
-                        format!("no focus.<state> and {does} not show {w}, the edge's whenGone, which give")
-                    }
-                    None => "no focus.<state>, which gives".to_string(),
+                let has = if unsaid.len() == 1 { "has" } else { "have" };
+                let names: Vec<String> = when_gone.iter().map(|&(_, w, _)| w.to_string()).collect();
+                let neither = if names.is_empty() {
+                    "no focus.<state>, which gives".to_string()
+                } else {
+                    let does = if unsaid.len() == 1 { "does" } else { "do" };
+                    format!("no focus.<state> and {does} not show {}, the edge's whenGone, which give", either(&names))
                 };
                 format!(
                     "no state {dialog} closes into shows it ({}), and {} {has} {neither} the focus where the node is no longer drawn",
@@ -386,20 +426,20 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
 /// `focus.<state>` to a node that a modal dialog makes absent in every situation of the state the flow reaches: the
 /// node is inert there, outside the dialog that has the focus (SPEC.md §4, A modal dialog), so it is focus-not-shown
 pub fn check_modal_focus(g: &Graph, m: &Model, ex: &Exploration) -> Vec<UiProblem> {
-    let Some(focus) = g.ui().focus() else { return Vec::new() };
+    // one node, or each node of a list
+    let entries = focus_entries(g);
     let modal = Modal::new(g, m, ex);
-    if !modal.any() || focus.is_empty() {
+    if !modal.any() || entries.is_empty() {
         return Vec::new();
     }
     // for each entry: whether a situation of its state was reached, and the dialog that made the node absent in each
     // (None once one situation did not)
-    let entries: Vec<(&String, String)> = focus.iter().map(|(s, n)| (s, js::to_js_string(n))).collect();
     let mut seen: Vec<(bool, Option<&str>)> = vec![(false, None); entries.len()];
     let mut ctx = Vec::new();
     for i in 0..ex.len() {
         let state = ex.state(i);
         let mut filled = false;
-        for (k, (s, node)) in entries.iter().enumerate() {
+        for (k, (s, node, _, _)) in entries.iter().enumerate() {
             if s.as_str() != state || (seen[k].0 && seen[k].1.is_none()) {
                 continue;
             }
@@ -412,12 +452,12 @@ pub fn check_modal_focus(g: &Graph, m: &Model, ex: &Exploration) -> Vec<UiProble
         }
     }
     let mut out = Vec::new();
-    for ((state, node), (reached, behind)) in entries.iter().zip(seen) {
+    for ((state, node, path, element), (reached, behind)) in entries.iter().zip(seen) {
         let (true, Some(dialog)) = (reached, behind) else { continue };
         out.push(UiProblem {
             rule: "focus-not-shown",
-            path: vec!["focus".to_string(), state.to_string()],
-            element: format!("focus/{state}"),
+            path: path.clone(),
+            element: element.clone(),
             message: format!(
                 "focus.{state} gives the focus to {node}, which the modal dialog {dialog} makes absent wherever the flow is in {state}: while a modal dialog is shown, the nodes outside it are inert, and the focus is inside the dialog (SPEC.md §4)"
             ),
@@ -991,6 +1031,10 @@ states:
         // a dialog shown in some situations of the state only: the focus may be on the page in the others
         let when = BEHIND.replace("in: [saving] }\n  waitText", "in: [saving], when: ready }\n  waitText");
         assert!(said("{ saving: button }", &when).is_empty());
+        // each node of a list is held so, at its place in the list
+        let found = said("{ saving: [waitText, button] }", BEHIND);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "focus/saving/button");
     }
 
     #[test]
@@ -1432,6 +1476,86 @@ edges: {edges}
             [
                 "whenGone gives the focus of dialog to title where the node its returnsFocus names is gone, but no state dialog closes into shows it (listing and removed) (SPEC.md §4)",
                 "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing and removed have no focus.<state> and do not show title, the edge's whenGone, which give the focus where the node is no longer drawn (SPEC.md §4)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_gives_the_focus_to_the_first_of_it_the_state_draws() {
+        use crate::graph::{FocusBy, focus_after_gone};
+        let at = |g: &Graph, from: &str, to: &str, gone: &[&str]| {
+            focus_after_gone(g.ui(), Some(from), to, Some("rowMenu"), gone).map(|f| (f.by, f.node))
+        };
+        let back = |node: &str| Some((FocusBy::ReturnsFocus, node.to_string()));
+        let said = |node: &str| Some((FocusBy::Focus, node.to_string()));
+        // a whenGone list: the first node the landing state draws, passing over those it does not show and those the
+        // walk found gone; none drawn gives way to the rules after, as one node does
+        let g = removing(
+            "{ removed: [oldMenu, removedNote, listTitle] }",
+            "[ { returnsFocus: [dialog, rowMenu], whenGone: [oldMenu, removedNote, listTitle] } ]",
+        );
+        assert_eq!(at(&g, "removing", "removed", &["rowMenu"]), back("removedNote"));
+        assert_eq!(at(&g, "removing", "removed", &["rowMenu", "removedNote"]), back("listTitle"));
+        assert_eq!(at(&g, "asking", "listing", &["rowMenu"]), back("listTitle"));
+        assert_eq!(at(&g, "removing", "removed", &[]), back("rowMenu"));
+        // a focus.<state> list: the first it draws, and nothing where none is drawn
+        let g = removing("{ removed: [oldMenu, removedNote, listTitle] }", "[ { returnsFocus: [dialog, rowMenu] } ]");
+        assert_eq!(at(&g, "removing", "removed", &["rowMenu"]), said("removedNote"));
+        assert_eq!(at(&g, "removing", "removed", &["rowMenu", "removedNote"]), said("listTitle"));
+        assert_eq!(at(&g, "removing", "removed", &["rowMenu", "removedNote", "listTitle"]), None);
+        // one node is given as before, whatever the walk found
+        let g = removing("{ removed: removedNote }", "[ { returnsFocus: [dialog, rowMenu] } ]");
+        assert_eq!(at(&g, "removing", "removed", &["rowMenu", "removedNote"]), said("removedNote"));
+    }
+
+    #[test]
+    fn each_node_of_a_list_is_held_as_one_node_is() {
+        let problems = |focus: &str, edges: &str| -> Vec<(String, String, String)> {
+            check_ui(&removing(focus, edges), &mut |_| {})
+                .into_iter()
+                .filter(|p| p.rule == "focus-not-shown")
+                .map(|p| (p.path.join("."), p.element, p.message))
+                .collect()
+        };
+        let edges = "[ { returnsFocus: [dialog, rowMenu] } ]";
+        assert!(problems("{ removed: [removedNote, listTitle] }", edges).is_empty());
+        assert_eq!(
+            problems("{ removed: [removedNote, oldMenu, nosuch] }", edges),
+            [
+                (
+                    "focus.removed.1".to_string(),
+                    "focus/removed/oldMenu".to_string(),
+                    "focus.removed gives the focus to oldMenu, which removed does not show: a node has focus only where it is shown (its in and unless, SPEC.md §4)".to_string()
+                ),
+                (
+                    "focus.removed.2".to_string(),
+                    "focus/removed/nosuch".to_string(),
+                    "focus.removed names nosuch, which is no node of ui.yaml".to_string()
+                ),
+            ]
+        );
+        // each node of a whenGone list some state the dialog closes into shows
+        assert_eq!(
+            problems("{}", "[ { returnsFocus: [dialog, rowMenu], whenGone: [removedNote, title] } ]"),
+            [(
+                "edges.0.whenGone.1".to_string(),
+                "edges/whenGone/dialog/title".to_string(),
+                "whenGone gives the focus of dialog to title where the node its returnsFocus names is gone, but no state dialog closes into shows it (listing and removed) (SPEC.md §4)".to_string()
+            )]
+        );
+        // a state the dialog closes into is met by any node of the list it shows
+        assert!(
+            problems("{}", "[ { returnsFocus: [dialog, oldMenu], whenGone: [removedNote, listTitle] } ]").is_empty()
+        );
+        let found = problems(
+            "{ removed: listTitle }",
+            "[ { returnsFocus: [dialog, oldMenu], whenGone: [removedNote, title] } ]",
+        );
+        assert_eq!(
+            found.iter().map(|p| p.2.as_str()).collect::<Vec<_>>(),
+            [
+                "whenGone gives the focus of dialog to title where the node its returnsFocus names is gone, but no state dialog closes into shows it (listing and removed) (SPEC.md §4)",
+                "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing has no focus.<state> and does not show removedNote or title, the edge's whenGone, which give the focus where the node is no longer drawn (SPEC.md §4)"
             ]
         );
     }

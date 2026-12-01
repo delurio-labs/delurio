@@ -82,10 +82,10 @@
     },
     "focus": {
       "type": "object",
-      "description": "The node that has focus when the flow enters a state from another state, after someone acts or a step ends, by state. A page that opens gives the focus to its `initialFocus` instead, and a dialog that closes to its `returnsFocus` node. The node is shown in that state.",
+      "description": "The node that has focus when the flow enters a state from another state, after someone acts or a step ends, by state: one node, or a list of nodes of which the first the state draws has it (the note of what just happened, each drawn by its own `when`). A page that opens gives the focus to its `initialFocus` instead, and a dialog that closes to its `returnsFocus` node. Each node is shown in that state.",
       "propertyNames": { "$ref": "#/$defs/stateRef" },
-      "additionalProperties": { "$ref": "#/$defs/nodeRef", "description": "The node that has focus in that state." },
-      "examples": [{ "consent": "retryAlert" }]
+      "additionalProperties": { "$ref": "#/$defs/focusNodes", "description": "The node, or the nodes in order, that have focus in that state." },
+      "examples": [{ "consent": "retryAlert" }, { "teamPage": ["goneAlert", "approvedNote", "requestDeclinedNote", "resentNote"] }]
     },
     "edges": {
       "type": "array",
@@ -130,6 +130,13 @@
       "type": "string",
       "description": "The id of a state of the flow.",
       "pattern": "^([a-z][A-Za-z0-9]*|[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?)$"
+    },
+    "focusNodes": {
+      "description": "One node, or a list of nodes in order, of which the first drawn has the focus (SPEC.md §4, a list of nodes, the first drawn).",
+      "anyOf": [
+        { "$ref": "#/$defs/nodeRef" },
+        { "type": "array", "items": { "$ref": "#/$defs/nodeRef" }, "minItems": 1, "uniqueItems": true, "description": "The nodes, in order: the first the state draws has the focus." }
+      ]
     },
     "nodeRef": {
       "type": "string",
@@ -430,9 +437,9 @@
           "maxItems": 2
         },
         "whenGone": {
-          "$ref": "#/$defs/nodeRef",
-          "description": "On a returnsFocus: the node that has focus when the dialog closes and the node returnsFocus names is no longer drawn (the row a removal took away), where the state the dialog closes into draws it; else a page's initialFocus, then focus.<state> (SPEC.md §4, each dialog's own node where its opener is gone).",
-          "examples": ["removedNote"]
+          "$ref": "#/$defs/focusNodes",
+          "description": "On a returnsFocus: the node that has focus when the dialog closes and the node returnsFocus names is no longer drawn (the row a removal took away), where the state the dialog closes into draws it, or a list of nodes of which the first so drawn has it; else a page's initialFocus, then focus.<state> (SPEC.md §4, each dialog's own node where its opener is gone).",
+          "examples": ["removedNote", ["pausedStatus", "waitingStatus"]]
         }
       },
       "allOf": [
