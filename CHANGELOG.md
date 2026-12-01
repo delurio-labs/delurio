@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.19.0 (unreleased)
+## 0.19.0 (2026-12-01)
 
 This release lets each dialog say where the focus goes when the node it would give the focus back to is gone, lets a node pressed with no dialog say the same of itself, and lets `focus.<state>` and those new keys give a list of nodes, of which the first drawn has the focus (SPEC.md §4). The ui schema takes them, and `check` holds graphs to them. A graph that uses none of them is judged as before.
 
