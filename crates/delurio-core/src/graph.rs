@@ -399,6 +399,12 @@ impl<'a> Ui<'a> {
 pub struct UiNode<'a>(pub &'a Value);
 
 impl<'a> UiNode<'a> {
+    /// `whenGone`, on a node that sends an event: the node, or the list of nodes of which the first drawn, that has the
+    /// focus when this node was pressed and the state the flow lands in no longer draws it (SPEC.md §4, a pressed node
+    /// that is gone)
+    pub fn when_gone(&self) -> Vec<&'a str> {
+        names_of(self.0.get("whenGone"))
+    }
     pub fn value(&self) -> &'a Value {
         self.0
     }
@@ -567,11 +573,16 @@ impl<'a> UiEdge<'a> {
     /// dialog's own node where its opener is gone; a list of nodes, the first drawn). An item that is no name is the
     /// schema's to say, and is passed over.
     pub fn when_gone(&self) -> Vec<&'a str> {
-        match self.0.get("whenGone") {
-            Some(Value::String(w)) => vec![w.as_str()],
-            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        }
+        names_of(self.0.get("whenGone"))
+    }
+}
+
+/// one node's name, or the names of a list in order; an item that is no name is the schema's to say, and is passed over
+fn names_of(v: Option<&Value>) -> Vec<&str> {
+    match v {
+        Some(Value::String(w)) => vec![w.as_str()],
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -716,7 +727,7 @@ pub enum FocusBy {
 pub struct FocusAfter {
     pub node: String,
     pub by: FocusBy,
-    /// the dialog that closed, or the page that opened
+    /// the dialog that closed, the page that opened, or, by `focus`, the node pressed whose own `whenGone` gave it
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
 }
@@ -744,7 +755,9 @@ pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&st
 /// not in `gone`; of a list, the first so drawn), and else gives way to the rules after it: a page's `initialFocus`,
 /// then `focus.<to>`. The node a `whenGone` gives is given as a `returnsFocus` is, from the dialog that closes. A list
 /// that `focus.<to>` gives has the focus on its first node so drawn, and none where none is; a single node is given
-/// as it always was.
+/// as it always was. Where no dialog closes on the move, and the node `pressed` is not drawn in `to` (by its `in` and
+/// `unless`, or in `gone`), its own `whenGone` gives the focus, the first of it `to` draws, before a page's
+/// `initialFocus` (SPEC.md §4, a pressed node that is gone): given by `focus`, from the node pressed.
 pub fn focus_after_gone(
     ui: Ui<'_>,
     from: Option<&str>,
@@ -815,6 +828,13 @@ pub fn focus_after_gone(
             continue;
         }
         return None;
+    }
+    // a node pressed that the move took away, where no dialog closes on it: its own whenGone, the first of it drawn
+    let closes = ui.nodes().any(|(id, n)| is_dialog(Some(n)) && shown(id, from) && !shown(id, Some(to)));
+    if let Some(p) = pressed.filter(|p| from.is_some() && !closes && !drawn(p))
+        && let Some(w) = ui.node(p).and_then(|n| n.when_gone().into_iter().find(|w| drawn(w)))
+    {
+        return Some(FocusAfter { node: w.to_string(), by: FocusBy::Focus, from: Some(p.to_string()) });
     }
     let opened: Vec<(&str, UiNode<'_>)> = ui
         .nodes()
@@ -1056,6 +1076,26 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
     }
     // the node a dialog gives the focus to where the one its returnsFocus names is gone is a node of the page, as a
     // state that focus names is a state of the flow (SPEC.md §4, each dialog's own node where its opener is gone)
+    // a node's own whenGone too, as the edge's (SPEC.md §4, a pressed node that is gone)
+    for (id, n) in ui_view.nodes() {
+        let (one, names): (bool, Vec<&Value>) = match n.get("whenGone") {
+            Some(Value::Array(items)) => (false, items.iter().collect()),
+            Some(w) => (true, vec![w]),
+            None => continue,
+        };
+        for (j, w) in names.into_iter().enumerate() {
+            let Value::String(w) = w else { continue };
+            if ui_view.node(w).is_some() {
+                continue;
+            }
+            let j = j.to_string();
+            let path: Vec<&str> = if one { vec!["nodes", id, "whenGone"] } else { vec!["nodes", id, "whenGone", &j] };
+            return Err(Error::graph(
+                format!("ui node {id}: whenGone names the unknown node {w}"),
+                Some(ErrorPlace::at("ui.yaml", &path)),
+            ));
+        }
+    }
     for (i, e) in ui_view.edges().iter().enumerate() {
         // one node, or each node of a list, at its place
         let (one, nodes): (bool, Vec<&Value>) = match e.value().get("whenGone") {
@@ -1233,6 +1273,20 @@ mod tests {
         assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at);
         // a whenGone that is not a node's name is the schema's to say
         assert!(load_edges("[ { returnsFocus: [dialog, ask], whenGone: { node: note } } ]").is_ok());
+    }
+
+    #[test]
+    fn a_node_s_when_gone_is_a_node_of_the_page() {
+        // where the focus goes when the node pressed is gone (SPEC.md §4, a pressed node that is gone)
+        assert!(load_node("whenGone: button").is_ok());
+        assert!(load_node("whenGone: [button]").is_ok());
+        let e = load_node("whenGone: savedNote").expect_err("it does not load");
+        assert_eq!(e.message, "ui node button: whenGone names the unknown node savedNote");
+        let at = Some(vec!["nodes".to_string(), "button".to_string(), "whenGone".to_string()]);
+        assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at);
+        let e = load_node("whenGone: [button, savedNote]").expect_err("it does not load");
+        let at = Some(vec!["nodes".to_string(), "button".to_string(), "whenGone".to_string(), "1".to_string()]);
+        assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at);
     }
 
     #[test]
