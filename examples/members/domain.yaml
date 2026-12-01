@@ -1,5 +1,5 @@
 # A workspace's members and its invitations, the two actions that take one away, and the one that sends an invitation
-# again (SPEC.md §5). All are server functions, which only the app's own pages call.
+# again, an open one or one that ran out (SPEC.md §5). All are server functions, which only the app's own pages call.
 schema: delurio-graph/0
 kind: domain
 id: example.members
@@ -43,6 +43,7 @@ actions:
     needs: session
     body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
     result: { returns: Invitation }
-    sideEffects: [the invitation's e-mail is sent again]
+    sideEffects: [the invitation's e-mail is sent again, an invitation that ran out opens the workspace again]
     refusals:
       NOT_FOUND: { status: 404 }
+      TOO_MANY: { status: 429 }

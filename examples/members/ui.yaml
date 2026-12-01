@@ -1,8 +1,10 @@
 # The members page: a row for each member and each invitation, with its own buttons. Removing a member, and cancelling
 # an invitation, each ask first in a dialog. Keeping gives the focus back to the button pressed; done, the row is gone
 # with its button, and the focus goes to the notice that says what was done: each dialog's own (whenGone), the first of
-# its list that is drawn. Resending asks nothing, and the focus goes to the notice of what it did (focus.listing). Each
-# notice is drawn by its own `when`, so one is (SPEC.md §4).
+# its list that is drawn. Resending asks nothing: Resend keeps its row and its button, which keeps the focus, while Send
+# again on an invitation that ran out moves its row to the open ones, and its own whenGone gives the focus to the note
+# that says so. Where a step fails, its alert has the focus (focus.listing). Each notice is drawn by its own `when`, so
+# one is (SPEC.md §4).
 schema: delurio-graph/0
 kind: ui
 id: example.members
@@ -13,10 +15,11 @@ locales: [en]
 samples:
   members: [{ name: Ada Lovelace }, { name: Alan Turing }]
   invitations: [{ address: grace@example.com }]
+  expired: [{ address: edsger@example.com }]
 changes: { key: Changes.note }
 
 focus:
-  listing: [resentNote, goneAlert] # resent, or the invitation was gone: the notice of what happened
+  listing: [goneAlert, limitAlert] # a step that failed: its alert; none drawn, nothing moves the focus
 
 nodes:
   page:
@@ -60,6 +63,13 @@ nodes:
     text: { key: Members.gone }
     in: [listing]
     when: "done == 'gone'"
+  limitAlert:
+    type: alert
+    component: Alert
+    role: alert
+    text: { key: Members.limited }
+    in: [listing]
+    when: "done == 'limited'"
   members:
     type: list
     component: List
@@ -114,6 +124,29 @@ nodes:
     in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
     disabledIn: [resending]
     emits: RESEND
+  expiredInvitations:
+    type: list
+    component: List
+    role: list
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+  expiredInvitation:
+    type: text
+    component: ListItem
+    role: listitem
+    repeat: expired
+    text: { key: Members.expired, params: { address: row.address } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+  expiredSendAgain:
+    type: action
+    component: Button
+    role: button
+    intent: secondary
+    repeat: expired
+    text: { key: Members.sendAgain, params: { address: row.address } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    disabledIn: [resending]
+    emits: SEND_AGAIN
+    whenGone: [resentNote, goneAlert] # its row moved to the open invitations
   resendWorking:
     type: status
     component: Status

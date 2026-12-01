@@ -103,7 +103,7 @@ test('Where the node a dialog returns the focus to is gone, its whenGone has it,
   assert.equal(at('discarding', 'left', 'cancel', ['cancel']), null);
 });
 
-test('Each dialog gives the focus to its own node where its opener is gone, a list to the first drawn: focusAfter on the members example', () => {
+test('Each dialog gives the focus to its own node where its opener is gone, a pressed node that is gone to its own, a list to the first drawn: focusAfter on the members example', () => {
   const members = load('examples/members');
   const at = (from, pressed, gone) => {
     const f = focusAfter(members.ui, from, 'listing', pressed, gone);
@@ -114,9 +114,11 @@ test('Each dialog gives the focus to its own node where its opener is gone, a li
   assert.equal(at('removing', 'memberRemove', ['memberRemove']), 'returnsFocus removedNote from removeDialog');
   assert.equal(at('removing', 'memberRemove', ['memberRemove', 'removedNote']), 'returnsFocus goneAlert from removeDialog');
   assert.equal(at('cancelling', 'invitationCancel', ['invitationCancel']), 'returnsFocus cancelledNote from cancelDialog');
-  assert.equal(at('resending', undefined, []), 'focus resentNote');
-  assert.equal(at('resending', undefined, ['resentNote']), 'focus goneAlert');
-  assert.equal(at('resending', undefined, ['resentNote', 'goneAlert']), null);
+  assert.equal(at('resending', 'invitationResend', ['goneAlert', 'limitAlert']), null);
+  assert.equal(at('resending', 'invitationResend', ['goneAlert']), 'focus limitAlert');
+  assert.equal(at('resending', 'expiredSendAgain', ['expiredSendAgain', 'goneAlert', 'limitAlert']), 'focus resentNote from expiredSendAgain');
+  assert.equal(at('resending', 'expiredSendAgain', ['expiredSendAgain', 'resentNote', 'limitAlert']), 'focus goneAlert from expiredSendAgain');
+  assert.equal(at('resending', 'expiredSendAgain', ['goneAlert']), 'focus limitAlert');
 });
 
 test('Evidence is found under --app, and a walk leaves out what only missing needs draw (planned, readNeeds)', () => {
