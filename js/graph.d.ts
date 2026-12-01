@@ -114,9 +114,13 @@ export interface UiNode {
     readOnlyIn?: string[];
     /** On a dialog: false where it leaves the page behind it as it is; every other dialog is modal (SPEC.md §4). */
     modal?: boolean;
-    /** On a node that sends an event: the node that has focus when this node was pressed and the state the flow lands in no longer draws it, or a list of nodes of which the first drawn has it (SPEC.md §4, a pressed node that is gone). */
-    whenGone?: string | string[];
+    /** On a node that sends an event: the node that has focus when this node was pressed and the state the flow lands in no longer draws it, or a list of targets of which the first drawn has it (SPEC.md §4, a pressed node that is gone). */
+    whenGone?: FocusTarget | FocusTarget[];
+    /** On a node that sends an event: the node that has focus when this node was pressed and the state the flow lands in still draws it, such as the first row a load-more added, or a list of targets of which the first drawn has it (SPEC.md §4, a pressed node that stays). */
+    whenStays?: FocusTarget | FocusTarget[];
 }
+/** Where the focus goes (SPEC.md §4): a node; the first row of a repeat node that the step that led here added; or, in a node that holds another flow's screen, the node that flow gives the focus to as that screen opens. */
+export type FocusTarget = string | { node: string; row: 'firstAdded' } | { node: string; drawn: 'initialFocus' };
 /** The tones a node may take (SPEC.md §4). */
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 /** One item of a repeat's data in the samples: its fields and their values (SPEC.md §4). */
@@ -126,7 +130,7 @@ export interface UiEdge {
     triggers?: [string, string];
     returnsFocus?: [string, string | string[]];
     /** On a returnsFocus: the node that has focus when the dialog closes and the node returnsFocus names is no longer drawn, where the new state draws it, or a list of nodes of which the first so drawn has it (SPEC.md §4, each dialog's own node where its opener is gone). */
-    whenGone?: string | string[];
+    whenGone?: FocusTarget | FocusTarget[];
 }
 export declare const OPENER = "opener";
 export declare const CHECKABLE: readonly ['checkbox', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'switch'];
@@ -170,7 +174,7 @@ export interface Ui {
         key: string;
     };
     /** By state: the node that has focus once a step has led into it, or a list of nodes of which the first the state draws has it (SPEC.md §4). */
-    focus?: Record<string, string | string[]>;
+    focus?: Record<string, FocusTarget | FocusTarget[]>;
     edges?: UiEdge[];
 }
 export interface Graph {
@@ -217,8 +221,12 @@ export declare function catalogWords(g: Graph, key: string, values?: Readonly<Re
 export interface FocusAfter {
     node: string;
     by: 'returnsFocus' | 'initialFocus' | 'focus';
-    /** The dialog that closed, the page that opened, or, by `focus`, the node pressed whose own `whenGone` gave the focus. */
+    /** The dialog that closed, the page that opened, or, by `focus`, the node pressed whose own `whenGone` or `whenStays` gave the focus. */
     from?: string;
+    /** `firstAdded`: the first row of the node, a repeat node, that the step that led here added. */
+    row?: 'firstAdded';
+    /** `initialFocus`: in the node, which holds another flow's screen, the node that flow gives the focus to as that screen opens. */
+    drawn?: 'initialFocus';
 }
 export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string, gone?: readonly string[]): FocusAfter | null;
 export declare function alternatives(spec: TransitionSpec): Transition[];

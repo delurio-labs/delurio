@@ -22,7 +22,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::expr::{identifiers, parse_expr};
-use crate::graph::{Flow, Graph, Transition, alternatives, focus_nodes, is_dialog};
+use crate::graph::{Flow, Graph, Transition, alternatives, focus_targets, is_dialog};
 use crate::js::{self, Value};
 use crate::model::Model;
 
@@ -181,9 +181,15 @@ fn screen_only_names<'a>(g: &'a Graph, m: &'a Model, tutorial: Option<&str>) -> 
     // given to it; nothing else of a node may
     let ui = g.ui();
     // the nodes focus names, and those a whenGone names, of a node or of an edge (SPEC.md §4)
-    let mut focused: HashSet<String> = ui.focus().into_iter().flat_map(|f| f.values()).flat_map(focus_nodes).collect();
-    focused.extend(ui.nodes().flat_map(|(_, n)| n.when_gone()).map(str::to_string));
-    focused.extend(ui.edges().iter().flat_map(|e| e.when_gone()).map(str::to_string));
+    let mut focused: HashSet<String> = ui
+        .focus()
+        .into_iter()
+        .flat_map(|f| f.values())
+        .flat_map(|v| focus_targets(Some(v), true))
+        .map(|(_, t)| t.node)
+        .collect();
+    focused.extend(ui.nodes().flat_map(|(_, n)| n.when_gone().into_iter().chain(n.when_stays())).map(|t| t.node));
+    focused.extend(ui.edges().iter().flat_map(|e| e.when_gone()).map(|t| t.node));
     let mut by_screens: Vec<(&str, HashSet<String>)> = Vec::new();
     for (id, n) in ui.nodes() {
         if let Some(Value::String(src)) = n.get("when") {
