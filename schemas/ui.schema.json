@@ -132,10 +132,36 @@
       "pattern": "^([a-z][A-Za-z0-9]*|[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?)$"
     },
     "focusNodes": {
-      "description": "One node, or a list of nodes in order, of which the first drawn has the focus (SPEC.md §4, a list of nodes, the first drawn).",
+      "description": "One target, or a list of targets in order, of which the first drawn has the focus (SPEC.md §4, a list of nodes, the first drawn).",
+      "anyOf": [
+        { "$ref": "#/$defs/focusTarget" },
+        { "type": "array", "items": { "$ref": "#/$defs/focusTarget" }, "minItems": 1, "uniqueItems": true, "description": "The targets, in order: the first the state draws has the focus." }
+      ]
+    },
+    "focusTarget": {
+      "description": "Where the focus goes: a node; the first row of a repeat node that the step that led here added, `{ node, row: firstAdded }`; or, in a node that holds another flow's screen, the node that flow gives the focus to as that screen opens, `{ node, drawn: initialFocus }` (SPEC.md §4, a row a step added, and a drawn flow's own focus).",
       "anyOf": [
         { "$ref": "#/$defs/nodeRef" },
-        { "type": "array", "items": { "$ref": "#/$defs/nodeRef" }, "minItems": 1, "uniqueItems": true, "description": "The nodes, in order: the first the state draws has the focus." }
+        {
+          "type": "object",
+          "description": "A row of a repeat node, or the focus of the flow a node draws: its `node`, and one of `row` and `drawn`.",
+          "required": ["node"],
+          "additionalProperties": false,
+          "properties": {
+            "node": { "$ref": "#/$defs/nodeRef" },
+            "row": { "enum": ["firstAdded"], "description": "firstAdded: the first, in the page's order, of the rows of the node, a repeat node, that the step that led to the move added (the APG's load-more pattern)." },
+            "drawn": { "enum": ["initialFocus"], "description": "initialFocus: in the node, which holds another flow's screen (a binding's draws, SPEC.md §7), the node that flow gives the focus to as the screen it draws there opens." }
+          },
+          "anyOf": [{ "required": ["row"] }, { "required": ["drawn"] }],
+          "allOf": [
+            {
+              "$comment": "a target is a row or a drawn flow's focus, not both",
+              "if": { "required": ["row"] },
+              "then": { "properties": { "drawn": false } }
+            }
+          ],
+          "examples": [{ "node": "auditItem", "row": "firstAdded" }, { "node": "screenPart", "drawn": "initialFocus" }]
+        }
       ]
     },
     "nodeRef": {
@@ -297,6 +323,11 @@
           "description": "On a node that sends an event: the node that has focus when this node was pressed and the state the flow lands in no longer draws it (a row the step moved away), where that state draws it, or a list of nodes of which the first so drawn has it; it does not apply where a dialog closes. Else a page's initialFocus, then focus.<state> (SPEC.md §4, a pressed node that is gone).",
           "examples": ["resentNote", ["replayingStatus", "replayFailedAlert"]]
         },
+        "whenStays": {
+          "$ref": "#/$defs/focusNodes",
+          "description": "On a node that sends an event: the node that has focus when this node was pressed and the state the flow lands in still draws it, such as the first row Show older added, `{ node, row: firstAdded }`, or a list of targets of which the first drawn has it; it does not apply where a dialog closes. Else a page's initialFocus, then focus.<state> (SPEC.md §4, a pressed node that stays).",
+          "examples": [{ "node": "auditItem", "row": "firstAdded" }]
+        },
         "initialFocus": { "$ref": "#/$defs/nodeRef", "description": "On a page: the node that has focus when it opens, at the flow's start or when a transition shows it." },
         "modal": {
           "type": "boolean",
@@ -378,6 +409,11 @@
           "$comment": "whenGone is only on a node that sends an event: where the focus goes when the node pressed is gone",
           "if": { "not": { "required": ["emits"] } },
           "then": { "properties": { "whenGone": false } }
+        },
+        {
+          "$comment": "whenStays is only on a node that sends an event: where the focus goes when the node pressed is still drawn",
+          "if": { "not": { "required": ["emits"] } },
+          "then": { "properties": { "whenStays": false } }
         },
         {
           "$comment": "readOnlyIn is only on a field that can be read-only: one whose role takes aria-readonly (checkbox, columnheader, combobox, grid, gridcell, listbox, radiogroup, rowheader, searchbox, slider, spinbutton, switch, textbox, treegrid), or a native date, time, datetime-local, month or week input",

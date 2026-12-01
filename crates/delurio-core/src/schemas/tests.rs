@@ -458,7 +458,7 @@ edges:
         [
             format!("8:52 edges.0.whenGone: is not allowed here {because}"),
             format!("9:17 edges.1.whenGone: is not allowed here {because}"),
-            "10:59 edges.2.whenGone: must be a string or a list".to_string(),
+            r#"10:59 edges.2.whenGone: "row" or "drawn" is missing"#.to_string(),
             r#"11:59 edges.3.whenGone: "Removed" does not match ^[a-z][A-Za-z0-9]*$"#.to_string(),
             "12:5 edges.4: has more than 1 key (an edge is one relation: labelledBy, triggers, or returnsFocus with its whenGone)"
                 .to_string(),
@@ -484,6 +484,7 @@ focus:
   inviting: [sentNote, sentNote]
   sending: [sentNote, Sent]
   removed: { node: removedNote }
+  left: { node: removedNote, row: firstAdded, drawn: initialFocus }
 nodes:
   page: { type: page, role: main, in: [teamPage] }
 "#;
@@ -493,7 +494,8 @@ nodes:
             "8:11 focus.asking: needs at least 1 item",
             "9:13 focus.inviting: must NOT have duplicate items (items ## 0 and 1 are identical)",
             r#"10:23 focus.sending.1: "Sent" does not match ^[a-z][A-Za-z0-9]*$"#,
-            "11:12 focus.removed: must be a string or a list",
+            r#"11:12 focus.removed: "row" or "drawn" is missing"#,
+            "12:54 focus.left.drawn: is not allowed here (a target is a row or a drawn flow's focus, not both)",
         ]
     );
 }
@@ -518,6 +520,41 @@ nodes:
         [
             format!("8:55 nodes.resentNote.whenGone: is not allowed here {because}"),
             "9:66 nodes.resend.whenGone: needs at least 1 item".to_string()
+        ]
+    );
+}
+
+// a target is a node, a row a step added of a repeat node, or a drawn flow's own focus; whenStays is on a node that
+// sends an event (SPEC.md §4)
+#[test]
+fn a_target_is_a_node_a_row_or_a_drawn_flow_s_focus() {
+    let good = r#"schema: delurio-graph/0
+kind: ui
+id: demo.audit
+catalog: catalog/en.json
+focus:
+  viewing: [{ node: stage, drawn: initialFocus }, title]
+nodes:
+  more: { type: action, role: button, emits: MORE, whenStays: { node: event, row: firstAdded }, whenGone: [{ node: event, row: firstAdded }, title] }
+edges:
+  - { returnsFocus: [dialog, more], whenGone: { node: stage, drawn: initialFocus } }
+"#;
+    let bad = r#"schema: delurio-graph/0
+kind: ui
+id: demo.audit
+catalog: catalog/en.json
+nodes:
+  more: { type: action, role: button, emits: MORE, whenStays: { node: event, row: last } }
+  less: { type: action, role: button, emits: LESS, whenStays: { node: event } }
+  note: { type: status, role: status, whenStays: title }
+"#;
+    assert_eq!(findings_of("targets-good", &[("ui.yaml", good)])[0].1, Vec::<String>::new());
+    assert_eq!(
+        findings_of("targets-bad", &[("ui.yaml", bad)])[0].1,
+        [
+            r#"6:83 nodes.more.whenStays.row: must be "firstAdded""#,
+            r#"7:63 nodes.less.whenStays: "row" or "drawn" is missing"#,
+            "8:50 nodes.note.whenStays: is not allowed here (whenStays is only on a node that sends an event: where the focus goes when the node pressed is still drawn)",
         ]
     );
 }

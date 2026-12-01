@@ -12,7 +12,9 @@ use indexmap::IndexSet;
 use serde::Serialize;
 
 use crate::expr::{identifiers, parse_expr, source, surely};
-use crate::graph::{Graph, Label, OPENER, State, UiNode, alternatives, focus_nodes, is_dialog, is_row_place, shown_in};
+use crate::graph::{
+    Graph, Label, OPENER, State, UiNode, alternatives, focus_targets, is_dialog, is_row_place, shown_in,
+};
 use crate::js::{self, Object, Value};
 use crate::modal::Modal;
 use crate::model::{Exploration, Model, PathResult, path_to};
@@ -51,7 +53,7 @@ fn focus_entries(g: &Graph) -> Vec<(String, String, Vec<String>, String)> {
     let mut out = Vec::new();
     for (state, v) in g.ui().focus().into_iter().flat_map(|o| o.iter()) {
         let one = !v.is_array();
-        for (j, node) in focus_nodes(v).into_iter().enumerate() {
+        for (j, node) in focus_targets(Some(v), true).into_iter().map(|(j, t)| (j, t.node)) {
             let (path, element) = if one {
                 (vec!["focus".to_string(), state.clone()], format!("focus/{state}"))
             } else {
@@ -118,25 +120,56 @@ fn closes_into(g: &Graph, dialog: &str) -> Vec<String> {
 }
 
 /// the states a press of a node leads to (SPEC.md §4, a pressed node that is gone): from each state that shows it, the
-/// states the flow stops in after its event, past states with `always`; and past a state that runs a step, the states
-/// the step's outcomes lead to, as far as steps go, where the person can act again
+/// states the flow stops in after its event, past states with `always`; past a state that runs a step, the states the
+/// step's outcomes lead to; and past a state entered by a transition that starts another flow (`starts`), the states
+/// that flow's answers lead to, the events no node of the page sends; as far as these go, where the person can act
+/// again
 fn press_leads_to(g: &Graph, n: UiNode<'_>) -> Vec<String> {
     let Some(emits) = n.get("emits") else { return Vec::new() };
     // the event a node sends, as the key `on[emits ?? '']` looks up
-    let event = if emits.is_null() { String::new() } else { js::to_js_string(emits) };
-    let mut todo: VecDeque<String> = VecDeque::new();
-    for s in g.flow().state_names() {
+    let sent = |v: &Value| if v.is_null() { String::new() } else { js::to_js_string(v) };
+    let event = sent(emits);
+    let flow = g.flow();
+    let by_nodes: HashSet<String> = g.ui().nodes().filter_map(|(_, n)| n.get("emits").map(sent)).collect();
+    // the transitions out of a state, on `event` only where it is given, else its `always` and its `on` that `on`
+    // keeps: each target, and whether its transition starts another flow
+    let out_of = |state: &str, event: Option<&str>, keep: &dyn Fn(&str) -> bool| -> Vec<(String, bool)> {
+        let Some(st) = flow.state(state) else { return Vec::new() };
+        let mut specs: Vec<&Value> = Vec::new();
+        match event {
+            Some(e) => specs.extend(st.on_event(e)),
+            None => {
+                specs.extend(st.value().get("always"));
+                specs.extend(st.on().into_iter().filter(|(e, _)| keep(e)).map(|(_, spec)| spec));
+            }
+        }
+        specs.into_iter().flat_map(alternatives).map(|a| (a.target_text(), a.starts().is_some())).collect()
+    };
+    let every = |_: &str| true;
+    let answers = |e: &str| !by_nodes.contains(e);
+    let mut todo: VecDeque<(String, bool)> = VecDeque::new();
+    for s in flow.state_names() {
         if shown_in(n, s) {
-            todo.extend(stops_after(g, s, Some(&event)));
+            todo.extend(out_of(s, Some(&event), &every));
         }
     }
+    let mut seen: HashSet<(String, bool)> = HashSet::new();
     let mut out: IndexSet<String> = IndexSet::new();
-    while let Some(t) = todo.pop_front() {
-        if !out.insert(t.clone()) {
+    while let Some((t, started)) = todo.pop_front() {
+        if !seen.insert((t.clone(), started)) {
             continue;
         }
-        if g.flow().state(&t).is_some_and(|st| st.invoke().is_some()) {
-            todo.extend(stops_after(g, &t, None));
+        let Some(st) = flow.state(&t) else { continue };
+        // passed at once: where its transitions lead, a flow the way here started still waited for
+        if st.value().get("always").is_some() {
+            todo.extend(out_of(&t, None, &every).into_iter().map(|(x, s)| (x, s || started)));
+            continue;
+        }
+        out.insert(t.clone());
+        if st.invoke().is_some() {
+            todo.extend(out_of(&t, None, &every));
+        } else if started {
+            todo.extend(out_of(&t, None, &answers));
         }
     }
     out.into_iter().collect()
@@ -257,16 +290,11 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
         // (SPEC.md §4, each dialog's own node where its opener is gone), shown, by its in and unless, in a state the
         // dialog closes into; one that is no node keeps the graph from loading, and one that is no name is the
         // schema's to say
-        let (one, raw): (bool, Vec<&Value>) = match e.value().get("whenGone") {
-            Some(Value::Array(items)) => (false, items.iter().collect()),
-            Some(w) => (true, vec![w]),
-            None => (true, Vec::new()),
-        };
-        let when_gone: Vec<(usize, &str, UiNode<'_>)> = raw
-            .into_iter()
-            .enumerate()
-            .filter_map(|(j, v)| v.as_str().and_then(|w| ui.node(w).map(|n| (j, w, n))))
-            .collect();
+        let v = e.value().get("whenGone");
+        let one = !v.is_some_and(Value::is_array);
+        let gone_to = focus_targets(v, false);
+        let when_gone: Vec<(usize, &str, UiNode<'_>)> =
+            gone_to.iter().filter_map(|(j, t)| ui.node(&t.node).map(|n| (*j, t.node.as_str(), n))).collect();
         for &(j, w, n) in &when_gone {
             if into.iter().any(|s| shown_in(n, s)) {
                 continue;
@@ -343,42 +371,42 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             );
         }
     }
-    // a node's own whenGone (SPEC.md §4, a pressed node that is gone): each node of it shown, by its in and unless, in
-    // a state a press of the node leads to; one that is no node keeps the graph from loading, and one on a node that
-    // sends no event is the schema's to say
+    // a node's own whenGone and whenStays (SPEC.md §4, a pressed node that is gone, and one that stays): each node of
+    // them shown, by its in and unless, in a state a press of the node leads to; one that is no node keeps the graph
+    // from loading, and one on a node that sends no event is the schema's to say
     for (id, n) in ui.nodes() {
-        let (one, raw): (bool, Vec<&Value>) = match n.get("whenGone") {
-            Some(Value::Array(items)) => (false, items.iter().collect()),
-            Some(w) => (true, vec![w]),
-            None => continue,
-        };
         let Some(emits) = n.get("emits") else { continue };
         let event = if emits.is_null() { String::new() } else { js::to_js_string(emits) };
-        let leads = press_leads_to(g, n);
-        for (j, v) in raw.into_iter().enumerate() {
-            let Some((w, wn)) = v.as_str().and_then(|w| ui.node(w).map(|wn| (w, wn))) else { continue };
-            if leads.iter().any(|s| shown_in(wn, s)) {
-                continue;
+        let mut leads: Option<Vec<String>> = None;
+        for (key, fate) in [("whenGone", "is gone"), ("whenStays", "is still drawn")] {
+            let Some(v) = n.get(key) else { continue };
+            let one = !v.is_array();
+            let leads = leads.get_or_insert_with(|| press_leads_to(g, n));
+            for (j, t) in focus_targets(Some(v), false) {
+                let (w, Some(wn)) = (t.node.as_str(), ui.node(&t.node)) else { continue };
+                if leads.iter().any(|s| shown_in(wn, s)) {
+                    continue;
+                }
+                let place = if leads.is_empty() {
+                    format!("its event {event} leads to no state the flow stops in")
+                } else {
+                    format!("no state its event {event} leads to shows it ({})", listed(leads))
+                };
+                let mut at = vec!["nodes".to_string(), id.to_string(), key.to_string()];
+                let mut element = format!("nodes/{id}/{key}");
+                if !one {
+                    at.push(j.to_string());
+                    element = format!("{element}/{w}");
+                }
+                push(
+                    "focus-not-shown",
+                    at,
+                    element,
+                    format!(
+                        "{key} of {id} gives the focus to {w} where {id}, pressed, {fate}, but {place} (SPEC.md §4)"
+                    ),
+                );
             }
-            let place = if leads.is_empty() {
-                format!("its event {event} leads to no state the flow stops in")
-            } else {
-                format!("no state its event {event} leads to shows it ({})", listed(&leads))
-            };
-            let mut at = vec!["nodes".to_string(), id.to_string(), "whenGone".to_string()];
-            let mut element = format!("nodes/{id}/whenGone");
-            if !one {
-                at.push(j.to_string());
-                element = format!("{element}/{w}");
-            }
-            push(
-                "focus-not-shown",
-                at,
-                element,
-                format!(
-                    "whenGone of {id} gives the focus to {w} where {id}, pressed, is gone, but {place} (SPEC.md §4)"
-                ),
-            );
         }
     }
     // a field's value in words of the catalog, held as every other node's words are
@@ -1756,6 +1784,153 @@ edges:
                 ask,
                 orphan
             ]
+        );
+    }
+
+    // An audit log: Show older (older) reads a page further back and stays while older events are left; the first event
+    // it added takes the focus. A guide's stage (stage) holds another flow's screen; Replay asks another flow (it starts
+    // it), which answers ACCEPTED, and its line (running) takes the focus.
+    const OLDER: &str = "schema: delurio-graph/0
+kind: flow
+id: t
+initial: viewing
+states:
+  viewing:
+    on:
+      MORE: loading
+      AGAIN: viewing
+      REPLAY: { target: asking, starts: { flow: other } }
+  loading:
+    invoke: { action: readOlder }
+    on:
+      DONE: viewing
+  asking:
+    on:
+      ACCEPTED: viewing
+      LEAVE: viewing
+";
+
+    /// a graph of OLDER with `older`'s keys, `replay`'s, `focus` and the node `extra` as written
+    fn older(keys: &str, replay: &str, focus: &str, extra: &str) -> Result<Graph> {
+        let ui = format!(
+            "schema: delurio-graph/0
+kind: ui
+id: t
+flow: t
+catalog: catalog/en.json
+focus: {focus}
+nodes:
+  page: {{ type: page, component: Page, role: main, in: [viewing, loading], initialFocus: title }}
+  title: {{ type: text, component: Heading, role: heading, in: [viewing, loading] }}
+  item: {{ type: text, component: ListItem, role: listitem, repeat: events, in: [viewing, loading] }}
+  older: {{ type: action, component: Button, role: button, in: [viewing, loading], disabledIn: [loading], emits: MORE{keys} }}
+  again: {{ type: action, component: Button, role: button, in: [viewing], emits: AGAIN, whenStays: {{ node: item, row: firstAdded }} }}
+  replay: {{ type: action, component: Button, role: button, in: [viewing], emits: REPLAY{replay} }}
+  running: {{ type: status, component: Status, role: status, in: [viewing] }}
+  stage: {{ type: text, component: Text, in: [viewing] }}
+  leave: {{ type: action, component: Button, role: button, in: [asking]{extra} }}
+"
+        );
+        let read = |file: &str| -> Result<String> {
+            match file {
+                "flow.yaml" => Ok(OLDER.to_string()),
+                "ui.yaml" => Ok(ui.clone()),
+                "catalog/en.json" => Ok("{}".to_string()),
+                _ => Err(Error::graph(format!("no {file}"), None)),
+            }
+        };
+        load_with("t", &read, &|file| matches!(file, "flow.yaml" | "ui.yaml" | "catalog/en.json"))
+    }
+
+    #[test]
+    fn a_pressed_node_that_stays_gives_the_focus_to_its_when_stays() {
+        use crate::graph::{FocusBy, focus_after_gone};
+        let keys = ", whenStays: { node: item, row: firstAdded }, whenGone: [{ node: item, row: firstAdded }, title]";
+        let g = older(keys, "", "{}", "").expect("the graph loads");
+        let at = |from: &str, to: &str, pressed: &str, gone: &[&str]| {
+            focus_after_gone(g.ui(), Some(from), to, Some(pressed), gone)
+                .map(|f| (f.by, f.node, f.from.unwrap_or_default(), f.row.unwrap_or_default()))
+        };
+        let row = |from: &str| Some((FocusBy::Focus, "item".to_string(), from.to_string(), "firstAdded".to_string()));
+        // Show older stays: the first event it added; gone (the oldest reached), the same, by its whenGone
+        assert_eq!(at("loading", "viewing", "older", &[]), row("older"));
+        assert_eq!(at("loading", "viewing", "older", &["older"]), row("older"));
+        let title = Some((FocusBy::Focus, "title".to_string(), "older".to_string(), String::new()));
+        assert_eq!(at("loading", "viewing", "older", &["older", "item"]), title);
+        // still drawn and no row added: nothing more is said
+        assert_eq!(at("loading", "viewing", "older", &["item"]), None);
+        // a move from a state to itself, by the press: the pressed node still says
+        assert_eq!(at("viewing", "viewing", "again", &[]), row("again"));
+        assert_eq!(at("viewing", "viewing", "older", &["older"]), row("older"));
+        assert_eq!(at("viewing", "viewing", "replay", &[]), None);
+        // a drawn flow's own focus, first of a focus list, the title after it
+        let g =
+            older("", "", "{ viewing: [{ node: stage, drawn: initialFocus }, title] }", "").expect("the graph loads");
+        let f = focus_after_gone(g.ui(), Some("loading"), "viewing", None, &[]).expect("the focus is said");
+        assert_eq!((f.by, f.node.as_str(), f.drawn.as_deref()), (FocusBy::Focus, "stage", Some("initialFocus")));
+        let f = focus_after_gone(g.ui(), Some("loading"), "viewing", None, &["stage"]).expect("the focus is said");
+        assert_eq!((f.node.as_str(), f.drawn), ("title", None));
+    }
+
+    #[test]
+    fn a_target_is_a_node_and_a_row_one_of_a_repeat_node() {
+        let said = |keys: &str, focus: &str| {
+            older(keys, "", focus, "").map(|_| ()).map_err(|e| (e.message, e.place.and_then(|p| p.path)))
+        };
+        assert!(said(", whenStays: [title, { node: item, row: firstAdded }]", "{}").is_ok());
+        let path = |p: &[&str]| Some(p.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            said(", whenStays: [title, { node: itme, row: firstAdded }]", "{}"),
+            Err((
+                "ui node older: whenStays names the unknown node itme".to_string(),
+                path(&["nodes", "older", "whenStays", "1"])
+            ))
+        );
+        assert_eq!(
+            said(", whenGone: { node: title, row: firstAdded }", "{}"),
+            Err((
+                "ui node older: whenGone names a row of title, which has no repeat: a row is of a node drawn once per row".to_string(),
+                path(&["nodes", "older", "whenGone"])
+            ))
+        );
+        assert_eq!(
+            said("", "{ viewing: [title, { node: title, row: firstAdded }] }"),
+            Err((
+                "ui focus.viewing names a row of title, which has no repeat: a row is of a node drawn once per row"
+                    .to_string(),
+                path(&["focus", "viewing", "1"])
+            ))
+        );
+        // an unknown node of focus.<state> is check's to say, as it always was
+        assert!(said("", "{ viewing: [title, { node: itme, drawn: initialFocus }] }").is_ok());
+    }
+
+    #[test]
+    fn a_press_is_followed_past_a_flow_it_starts_to_where_that_flow_s_answer_leads() {
+        let problems = |replay: &str, extra: &str| -> Vec<String> {
+            check_ui(&older("", replay, "{}", extra).expect("the graph loads"), &mut |_| {})
+                .into_iter()
+                .filter(|p| p.rule == "focus-not-shown")
+                .map(|p| p.message)
+                .collect()
+        };
+        // Replay starts the other flow and waits in asking; its answers lead back to viewing, where running is
+        assert!(problems(", whenGone: running", "").is_empty());
+        assert!(problems(", whenStays: [running]", "").is_empty());
+        // an event a node of the page sends is the person's, not the other flow's answer: LEAVE is not followed, and
+        // with ACCEPTED sent by a node too, nothing leads past asking
+        let leave = ", emits: LEAVE";
+        assert!(problems(", whenGone: running", leave).is_empty());
+        let both = problems(", whenGone: running", ", emits: ACCEPTED");
+        assert_eq!(
+            both,
+            ["whenGone of replay gives the focus to running where replay, pressed, is gone, but no state its event REPLAY leads to shows it (asking and viewing) (SPEC.md §4)";
+                0]
+        );
+        assert_eq!(
+            problems(", whenStays: stage, whenGone: leave", ""),
+            ["whenGone of replay gives the focus to leave where replay, pressed, is gone, but no state its event REPLAY leads to shows it (asking and viewing) (SPEC.md §4)";
+                0]
         );
     }
 
