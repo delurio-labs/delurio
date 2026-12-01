@@ -1,7 +1,8 @@
-# The members page: a row for each member and each invitation, with its own button. Removing a member, and cancelling
+# The members page: a row for each member and each invitation, with its own buttons. Removing a member, and cancelling
 # an invitation, each ask first in a dialog. Keeping gives the focus back to the button pressed; done, the row is gone
-# with its button, and the focus goes to the notice that says what was done: each dialog's own (whenGone), as
-# focus.listing could name one node for both (SPEC.md §4).
+# with its button, and the focus goes to the notice that says what was done: each dialog's own (whenGone), the first of
+# its list that is drawn. Resending asks nothing, and the focus goes to the notice of what it did (focus.listing). Each
+# notice is drawn by its own `when`, so one is (SPEC.md §4).
 schema: delurio-graph/0
 kind: ui
 id: example.members
@@ -14,20 +15,23 @@ samples:
   invitations: [{ address: grace@example.com }]
 changes: { key: Changes.note }
 
+focus:
+  listing: [resentNote, goneAlert] # resent, or the invitation was gone: the notice of what happened
+
 nodes:
   page:
     type: page
     component: Page
     role: main
     name: { labelledBy: title }
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
     initialFocus: title
   title:
     type: text
     component: Heading
     role: heading
     text: { key: Members.title }
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
   removedNote:
     type: status
     component: Status
@@ -42,18 +46,32 @@ nodes:
     text: { key: Members.cancelled }
     in: [listing]
     when: "done == 'cancelled'"
+  resentNote:
+    type: status
+    component: Status
+    role: status
+    text: { key: Members.resent }
+    in: [listing]
+    when: "done == 'resent'"
+  goneAlert:
+    type: alert
+    component: Alert
+    role: alert
+    text: { key: Members.gone }
+    in: [listing]
+    when: "done == 'gone'"
   members:
     type: list
     component: List
     role: list
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
   member:
     type: text
     component: ListItem
     role: listitem
     repeat: members
     text: { key: Members.member, params: { name: row.name } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
   memberRemove:
     type: action
     component: Button
@@ -61,20 +79,21 @@ nodes:
     intent: secondary
     repeat: members
     text: { key: Members.remove, params: { name: row.name } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    disabledIn: [resending]
     emits: REMOVE
   invitations:
     type: list
     component: List
     role: list
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
   invitation:
     type: text
     component: ListItem
     role: listitem
     repeat: invitations
     text: { key: Members.invitation, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
   invitationCancel:
     type: action
     component: Button
@@ -82,8 +101,25 @@ nodes:
     intent: secondary
     repeat: invitations
     text: { key: Members.cancel, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    disabledIn: [resending]
     emits: CANCEL_INVITATION
+  invitationResend:
+    type: action
+    component: Button
+    role: button
+    intent: secondary
+    repeat: invitations
+    text: { key: Members.resend, params: { address: row.address } }
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    disabledIn: [resending]
+    emits: RESEND
+  resendWorking:
+    type: status
+    component: Status
+    role: status
+    text: { key: Resend.working }
+    in: [resending]
 
   removeDialog:
     type: page
@@ -165,5 +201,5 @@ edges:
   - { labelledBy: [page, title] }
   - { labelledBy: [removeDialog, removeTitle] }
   - { labelledBy: [cancelDialog, cancelTitle] }
-  - { returnsFocus: [removeDialog, memberRemove], whenGone: removedNote }
+  - { returnsFocus: [removeDialog, memberRemove], whenGone: [removedNote, goneAlert] }
   - { returnsFocus: [cancelDialog, invitationCancel], whenGone: cancelledNote }

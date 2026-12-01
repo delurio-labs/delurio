@@ -1,5 +1,5 @@
-# A workspace's members and its invitations, and the two actions that take one away (SPEC.md §5). Both are server
-# functions, which only the app's own pages call.
+# A workspace's members and its invitations, the two actions that take one away, and the one that sends an invitation
+# again (SPEC.md §5). All are server functions, which only the app's own pages call.
 schema: delurio-graph/0
 kind: domain
 id: example.members
@@ -21,7 +21,7 @@ entities:
       address: { type: string, format: email, sensitivity: personal }
 
 policies:
-  - { actor: owner, needs: session, where: "the workspace is their own", write: [Member, Invitation], do: [removeMember, cancelInvitation] }
+  - { actor: owner, needs: session, where: "the workspace is their own", write: [Member, Invitation], do: [removeMember, cancelInvitation, resendInvitation] }
 
 actions:
   removeMember:
@@ -30,9 +30,19 @@ actions:
     body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
     result: { returns: Member }
     sideEffects: [the member leaves the workspace]
+    refusals:
+      NOT_FOUND: { status: 404 }
   cancelInvitation:
     serverFn: POST
     needs: session
     body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
     result: { returns: Invitation }
     sideEffects: [the invitation no longer opens the workspace]
+  resendInvitation:
+    serverFn: POST
+    needs: session
+    body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
+    result: { returns: Invitation }
+    sideEffects: [the invitation's e-mail is sent again]
+    refusals:
+      NOT_FOUND: { status: 404 }

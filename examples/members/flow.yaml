@@ -1,6 +1,8 @@
 # A workspace's members and its invitations: the owner removes a member, or cancels an invitation, each from its own
-# row and after a dialog that asks first. Both dialogs close into the same page, and each takes away the row it was
-# opened from, so each says where the focus goes then, the notice of what it did (whenGone, SPEC.md §4).
+# row and after a dialog that asks first, or sends an invitation again. Both dialogs close into the same page, and
+# each takes away the row it was opened from, so each says where the focus goes then, the notice of what it did
+# (whenGone). Every way into the page leaves one notice, drawn by its own `when`, and the focus goes to the one drawn
+# (a list of nodes, SPEC.md §4).
 schema: delurio-graph/0
 kind: flow
 id: example.members
@@ -8,17 +10,27 @@ status: proposed
 domain: example.members
 ui: example.members
 title: Remove a member or cancel an invitation
-summary: The owner of a workspace removes one of its members, or cancels an invitation not yet accepted.
+summary: The owner of a workspace removes one of its members, or cancels or resends an invitation not yet accepted.
 
 context:
   done:
-    values: [nothing, removed, cancelled]
+    values: [nothing, removed, cancelled, resent, gone]
     initial: nothing
-    say: { nothing: "", removed: "a member was removed", cancelled: "an invitation was cancelled" }
+    say: { nothing: "", removed: "a member was removed", cancelled: "an invitation was cancelled", resent: "an invitation was sent again", gone: "the member or the invitation was already gone" }
 
 effects:
   sayRemoved: { set: { done: removed } }
   sayCancelled: { set: { done: cancelled } }
+  sayResent: { set: { done: resent } }
+  sayGone: { set: { done: gone } }
+
+failures:
+  removing:
+    from: removeMember
+    gone: [NOT_FOUND]
+  resending:
+    from: resendInvitation
+    gone: [NOT_FOUND]
 
 main: [REMOVE, CONFIRM, DONE]
 initial: listing
@@ -28,6 +40,7 @@ states:
     on:
       REMOVE: askingRemove
       CANCEL_INVITATION: askingCancel
+      RESEND: resending
   askingRemove:
     title: Ask before removing the member
     on:
@@ -38,6 +51,7 @@ states:
     invoke: { action: removeMember }
     on:
       DONE: { target: listing, effect: [sayRemoved], say: "the member's row is gone" }
+      FAIL.gone: { target: listing, effect: [sayGone], say: "the member had already left, and the row is gone" }
   askingCancel:
     title: Ask before cancelling the invitation
     on:
@@ -48,3 +62,9 @@ states:
     invoke: { action: cancelInvitation }
     on:
       DONE: { target: listing, effect: [sayCancelled], say: "the invitation's row is gone" }
+  resending:
+    title: Send the invitation again
+    invoke: { action: resendInvitation }
+    on:
+      DONE: { target: listing, effect: [sayResent], say: "the invitation is sent again" }
+      FAIL.gone: { target: listing, effect: [sayGone], say: "the invitation had been accepted or cancelled meanwhile" }
