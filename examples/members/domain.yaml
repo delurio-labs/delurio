@@ -1,0 +1,38 @@
+# A workspace's members and its invitations, and the two actions that take one away (SPEC.md §5). Both are server
+# functions, which only the app's own pages call.
+schema: delurio-graph/0
+kind: domain
+id: example.members
+status: proposed
+title: Members
+
+entities:
+  Member:
+    required: [id, workspaceId, name]
+    fields:
+      id: { type: string, format: uuid }
+      workspaceId: { type: string, format: uuid }
+      name: { type: string, maxLength: 200, sensitivity: personal }
+  Invitation:
+    required: [id, workspaceId, address]
+    fields:
+      id: { type: string, format: uuid }
+      workspaceId: { type: string, format: uuid }
+      address: { type: string, format: email, sensitivity: personal }
+
+policies:
+  - { actor: owner, needs: session, where: "the workspace is their own", write: [Member, Invitation], do: [removeMember, cancelInvitation] }
+
+actions:
+  removeMember:
+    serverFn: POST
+    needs: session
+    body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
+    result: { returns: Member }
+    sideEffects: [the member leaves the workspace]
+  cancelInvitation:
+    serverFn: POST
+    needs: session
+    body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
+    result: { returns: Invitation }
+    sideEffects: [the invitation no longer opens the workspace]

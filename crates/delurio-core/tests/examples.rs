@@ -40,10 +40,30 @@ fn the_focus_after_a_step() {
     assert_eq!(gone, Some((FocusBy::InitialFocus, "title".to_string())));
 }
 
+// "Each dialog gives the focus to its own node where the node its returnsFocus names is gone" (SPEC.md §4, whenGone):
+// the members example's two dialogs close into the same page, and each takes away the row it was opened from
+#[test]
+fn each_dialog_gives_the_focus_to_its_own_node_where_its_opener_is_gone() {
+    let members = load(&example("members")).unwrap();
+    let at = |from: &str, pressed: &str, gone: &[&str]| {
+        focus_after_gone(members.ui(), Some(from), "listing", Some(pressed), gone)
+            .map(|f| (f.by, f.node, f.from.unwrap_or_default()))
+    };
+    let given = |node: &str, dialog: &str| Some((FocusBy::ReturnsFocus, node.to_string(), dialog.to_string()));
+    // kept: the button pressed has the focus back, on its row
+    assert_eq!(at("askingRemove", "memberRemove", &[]), given("memberRemove", "removeDialog"));
+    assert_eq!(at("askingCancel", "invitationCancel", &[]), given("invitationCancel", "cancelDialog"));
+    // done: the row is gone with its button, and each dialog's own notice has it, where focus.listing could name one
+    assert_eq!(at("removing", "memberRemove", &["memberRemove"]), given("removedNote", "removeDialog"));
+    assert_eq!(at("cancelling", "invitationCancel", &["invitationCancel"]), given("cancelledNote", "cancelDialog"));
+    // a notice the walk does not find drawn gives way to the rules after: no page opens, and listing has no focus
+    assert_eq!(at("removing", "memberRemove", &["memberRemove", "removedNote"]), None);
+}
+
 // "Paths cover every reachable state and every transition, the same in every run"
 #[test]
 fn paths_cover_every_reachable_state_and_transition() {
-    for dir in ["qauth-authorize", "notes/edit", "notes/restore", "notes/archive", "sign-out"] {
+    for dir in ["qauth-authorize", "notes/edit", "notes/restore", "notes/archive", "sign-out", "members"] {
         let m = Model::new(load(&example(dir)).unwrap().flow);
         let ex = explore(&m, None, None).unwrap();
         let states: HashSet<String> = (0..ex.len()).map(|i| ex.state(i).to_string()).collect();

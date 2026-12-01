@@ -1,0 +1,50 @@
+# A workspace's members and its invitations: the owner removes a member, or cancels an invitation, each from its own
+# row and after a dialog that asks first. Both dialogs close into the same page, and each takes away the row it was
+# opened from, so each says where the focus goes then, the notice of what it did (whenGone, SPEC.md §4).
+schema: delurio-graph/0
+kind: flow
+id: example.members
+status: proposed
+domain: example.members
+ui: example.members
+title: Remove a member or cancel an invitation
+summary: The owner of a workspace removes one of its members, or cancels an invitation not yet accepted.
+
+context:
+  done:
+    values: [nothing, removed, cancelled]
+    initial: nothing
+    say: { nothing: "", removed: "a member was removed", cancelled: "an invitation was cancelled" }
+
+effects:
+  sayRemoved: { set: { done: removed } }
+  sayCancelled: { set: { done: cancelled } }
+
+main: [REMOVE, CONFIRM, DONE]
+initial: listing
+states:
+  listing:
+    title: The members and the invitations
+    on:
+      REMOVE: askingRemove
+      CANCEL_INVITATION: askingCancel
+  askingRemove:
+    title: Ask before removing the member
+    on:
+      CONFIRM: removing
+      KEEP: listing
+  removing:
+    title: Remove the member
+    invoke: { action: removeMember }
+    on:
+      DONE: { target: listing, effect: [sayRemoved], say: "the member's row is gone" }
+  askingCancel:
+    title: Ask before cancelling the invitation
+    on:
+      CONFIRM: cancelling
+      KEEP: listing
+  cancelling:
+    title: Cancel the invitation
+    invoke: { action: cancelInvitation }
+    on:
+      DONE: { target: listing, effect: [sayCancelled], say: "the invitation's row is gone" }

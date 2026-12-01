@@ -27,7 +27,7 @@ test('The focus after a step is the first of returnsFocus, initialFocus and focu
 });
 
 test('Paths cover every reachable state and every transition, the same in every run', () => {
-  for (const dir of ['examples/qauth-authorize', 'examples/notes/edit', 'examples/notes/restore', 'examples/notes/archive', 'examples/sign-out']) {
+  for (const dir of ['examples/qauth-authorize', 'examples/notes/edit', 'examples/notes/restore', 'examples/notes/archive', 'examples/sign-out', 'examples/members']) {
     const m = new Model(load(dir).flow);
     const ex = explore(m);
     for (const [by, want] of [
@@ -101,6 +101,18 @@ test('Where the node a dialog returns the focus to is gone, its whenGone has it,
   assert.equal(at('discarding', 'editing', 'cancel', ['cancel']), 'returnsFocus bodyField from discardDialog');
   assert.equal(at('discarding', 'editing', 'cancel', ['cancel', 'bodyField']), 'initialFocus title from page');
   assert.equal(at('discarding', 'left', 'cancel', ['cancel']), null);
+});
+
+test('Each dialog gives the focus to its own node where its opener is gone: focusAfter on the members example', () => {
+  const members = load('examples/members');
+  const at = (from, pressed, gone) => {
+    const f = focusAfter(members.ui, from, 'listing', pressed, gone);
+    return f === null ? null : `${f.by} ${f.node} from ${f.from}`;
+  };
+  assert.equal(at('askingRemove', 'memberRemove', []), 'returnsFocus memberRemove from removeDialog');
+  assert.equal(at('removing', 'memberRemove', ['memberRemove']), 'returnsFocus removedNote from removeDialog');
+  assert.equal(at('cancelling', 'invitationCancel', ['invitationCancel']), 'returnsFocus cancelledNote from cancelDialog');
+  assert.equal(at('removing', 'memberRemove', ['memberRemove', 'removedNote']), null);
 });
 
 test('Evidence is found under --app, and a walk leaves out what only missing needs draw (planned, readNeeds)', () => {
