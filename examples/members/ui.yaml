@@ -4,7 +4,8 @@
 # its list that is drawn. Resending asks nothing: Resend keeps its row and its button, which keeps the focus, while Send
 # again on an invitation that ran out moves its row to the open ones, and its own whenGone gives the focus to the note
 # that says so. Where a step fails, its alert has the focus (focus.listing). Each notice is drawn by its own `when`, so
-# one is (SPEC.md §4).
+# one is. Show more reads the next members, and the first it added takes the focus, whether Show more stays (more are
+# left) or is gone with them (SPEC.md §4).
 schema: delurio-graph/0
 kind: ui
 id: example.members
@@ -27,14 +28,14 @@ nodes:
     component: Page
     role: main
     name: { labelledBy: title }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
     initialFocus: title
   title:
     type: text
     component: Heading
     role: heading
     text: { key: Members.title }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   removedNote:
     type: status
     component: Status
@@ -74,14 +75,14 @@ nodes:
     type: list
     component: List
     role: list
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   member:
     type: text
     component: ListItem
     role: listitem
     repeat: members
     text: { key: Members.member, params: { name: row.name } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   memberRemove:
     type: action
     component: Button
@@ -89,21 +90,39 @@ nodes:
     intent: secondary
     repeat: members
     text: { key: Members.remove, params: { name: row.name } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
-    disabledIn: [resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
+    disabledIn: [resending, loadingMore]
     emits: REMOVE
+  moreMembers:
+    type: action
+    component: Button
+    role: button
+    intent: secondary
+    text: { key: Members.more }
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
+    when: more
+    disabledIn: [resending, loadingMore]
+    emits: MORE
+    whenStays: { node: member, row: firstAdded } # the first member it added, as the APG's "load more" asks
+    whenGone: { node: member, row: firstAdded } # and the same where the last members came in with it
+  moreWorking:
+    type: status
+    component: Status
+    role: status
+    text: { key: More.working }
+    in: [loadingMore]
   invitations:
     type: list
     component: List
     role: list
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   invitation:
     type: text
     component: ListItem
     role: listitem
     repeat: invitations
     text: { key: Members.invitation, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   invitationCancel:
     type: action
     component: Button
@@ -111,8 +130,8 @@ nodes:
     intent: secondary
     repeat: invitations
     text: { key: Members.cancel, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
-    disabledIn: [resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
+    disabledIn: [resending, loadingMore]
     emits: CANCEL_INVITATION
   invitationResend:
     type: action
@@ -121,21 +140,21 @@ nodes:
     intent: secondary
     repeat: invitations
     text: { key: Members.resend, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
-    disabledIn: [resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
+    disabledIn: [resending, loadingMore]
     emits: RESEND
   expiredInvitations:
     type: list
     component: List
     role: list
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   expiredInvitation:
     type: text
     component: ListItem
     role: listitem
     repeat: expired
     text: { key: Members.expired, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
   expiredSendAgain:
     type: action
     component: Button
@@ -143,8 +162,8 @@ nodes:
     intent: secondary
     repeat: expired
     text: { key: Members.sendAgain, params: { address: row.address } }
-    in: [listing, askingRemove, removing, askingCancel, cancelling, resending]
-    disabledIn: [resending]
+    in: [listing, askingRemove, removing, askingCancel, cancelling, resending, loadingMore]
+    disabledIn: [resending, loadingMore]
     emits: SEND_AGAIN
     whenGone: [resentNote, goneAlert] # its row moved to the open invitations
   resendWorking:

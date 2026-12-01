@@ -78,6 +78,17 @@ fn each_dialog_gives_the_focus_to_its_own_node_where_its_opener_is_gone() {
     assert_eq!(again(&["expiredSendAgain", "goneAlert", "limitAlert"]), own("resentNote"));
     assert_eq!(again(&["expiredSendAgain", "resentNote", "limitAlert"]), own("goneAlert"));
     assert_eq!(again(&["goneAlert"]), said("limitAlert"));
+    // Show more: the first member it added, whether it stays or is gone with the last members (a pressed node that
+    // stays); a step that added none leaves the rules after, and listing's alerts are not drawn
+    let more = |gone: &[&str]| {
+        focus_after_gone(members.ui(), Some("loadingMore"), "listing", Some("moreMembers"), gone)
+            .map(|f| (f.by, f.node, f.from, f.row))
+    };
+    let first =
+        Some((FocusBy::Focus, "member".to_string(), Some("moreMembers".to_string()), Some("firstAdded".to_string())));
+    assert_eq!(more(&[]), first);
+    assert_eq!(more(&["moreMembers"]), first);
+    assert_eq!(more(&["member", "goneAlert", "limitAlert"]), None);
 }
 
 // "Paths cover every reachable state and every transition, the same in every run"

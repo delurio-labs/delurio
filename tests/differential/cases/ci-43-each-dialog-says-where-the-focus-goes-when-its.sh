@@ -14,7 +14,7 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 2
-grep -F 'gone/ui.yaml:237:75: error: whenGone gives the focus of removeDialog to removeTitle where the node its returnsFocus names is gone, but no state removeDialog closes into shows it (listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:256:75: error: whenGone gives the focus of removeDialog to removeTitle where the node its returnsFocus names is gone, but no state removeDialog closes into shows it (listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
 test "$(grep -c 'focus-not-shown' "$TMPDIR_CASE/gone.txt")" -eq 1
 
 # a returnsFocus to a node no state the dialog closes into shows is held only where none of them shows a node of the
@@ -36,7 +36,7 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" 2>&1 || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 1
-grep -F 'gone/ui.yaml:235:73: error: ui edge 3: whenGone names the unknown node removedNode [load]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:254:73: error: ui edge 3: whenGone names the unknown node removedNode [load]' "$TMPDIR_CASE/gone.txt"
 
 # each node of a focus.<state> list is held as one node is, at its place
 rm -rf "$TMPDIR_CASE/gone"
@@ -46,8 +46,8 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 2
-grep -F 'gone/ui.yaml:22:24: error: focus.listing gives the focus to removeTitle, which listing does not show: a node has focus only where it is shown (its in and unless, SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
-grep -F 'gone/ui.yaml:22:37: error: focus.listing names nosuchNote, which is no node of ui.yaml [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:23:24: error: focus.listing gives the focus to removeTitle, which listing does not show: a node has focus only where it is shown (its in and unless, SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:23:37: error: focus.listing names nosuchNote, which is no node of ui.yaml [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
 
 # only a returnsFocus says one
 rm -rf "$TMPDIR_CASE/gone"
@@ -68,13 +68,13 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 2
-grep -F 'gone/ui.yaml:149:28: error: whenGone of expiredSendAgain gives the focus to removeTitle where expiredSendAgain, pressed, is gone, but no state its event SEND_AGAIN leads to shows it (resending and listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:168:28: error: whenGone of expiredSendAgain gives the focus to removeTitle where expiredSendAgain, pressed, is gone, but no state its event SEND_AGAIN leads to shows it (resending and listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
 sed -i 's/    whenGone: \[resentNote, removeTitle\] # its row/    whenGone: [resentNote, resentNode] # its row/' "$u"
 code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" 2>&1 || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 1
-grep -F 'gone/ui.yaml:149:28: error: ui node expiredSendAgain: whenGone names the unknown node resentNode [load]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:168:28: error: ui node expiredSendAgain: whenGone names the unknown node resentNode [load]' "$TMPDIR_CASE/gone.txt"
 rm -rf "$TMPDIR_CASE/gone"
 cp -r examples/members "$TMPDIR_CASE/gone"
 sed -i 's/^    emits: SEND_AGAIN$//' "$u"
@@ -83,3 +83,15 @@ code=0
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 2
 grep -F 'nodes.expiredSendAgain.whenGone: is not allowed here (whenGone is only on a node that sends an event: where the focus goes when the node pressed is gone) [schema]' "$TMPDIR_CASE/gone.txt"
+
+# a pressed node that stays says where the focus goes too (whenStays), and a target may be the first row a step added
+# of a node drawn once per row; a row of a node with no repeat keeps the graph from loading
+rm -rf "$TMPDIR_CASE/gone"
+cp -r examples/members "$TMPDIR_CASE/gone"
+"$DELURIO" check "$TMPDIR_CASE/gone" --strict
+sed -i 's/    whenStays: { node: member, row: firstAdded }/    whenStays: { node: title, row: firstAdded }/' "$u"
+code=0
+"$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" 2>&1 || code=$?
+cat "$TMPDIR_CASE/gone.txt"
+test "$code" -eq 1
+grep -F 'error: ui node moreMembers: whenStays names a row of title, which has no repeat: a row is of a node drawn once per row [load]' "$TMPDIR_CASE/gone.txt"
