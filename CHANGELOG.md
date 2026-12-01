@@ -2,6 +2,12 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.20.1 (unreleased)
+
+This release judges nothing differently: on musl (Alpine), the Node addon allocates with mimalloc, where it allocated with musl's own malloc, so that `check` of a large project ends there in about the time it takes on glibc.
+
+- In Alpine (`node:26-alpine`), on 8 threads, `check --strict` of delurio's own 45 graphs did not end in 600 s with musl's malloc, and takes 369 s with mimalloc, with the same SARIF (glibc's malloc: 419 s on the same machine). The addon sets mimalloc to commit an arena's address space as it uses it, so that a process held to a data size (`RLIMIT_DATA`) is not charged for arenas it has only reserved: the same check took 13.1 GB of it, 2 GB of that the stacks of its 8 threads, with 6.4 GB resident. The addon on every other platform, and the `delurio` binary (the container image's among them), allocate as before.
+
 ## 0.20.0 (2026-12-01)
 
 This release makes `check` and `page` faster on flows whose variables start from many values, with the same findings, and lets a node pressed with no dialog say where the focus goes when it stays, lets a target of the focus be the first row a step added or the focus of a flow a node draws, and follows a press past another flow's answer (SPEC.md §2, §4). The ui schema takes the new keys, and `check` holds graphs to them. A graph that uses none of them is judged as before.
