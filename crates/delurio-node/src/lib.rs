@@ -24,6 +24,27 @@ use std::io::Write;
 
 use napi_derive::napi;
 
+/// Rust's allocations, on musl, go to mimalloc. musl's own malloc kept the check of a large project from its end: in
+/// Alpine, on 8 threads, delurio's own 45 graphs were not checked in 600 s; glibc's malloc took 419 s, and mimalloc
+/// takes 369 s, with the same SARIF.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
+
+/// As the addon is loaded: mimalloc commits an arena's address space as it uses it, and not a whole arena (1 GiB) as it
+/// reserves it, which it does by default where the OS overcommits, as Linux does. A process held to its data size
+/// (RLIMIT_DATA, as delurio's panel holds a check) is then not charged for arenas it has only reserved: delurio's own
+/// graphs took 13.1 GB of that size so (2 GB of it the stacks of the 8 threads; 6.4 GB resident), and more than 16 GB
+/// with every arena committed.
+#[cfg(target_env = "musl")]
+#[napi_derive::module_init]
+fn allocator_options() {
+    // mimalloc.h's mi_option_arena_eager_commit, the fifth of mi_option_e (libmimalloc-sys2 names no constant for it)
+    const ARENA_EAGER_COMMIT: libmimalloc_sys2::mi_option_t = 4;
+    // SAFETY: mi_option_set only stores the value; it runs as the library loads, before any thread of the addon's
+    unsafe { libmimalloc_sys2::mi_option_set(ARENA_EAGER_COMMIT, 0) };
+}
+
 /// the version of the checker the addon was built from
 #[napi]
 pub fn version() -> &'static str {
