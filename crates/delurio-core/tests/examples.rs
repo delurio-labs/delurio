@@ -40,9 +40,10 @@ fn the_focus_after_a_step() {
     assert_eq!(gone, Some((FocusBy::InitialFocus, "title".to_string())));
 }
 
-// "Each dialog gives the focus to its own node where the node its returnsFocus names is gone, and a list gives it to the
-// first of it drawn" (SPEC.md §4): the members example's two dialogs close into the same page, each takes away the row
-// it was opened from, and each way into the page leaves one notice, drawn by its own when
+// "Each dialog gives the focus to its own node where the node its returnsFocus names is gone, a pressed node that is
+// gone to its own, and a list to the first of it drawn" (SPEC.md §4): the members example's two dialogs close into the
+// same page, each takes away the row it was opened from, Send again moves its row away with no dialog, and each way into
+// the page leaves one notice, drawn by its own when
 #[test]
 fn each_dialog_gives_the_focus_to_its_own_node_where_its_opener_is_gone() {
     let members = load(&example("members")).unwrap();
@@ -64,10 +65,19 @@ fn each_dialog_gives_the_focus_to_its_own_node_where_its_opener_is_gone() {
     // the member had already left: removedNote's when does not hold, and the next of the list, the alert, has it
     let gone = at("removing", Some("memberRemove"), &["memberRemove", "removedNote"]);
     assert_eq!(gone, given("goneAlert", "removeDialog"));
-    // resent, with no dialog: focus.listing, the first of its list drawn
-    assert_eq!(at("resending", None, &[]), said("resentNote"));
-    assert_eq!(at("resending", None, &["resentNote"]), said("goneAlert"));
-    assert_eq!(at("resending", None, &["resentNote", "goneAlert"]), None);
+    // Resend keeps its row and its button: no alert is drawn, and the graph says nothing, so the focus stays; a failed
+    // step's alert has it (focus.listing, the first of its list drawn)
+    let resend = |gone: &[&str]| at("resending", Some("invitationResend"), gone);
+    assert_eq!(resend(&["goneAlert", "limitAlert"]), None);
+    assert_eq!(resend(&["limitAlert"]), said("goneAlert"));
+    assert_eq!(resend(&["goneAlert"]), said("limitAlert"));
+    // Send again on an invitation that ran out moves its row away: its own whenGone, the note that says so, or the
+    // alert where the invitation was gone (a pressed node that is gone); refused, its row stays, and the alert has it
+    let again = |gone: &[&str]| at("resending", Some("expiredSendAgain"), gone);
+    let own = |node: &str| Some((FocusBy::Focus, node.to_string(), Some("expiredSendAgain".to_string())));
+    assert_eq!(again(&["expiredSendAgain", "goneAlert", "limitAlert"]), own("resentNote"));
+    assert_eq!(again(&["expiredSendAgain", "resentNote", "limitAlert"]), own("goneAlert"));
+    assert_eq!(again(&["goneAlert"]), said("limitAlert"));
 }
 
 // "Paths cover every reachable state and every transition, the same in every run"

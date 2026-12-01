@@ -9,6 +9,9 @@
   "Members.resend": "Resend the invitation to {address}",
   "Members.resent": "The invitation is sent again",
   "Members.gone": "That member or invitation was already gone",
+  "Members.limited": "This invitation was sent too often today. Try again tomorrow.",
+  "Members.expired": "{address}, ran out",
+  "Members.sendAgain": "Send the invitation to {address} again",
   "Resend.working": "Sending the invitation again",
   "Remove.title": "Remove this member from the workspace?",
   "Remove.confirm": "Remove",
@@ -18,5 +21,5 @@
   "Cancel.confirm": "Cancel the invitation",
   "Cancel.keep": "Keep the invitation",
   "Cancel.working": "Cancelling the invitation",
-  "Changes.note": "Removing a member takes away their access to the workspace's notes at once; cancelling an invitation makes its link stop working. Either can be undone only by inviting them again. Resending an invitation sends its e-mail again, with the same link."
+  "Changes.note": "Removing a member takes away their access to the workspace's notes at once; cancelling an invitation makes its link stop working. Either can be undone only by inviting them again. Resending an invitation sends its e-mail again, with the same link; one that ran out opens the workspace again."
 }
