@@ -12,6 +12,8 @@
   "Members.limited": "This invitation was sent too often today. Try again tomorrow.",
   "Members.expired": "{address}, ran out",
   "Members.sendAgain": "Send the invitation to {address} again",
+  "Members.more": "Show more members",
+  "More.working": "Reading more members",
   "Resend.working": "Sending the invitation again",
   "Remove.title": "Remove this member from the workspace?",
   "Remove.confirm": "Remove",

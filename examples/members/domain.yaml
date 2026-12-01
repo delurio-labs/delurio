@@ -22,6 +22,7 @@ entities:
 
 policies:
   - { actor: owner, needs: session, where: "the workspace is their own", write: [Member, Invitation], do: [removeMember, cancelInvitation, resendInvitation] }
+  - { actor: owner, needs: session, where: "the workspace is their own", read: [Member], do: [readMembers] }
 
 actions:
   removeMember:
@@ -38,6 +39,11 @@ actions:
     body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
     result: { returns: Invitation }
     sideEffects: [the invitation no longer opens the workspace]
+  readMembers:
+    serverFn: GET
+    needs: session
+    body: { type: object, required: [after], properties: { after: { type: string, format: uuid } } }
+    result: { returns: Member }
   resendInvitation:
     serverFn: POST
     needs: session

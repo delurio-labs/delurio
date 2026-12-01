@@ -119,6 +119,9 @@ test('Each dialog gives the focus to its own node where its opener is gone, a pr
   assert.equal(at('resending', 'expiredSendAgain', ['expiredSendAgain', 'goneAlert', 'limitAlert']), 'focus resentNote from expiredSendAgain');
   assert.equal(at('resending', 'expiredSendAgain', ['expiredSendAgain', 'resentNote', 'limitAlert']), 'focus goneAlert from expiredSendAgain');
   assert.equal(at('resending', 'expiredSendAgain', ['goneAlert']), 'focus limitAlert');
+  const more = focusAfter(members.ui, 'loadingMore', 'listing', 'moreMembers', []);
+  assert.deepEqual(more, { node: 'member', by: 'focus', from: 'moreMembers', row: 'firstAdded' });
+  assert.equal(focusAfter(members.ui, 'loadingMore', 'listing', 'moreMembers', ['member', 'goneAlert', 'limitAlert']), null);
 });
 
 test('Evidence is found under --app, and a walk leaves out what only missing needs draw (planned, readNeeds)', () => {

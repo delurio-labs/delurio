@@ -3,7 +3,8 @@
 # one that ran out (Send again), whose row moves to the open ones. Both dialogs close into the same page, and each
 # takes away the row it was opened from, so each says where the focus goes then, the notice of what it did (the edge's
 # whenGone); Send again, which no dialog asks for, says it on its own node (its whenGone). Each way into the page leaves
-# one notice, drawn by its own `when`, and the focus goes to the first of a list that is drawn (SPEC.md §4).
+# one notice, drawn by its own `when`, and the focus goes to the first of a list that is drawn. Show more reads the next
+# members into the list, and the first it added takes the focus, whether Show more stays or is gone (SPEC.md §4).
 schema: delurio-graph/0
 kind: flow
 id: example.members
@@ -18,6 +19,10 @@ context:
     values: [nothing, removed, cancelled, resent, gone, limited]
     initial: nothing
     say: { nothing: "", removed: "a member was removed", cancelled: "an invitation was cancelled", resent: "an invitation was sent again", gone: "the member or the invitation was already gone", limited: "an invitation was sent too often today" }
+  more:
+    values: [true, false]
+    initial: any
+    say: { "true": "more members are left to show", "false": "every member is shown" }
 
 effects:
   sayRemoved: { set: { done: removed } }
@@ -25,6 +30,7 @@ effects:
   sayResent: { set: { done: resent } }
   sayGone: { set: { done: gone } }
   sayLimited: { set: { done: limited } }
+  readMore: { havoc: [more] }
 
 failures:
   removing:
@@ -45,6 +51,7 @@ states:
       CANCEL_INVITATION: askingCancel
       RESEND: resending
       SEND_AGAIN: resending
+      MORE: { guard: more, target: loadingMore }
   askingRemove:
     title: Ask before removing the member
     on:
@@ -73,3 +80,8 @@ states:
       DONE: { target: listing, effect: [sayResent], say: "the invitation is sent again" }
       FAIL.gone: { target: listing, effect: [sayGone], say: "the invitation had been accepted or cancelled meanwhile" }
       FAIL.limited: { target: listing, effect: [sayLimited], say: "it was sent too often today, and nothing is sent" }
+  loadingMore:
+    title: Read more members
+    invoke: { action: readMembers }
+    on:
+      DONE: { target: listing, effect: [readMore], say: "the next members are in the list" }
