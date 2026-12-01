@@ -416,3 +416,48 @@ nodes:
         ]
     );
 }
+
+// where the node a returnsFocus names is gone, the edge's whenGone has the focus; no other edge says one (SPEC.md §4)
+#[test]
+fn a_when_gone_is_one_node_on_a_returns_focus() {
+    let good = r#"schema: delurio-graph/0
+kind: ui
+id: demo.members
+catalog: catalog/en.json
+nodes:
+  removeDialog: { type: page, role: alertdialog, in: [asking] }
+edges:
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: removedNote }
+  - { returnsFocus: [removeDialog, [memberMenu, inviteMenu]], whenGone: removedNote }
+  - { returnsFocus: [removeDialog, opener] }
+"#;
+    let bad = r#"schema: delurio-graph/0
+kind: ui
+id: demo.members
+catalog: catalog/en.json
+nodes:
+  removeDialog: { type: page, role: alertdialog, in: [asking] }
+edges:
+  - { labelledBy: [removeDialog, title], whenGone: removedNote }
+  - { whenGone: removedNote }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: [removedNote, title] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: Removed }
+  - { triggers: [send, sending], labelledBy: [send, title] }
+  - { returnsFocus: [removeDialog, memberMenu], whenGone: removedNote, triggers: [send, sending] }
+"#;
+    assert_eq!(findings_of("when-gone-good", &[("ui.yaml", good)])[0].1, Vec::<String>::new());
+    let found = findings_of("when-gone-bad", &[("ui.yaml", bad)]);
+    let because = "(whenGone is only on a returnsFocus: where the focus goes when the dialog closes and the node it names is gone)";
+    assert_eq!(
+        found[0].1,
+        [
+            format!("8:52 edges.0.whenGone: is not allowed here {because}"),
+            format!("9:17 edges.1.whenGone: is not allowed here {because}"),
+            "10:59 edges.2.whenGone: must be a string".to_string(),
+            r#"11:59 edges.3.whenGone: "Removed" does not match ^[a-z][A-Za-z0-9]*$"#.to_string(),
+            "12:5 edges.4: has more than 1 key (an edge is one relation: labelledBy, triggers, or returnsFocus with its whenGone)"
+                .to_string(),
+            "13:5 edges.5: has more than 2 keys".to_string(),
+        ]
+    );
+}

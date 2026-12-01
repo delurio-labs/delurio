@@ -204,6 +204,27 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             continue;
         }
         let into = closes_into(g, &dialog);
+        // the edge's whenGone: the node that has the focus where the one it names is gone (SPEC.md §4, each dialog's
+        // own node where its opener is gone), shown, by its in and unless, in a state the dialog closes into; one that
+        // is no node keeps the graph from loading, and one that is no name is the schema's to say
+        let when_gone = e.when_gone().and_then(|w| ui.node(w).map(|n| (w, n)));
+        if let Some((w, n)) = when_gone
+            && !into.iter().any(|s| shown_in(n, s))
+        {
+            let place = if into.is_empty() {
+                format!("the dialog {dialog} never closes into a state the flow stops in")
+            } else {
+                format!("no state {dialog} closes into shows it ({})", listed(&into))
+            };
+            push(
+                "focus-not-shown",
+                vec!["edges".to_string(), i.to_string(), "whenGone".to_string()],
+                format!("edges/whenGone/{dialog}"),
+                format!(
+                    "whenGone gives the focus of {dialog} to {w} where the node its returnsFocus names is gone, but {place} (SPEC.md §4)"
+                ),
+            );
+        }
         for t in &targets {
             let at = if several { format!("{element}/{t}") } else { element.clone() };
             let Some(target) = ui.node(t) else {
@@ -218,19 +239,32 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             if into.iter().any(|s| shown_in(target, s)) {
                 continue;
             }
-            // where the node is no longer drawn, focus.<state> gives the focus (SPEC.md §4, an opener that is gone): a
-            // node no state it closes into shows is held only where one of them has no focus of its own
-            let unsaid: Vec<String> =
-                into.iter().filter(|s| ui.focus().is_none_or(|f| f.get(s.as_str()).is_none())).cloned().collect();
+            // where the node is no longer drawn, the edge's whenGone, else focus.<state>, gives the focus (SPEC.md §4,
+            // an opener that is gone): a node no state it closes into shows is held only where one of them has neither,
+            // a whenGone shown there or a focus of its own
+            let unsaid: Vec<String> = into
+                .iter()
+                .filter(|s| when_gone.is_none_or(|(_, n)| !shown_in(n, s)))
+                .filter(|s| ui.focus().is_none_or(|f| f.get(s.as_str()).is_none()))
+                .cloned()
+                .collect();
             if !into.is_empty() && unsaid.is_empty() {
                 continue;
             }
             let place = if into.is_empty() {
                 format!("the dialog {dialog} never closes into a state the flow stops in")
             } else {
-                let has = if unsaid.len() == 1 { "has" } else { "have" };
+                let one = unsaid.len() == 1;
+                let has = if one { "has" } else { "have" };
+                let neither = match when_gone {
+                    Some((w, _)) => {
+                        let does = if one { "does" } else { "do" };
+                        format!("no focus.<state> and {does} not show {w}, the edge's whenGone, which give")
+                    }
+                    None => "no focus.<state>, which gives".to_string(),
+                };
                 format!(
-                    "no state {dialog} closes into shows it ({}), and {} {has} no focus.<state>, which gives the focus where the node is no longer drawn",
+                    "no state {dialog} closes into shows it ({}), and {} {has} {neither} the focus where the node is no longer drawn",
                     listed(&into),
                     listed(&unsaid)
                 )
@@ -1325,6 +1359,81 @@ edges: {edges}
         // a node a state it closes into shows is held as before, focus or not
         assert!(not_shown("{}", "[ { returnsFocus: [dialog, rowMenu] } ]").is_empty());
         assert!(not_shown("{ removed: removedNote }", "[ { returnsFocus: [dialog, rowMenu] } ]").is_empty());
+    }
+
+    #[test]
+    fn where_the_node_a_dialog_returns_the_focus_to_is_gone_its_when_gone_has_it() {
+        use crate::graph::{FocusBy, focus_after, focus_after_gone};
+        let at = |g: &Graph, from: &str, to: &str, pressed: Option<&str>, gone: &[&str]| {
+            focus_after_gone(g.ui(), Some(from), to, pressed, gone).map(|f| (f.by, f.node, f.from))
+        };
+        let given = |node: &str| Some((FocusBy::ReturnsFocus, node.to_string(), Some("dialog".to_string())));
+        // the row's "⋯" gone with the member it removed: the notice that says so, before focus.removed
+        let g = removing("{ removed: listTitle }", "[ { returnsFocus: [dialog, rowMenu], whenGone: removedNote } ]");
+        assert_eq!(at(&g, "removing", "removed", Some("rowMenu"), &["rowMenu"]), given("removedNote"));
+        assert_eq!(at(&g, "removing", "removed", None, &["rowMenu"]), given("removedNote"));
+        // the "⋯" still there has it back, as before
+        assert_eq!(at(&g, "removing", "removed", Some("rowMenu"), &[]), given("rowMenu"));
+        assert_eq!(at(&g, "asking", "listing", Some("rowMenu"), &[]), given("rowMenu"));
+        // a whenGone the landing state does not draw, by in and unless or as the walk found it, gives way to the rules
+        // after: focus.<state>, where there is one
+        assert_eq!(at(&g, "asking", "listing", Some("rowMenu"), &["rowMenu"]), None);
+        let f = at(&g, "removing", "removed", Some("rowMenu"), &["rowMenu", "removedNote"]);
+        assert_eq!(f, Some((FocusBy::Focus, "listTitle".to_string(), None)));
+        // a node the landing state does not show, and the one pressed among a list, gone
+        let g = removing("{}", "[ { returnsFocus: [dialog, oldMenu], whenGone: removedNote } ]");
+        assert_eq!(
+            focus_after(g.ui(), Some("removing"), "removed", None).map(|f| f.node).as_deref(),
+            Some("removedNote")
+        );
+        assert_eq!(focus_after(g.ui(), Some("asking"), "listing", None), None);
+        let g = removing("{}", "[ { returnsFocus: [dialog, [rowMenu, oldMenu]], whenGone: removedNote } ]");
+        assert_eq!(at(&g, "removing", "removed", None, &["rowMenu"]), given("removedNote"));
+        assert_eq!(at(&g, "removing", "removed", Some("rowMenu"), &["rowMenu"]), given("removedNote"));
+        assert_eq!(at(&g, "removing", "removed", None, &[]), given("rowMenu"));
+        // opener: the one pressed, else nothing the graph can say, as before
+        let g = removing("{}", "[ { returnsFocus: [dialog, opener], whenGone: removedNote } ]");
+        assert_eq!(at(&g, "removing", "removed", Some("rowMenu"), &["rowMenu"]), given("removedNote"));
+        assert_eq!(at(&g, "removing", "removed", None, &["rowMenu"]), None);
+        // a dialog that does not close: no focus is given back
+        let g = removing("{}", "[ { returnsFocus: [dialog, rowMenu], whenGone: removedNote } ]");
+        assert_eq!(at(&g, "asking", "removing", Some("rowMenu"), &["rowMenu"]), None);
+    }
+
+    #[test]
+    fn a_when_gone_is_shown_where_its_dialog_closes() {
+        // a whenGone some state the dialog closes into shows is held as a focus.<state> is, there
+        assert!(not_shown("{}", "[ { returnsFocus: [dialog, rowMenu], whenGone: removedNote } ]").is_empty());
+        // one none of them shows has the focus nowhere
+        assert_eq!(
+            not_shown("{}", "[ { returnsFocus: [dialog, rowMenu], whenGone: oldMenu } ]"),
+            [
+                "whenGone gives the focus of dialog to oldMenu where the node its returnsFocus names is gone, but no state dialog closes into shows it (listing and removed) (SPEC.md §4)"
+            ]
+        );
+        let g = removing("{}", "[ { returnsFocus: [dialog, rowMenu], whenGone: oldMenu } ]");
+        let p = check_ui(&g, &mut |_| {}).into_iter().find(|p| p.rule == "focus-not-shown").expect("it is said");
+        assert_eq!(
+            (p.path.join("."), p.element),
+            ("edges.0.whenGone".to_string(), "edges/whenGone/dialog".to_string())
+        );
+        // a returnsFocus to a node no state the dialog closes into shows: each of those states shows the whenGone or has
+        // a focus of its own
+        let edges = "[ { returnsFocus: [dialog, oldMenu], whenGone: removedNote } ]";
+        assert!(not_shown("{ listing: listTitle }", edges).is_empty());
+        assert_eq!(
+            not_shown("{ removed: listTitle }", edges),
+            [
+                "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing has no focus.<state> and does not show removedNote, the edge's whenGone, which give the focus where the node is no longer drawn (SPEC.md §4)"
+            ]
+        );
+        assert_eq!(
+            not_shown("{}", "[ { returnsFocus: [dialog, oldMenu], whenGone: title } ]"),
+            [
+                "whenGone gives the focus of dialog to title where the node its returnsFocus names is gone, but no state dialog closes into shows it (listing and removed) (SPEC.md §4)",
+                "returnsFocus gives the focus of dialog to oldMenu, but no state dialog closes into shows it (listing and removed), and listing and removed have no focus.<state> and do not show title, the edge's whenGone, which give the focus where the node is no longer drawn (SPEC.md §4)"
+            ]
+        );
     }
 
     #[test]

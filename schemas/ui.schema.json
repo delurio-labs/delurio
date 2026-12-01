@@ -395,9 +395,9 @@
     },
     "edge": {
       "type": "object",
-      "description": "A relation between nodes: `{ labelledBy: [node, labelNode] }`, `{ triggers: [node, state] }` or `{ returnsFocus: [dialog, node | [node, ..] | opener] }`.",
+      "description": "A relation between nodes: `{ labelledBy: [node, labelNode] }`, `{ triggers: [node, state] }` or `{ returnsFocus: [dialog, node | [node, ..] | opener], whenGone: node }`.",
       "minProperties": 1,
-      "maxProperties": 1,
+      "maxProperties": 2,
       "additionalProperties": false,
       "properties": {
         "labelledBy": {
@@ -416,7 +416,7 @@
         },
         "returnsFocus": {
           "type": "array",
-          "description": "A dialog (a page node whose role is dialog or alertdialog) and the node that has focus when it closes, usually the one that opened it. Where several nodes open the dialog, the list of them, or opener: the focus goes back to the one pressed to open it. It wins over `focus` for the state the dialog closes into, when that state shows the node.",
+          "description": "A dialog (a page node whose role is dialog or alertdialog) and the node that has focus when it closes, usually the one that opened it. Where several nodes open the dialog, the list of them, or opener: the focus goes back to the one pressed to open it. It wins over `focus` for the state the dialog closes into, when the node is still drawn there; where it is gone, the edge's `whenGone` has the focus, else the rules after it.",
           "prefixItems": [
             { "$ref": "#/$defs/nodeRef" },
             {
@@ -428,8 +428,25 @@
           ],
           "minItems": 2,
           "maxItems": 2
+        },
+        "whenGone": {
+          "$ref": "#/$defs/nodeRef",
+          "description": "On a returnsFocus: the node that has focus when the dialog closes and the node returnsFocus names is no longer drawn (the row a removal took away), where the state the dialog closes into draws it; else a page's initialFocus, then focus.<state> (SPEC.md §4, each dialog's own node where its opener is gone).",
+          "examples": ["removedNote"]
         }
-      }
+      },
+      "allOf": [
+        {
+          "$comment": "whenGone is only on a returnsFocus: where the focus goes when the dialog closes and the node it names is gone",
+          "if": { "not": { "required": ["returnsFocus"] } },
+          "then": { "properties": { "whenGone": false } }
+        },
+        {
+          "$comment": "an edge is one relation: labelledBy, triggers, or returnsFocus with its whenGone",
+          "if": { "not": { "required": ["whenGone"] } },
+          "then": { "maxProperties": 1 }
+        }
+      ]
     },
     "tone": {
       "description": "A tone a node takes (SPEC.md §4): neutral, info, success, warning or danger.",

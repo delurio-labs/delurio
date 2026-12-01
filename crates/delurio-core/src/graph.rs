@@ -562,6 +562,11 @@ impl<'a> UiEdge<'a> {
         };
         Some((dialog, target))
     }
+    /// `whenGone`, on a `returnsFocus` edge: the node that has the focus when the dialog closes and the node its
+    /// `returnsFocus` names is no longer drawn (SPEC.md §4, each dialog's own node where its opener is gone)
+    pub fn when_gone(&self) -> Option<&'a str> {
+        str_of(self.0, "whenGone")
+    }
 }
 
 /// in a returnsFocus, the node that was pressed to open the dialog, whichever it is (SPEC.md §4); no node is called so
@@ -703,8 +708,9 @@ pub struct FocusAfter {
 
 /// The node that has focus once the flow has moved from the state `from` (None when it starts) into another state
 /// `to`, both states the flow stops in (SPEC.md §4, Focus): a dialog that closes gives it back to its `returnsFocus`
-/// node when that node is still drawn in `to`; else a page that opens gives it to its `initialFocus`, a dialog's before
-/// the page it covers; else `focus.<to>`. None when the graph does not say, and on a move from a state to itself.
+/// node when that node is still drawn in `to`, else to its edge's `whenGone` when `to` draws that; else a page that
+/// opens gives it to its `initialFocus`, a dialog's before the page it covers; else `focus.<to>`. None when the graph
+/// does not say, and on a move from a state to itself.
 /// `pressed` is the node that was pressed to open the dialog, which a replay knows and the graph does not: a
 /// returnsFocus that lists several nodes, or says OPENER, gives the focus to it. Without it, a list gives the one node
 /// of it that `to` shows; a list of which `to` shows none gives way to the rules after returnsFocus; and OPENER, or a
@@ -718,7 +724,9 @@ pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&st
 /// `focus_after`, where the walk found the nodes `gone` no longer drawn in `to` although `to` shows them by their `in`
 /// and `unless`: a node whose `when` does not hold there, or one whose element the focus would go back to has left the
 /// page, such as the "⋯" of a row the step removed (SPEC.md §4, an opener that is gone). A returnsFocus to a node that
-/// is gone gives way to the rules after it: a page's `initialFocus`, then `focus.<to>`.
+/// is gone gives the focus to its edge's `whenGone`, where `to` draws that node (shown by its `in` and `unless`, and
+/// not in `gone`), and else gives way to the rules after it: a page's `initialFocus`, then `focus.<to>`. The node a
+/// `whenGone` gives is given as a `returnsFocus` is, from the dialog that closes.
 pub fn focus_after_gone(
     ui: Ui<'_>,
     from: Option<&str>,
@@ -746,11 +754,16 @@ pub fn focus_after_gone(
         if !shown(dialog, from) || shown(dialog, Some(to)) {
             continue;
         }
+        // where the node it names is gone: the edge's own whenGone, when the flow lands where it is drawn
+        let instead = e.when_gone().filter(|w| drawn(w));
         if let FocusTarget::One(t) = &target
             && *t != OPENER
         {
             if drawn(t) {
                 return Some(back(t, dialog));
+            }
+            if let Some(w) = instead {
+                return Some(back(w, dialog));
             }
             continue;
         }
@@ -763,6 +776,9 @@ pub fn focus_after_gone(
             if allowed(p) && drawn(p) {
                 return Some(back(p, dialog));
             }
+            if let Some(w) = instead {
+                return Some(back(w, dialog));
+            }
             continue;
         }
         let candidates: Vec<&str> = match &target {
@@ -772,8 +788,12 @@ pub fn focus_after_gone(
         if candidates.len() == 1 {
             return Some(back(candidates[0], dialog));
         }
-        // no node of the list is drawn: whichever opened the dialog is gone, and the rules after this one say
+        // no node of the list is drawn: whichever opened the dialog is gone, and its whenGone, else the rules after
+        // this one, say
         if candidates.is_empty() && matches!(target, FocusTarget::Any(_)) {
+            if let Some(w) = instead {
+                return Some(back(w, dialog));
+            }
             continue;
         }
         return None;
@@ -1012,6 +1032,17 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
             ));
         }
     }
+    // the node a dialog gives the focus to where the one its returnsFocus names is gone is a node of the page, as a
+    // state that focus names is a state of the flow (SPEC.md §4, each dialog's own node where its opener is gone)
+    for (i, e) in ui_view.edges().iter().enumerate() {
+        let Some(Value::String(w)) = e.value().get("whenGone") else { continue };
+        if ui_view.node(w).is_none() {
+            return Err(Error::graph(
+                format!("ui edge {i}: whenGone names the unknown node {w}"),
+                Some(ErrorPlace::at("ui.yaml", &["edges", &i.to_string(), "whenGone"])),
+            ));
+        }
+    }
     disabled_when_reads(fl, ui_view)?;
     tone_reads(fl, ui_view)?;
     Ok(Graph { dir: dir.to_string(), flow, ui, catalog, locale: None })
@@ -1131,6 +1162,37 @@ mod tests {
             "ui node button is both disabled and read-only in editing: a disabled field cannot have the focus and is not read as a value, while a read-only one keeps its value and its focus and takes no input, so a state is in one of disabledIn and readOnlyIn (SPEC.md §4)"
         );
         assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at("1"));
+    }
+
+    #[test]
+    fn a_when_gone_is_a_node_of_the_page() {
+        // the node a dialog gives the focus to where the one its returnsFocus names is gone (SPEC.md §4)
+        let load_edges = |edges: &str| {
+            let flow = "schema: delurio-graph/0\nkind: flow\nid: t\ninitial: listing\nstates:\n  listing: { on: { ASK: asking } }\n  asking: { on: { KEEP: listing } }\n";
+            let ui = format!(
+                "schema: delurio-graph/0\nkind: ui\nid: t\nflow: t\ncatalog: catalog/en.json\nnodes:\n  list: {{ type: page, role: main, in: [listing] }}\n  ask: {{ type: action, role: button, emits: ASK, in: [listing] }}\n  note: {{ type: status, role: status, in: [listing] }}\n  dialog: {{ type: page, role: alertdialog, in: [asking] }}\n  keep: {{ type: action, role: button, emits: KEEP, in: [asking] }}\nedges: {edges}\n"
+            );
+            let read = |file: &str| -> Result<String> {
+                match file {
+                    "flow.yaml" => Ok(flow.to_string()),
+                    "ui.yaml" => Ok(ui.clone()),
+                    "catalog/en.json" => Ok("{}".to_string()),
+                    _ => Err(Error::graph(format!("no {file}"), None)),
+                }
+            };
+            load_with("t", &read, &|file| matches!(file, "flow.yaml" | "ui.yaml" | "catalog/en.json"))
+        };
+        assert!(load_edges("[ { returnsFocus: [dialog, ask], whenGone: note } ]").is_ok());
+        let e = load_edges("[ { labelledBy: [dialog, keep] }, { returnsFocus: [dialog, ask], whenGone: nate } ]")
+            .expect_err("it does not load");
+        assert_eq!(e.message, "ui edge 1: whenGone names the unknown node nate");
+        let at = Some(vec!["edges".to_string(), "1".to_string(), "whenGone".to_string()]);
+        assert_eq!(e.place.as_ref().and_then(|p| p.path.clone()), at);
+        // opener is a word of returnsFocus, and no node
+        let e = load_edges("[ { returnsFocus: [dialog, ask], whenGone: opener } ]").expect_err("it does not load");
+        assert_eq!(e.message, "ui edge 0: whenGone names the unknown node opener");
+        // a whenGone that is not a node's name is the schema's to say
+        assert!(load_edges("[ { returnsFocus: [dialog, ask], whenGone: [note] } ]").is_ok());
     }
 
     #[test]
