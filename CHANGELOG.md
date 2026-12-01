@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.20.1 (unreleased)
+## 0.20.1 (2026-12-02)
 
 This release judges nothing differently: on musl (Alpine), the Node addon allocates with mimalloc, where it allocated with musl's own malloc, so that `check` of a large project ends there in about the time it takes on glibc.
 
