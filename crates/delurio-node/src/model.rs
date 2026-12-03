@@ -115,11 +115,18 @@ impl NativeModel {
         ok(self.m.steps(&state, &ctx)).map(steps_out)
     }
 
+    /// `initials(given)`, `given` as JSON (`{ variable: value }`): only the starts that have what it says
     #[napi]
-    pub fn initials(&self) -> CtxList {
-        let all = self.m.initials();
+    pub fn initials(&self, given: Option<String>) -> Result<CtxList> {
+        let given = parse_opt(given)?;
+        let given = match &given {
+            None | Some(delurio_core::js::Value::Null) => None,
+            Some(delurio_core::js::Value::Object(o)) => Some(o),
+            Some(_) => return Err(Error::from_reason("initials: `given` is not a map of variables to values")),
+        };
+        let all = self.m.initials_given(given);
         let count = all.len() as u32;
-        CtxList { count, ctx: Uint16Array::new(all.into_iter().flat_map(|c| c.into_vec()).collect()) }
+        Ok(CtxList { count, ctx: Uint16Array::new(all.into_iter().flat_map(|c| c.into_vec()).collect()) })
     }
 
     #[napi]

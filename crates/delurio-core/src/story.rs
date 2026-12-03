@@ -66,17 +66,7 @@ pub fn steps_by_events(m: &Model, main: &Value) -> Result<Option<Vec<PathStep>>>
     // the starts `given` fits, searched in their order without making each one: a variable `given` does not name is
     // read only where the walk reads it (crate::lazy::first_start)
     let (choices, total) = m.initial_choices();
-    if total == 0 {
-        return Ok(None);
-    }
-    let mut allowed: Vec<Vec<u16>> = choices.iter().map(|c| (0..c.len() as u16).collect()).collect();
-    for (k, v) in given.into_iter().flat_map(|o| o.iter()) {
-        let Some(i) = m.vars.iter().position(|x| x == k) else { return Ok(None) };
-        allowed[i].retain(|&c| m.value_at(i, choices[i][c as usize]).is(v));
-        if allowed[i].is_empty() {
-            return Ok(None);
-        }
-    }
+    let Some(allowed) = m.given_places(&choices, total, given) else { return Ok(None) };
     let found = crate::lazy::first_start(m, &allowed, &mut |start| {
         let mut path = vec![PathStep { state: initial.clone(), ctx: start.into(), event: None, taken: None }];
         match walk(m, &mut path, events, 0) {
@@ -98,20 +88,35 @@ pub fn steps_by_events(m: &Model, main: &Value) -> Result<Option<Vec<PathStep>>>
         }
         Some(Err(())) => {}
     }
-    for init in m.initials() {
-        let fits = given.into_iter().flat_map(|o| o.iter()).all(|(k, v)| match m.vars.iter().position(|x| x == k) {
-            Some(i) => m.holds(&init, i, v),
-            None => false,
-        });
-        if !fits {
-            continue;
+    // the starts cannot be searched so: those `given` fits, walked in turn
+    main_from_each_start(m, &choices, &allowed, &initial, events)
+}
+
+// The first walk that sends every event from the starts `allowed` leaves (`Model::given_places`), tried in their order
+// (the first variable slowest), each made only when the one before it did not send them all.
+fn main_from_each_start(
+    m: &Model,
+    choices: &[Vec<u16>],
+    allowed: &[Vec<u16>],
+    initial: &Rc<str>,
+    events: &[Value],
+) -> Result<Option<Vec<PathStep>>> {
+    let mut out: Result<Option<Vec<PathStep>>> = Ok(None);
+    crate::model::each_start(choices, allowed, &mut |start| {
+        let mut path = vec![PathStep { state: initial.clone(), ctx: start.into(), event: None, taken: None }];
+        match walk(m, &mut path, events, 0) {
+            Ok(false) => true,
+            Ok(true) => {
+                out = Ok(Some(path));
+                false
+            }
+            Err(e) => {
+                out = Err(e);
+                false
+            }
         }
-        let mut path = vec![PathStep { state: initial.clone(), ctx: init, event: None, taken: None }];
-        if walk(m, &mut path, events, 0)? {
-            return Ok(Some(path));
-        }
-    }
-    Ok(None)
+    });
+    out
 }
 
 // Depth first, in document order, so the first walk that sends every event wins; when an effect leaves several
@@ -289,6 +294,53 @@ impl Serialize for Shown<'_, [PathStep]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PLANS: &str = r#"{"id":"plans","initial":"start",
+        "context":{"plan":{"values":["free","team","pro"],"initial":"any"},
+          "seats":{"values":["one","few","many"],"initial":"any"},"paid":{"values":[false,true],"initial":"any"},
+          "region":{"values":["eu","us","asia"],"initial":"any"},"note":{"values":["none","some"],"initial":"any"}},
+        "guards":{},"effects":{"pay":{"set":{"paid":true}},"grow":{"set":{"seats":"many"}}},
+        "states":{"start":{"on":{"NEXT":"review"}},
+          "review":{"on":{"NEXT":[{"guard":"plan == 'pro'","target":"billing"},{"target":"done"}]}},
+          "billing":{"on":{"PAY":{"target":"billed","effect":["pay"]},
+            "GROW":{"guard":"seats != 'many'","target":"billing","effect":["grow"]}}},
+          "billed":{"always":[{"guard":"region == 'asia' and seats == 'many'","target":"held"},{"target":"done"}]},
+          "held":{"on":{"RELEASE":{"guard":"paid","target":"done"}}},
+          "done":{"type":"final","redirect":"success"}}}"#;
+
+    // where the starts cannot be searched lazily, the main story is walked from each start `given` fits in turn: it is
+    // the story the lazy search finds, `given` or not, and none where no start fits
+    #[test]
+    fn the_main_story_from_each_start_is_the_one_the_search_finds() {
+        let m = Model::new(js::json_parse(PLANS).expect("JSON"));
+        let initial: Rc<str> = Rc::from("start");
+        let mut found = 0;
+        for main in [
+            r#"{"given":{"plan":"pro"},"events":["NEXT","NEXT","PAY"]}"#,
+            r#"{"given":{"plan":"pro","region":"asia"},"events":["NEXT","NEXT","PAY","RELEASE"]}"#,
+            r#"{"given":{"region":"asia"},"events":["NEXT","NEXT","GROW","PAY","RELEASE"]}"#,
+            r#"{"events":["NEXT","NEXT","PAY","RELEASE"]}"#,
+            r#"["NEXT","NEXT"]"#,
+            r#"{"given":{"plan":"team"},"events":["NEXT","NEXT","PAY"]}"#,
+            r#"{"given":{"plan":"gold"},"events":["NEXT"]}"#,
+            r#"{"given":{"tier":"team"},"events":["NEXT"]}"#,
+        ] {
+            let main = js::json_parse(main).expect("JSON");
+            let lazily = steps_by_events(&m, &main).expect("the story");
+            let (events, given): (&[Value], Option<&js::Object>) = match &main {
+                Value::Array(items) => (items, None),
+                other => (other.get_array("events").map_or(&[][..], Vec::as_slice), other.get_object("given")),
+            };
+            let (choices, total) = m.initial_choices();
+            let each = match m.given_places(&choices, total, given) {
+                None => None,
+                Some(allowed) => main_from_each_start(&m, &choices, &allowed, &initial, events).expect("the story"),
+            };
+            found += usize::from(each.is_some());
+            assert_eq!(format!("{lazily:?}"), format!("{each:?}"), "main {}", js::stringify(&main));
+        }
+        assert_eq!(found, 5);
+    }
 
     #[test]
     fn a_capital_as_javascript_writes_it() {

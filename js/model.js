@@ -10,6 +10,7 @@ import {
   encodeAll,
   exploration,
   inner,
+  json,
   native,
   nativeExploration,
   nativeModel,
@@ -79,9 +80,11 @@ export class Model {
     return p === null || p === undefined ? err : placed(err, JSON.parse(p));
   }
 
-  initials() {
+  // every start of the flow, the first variable slowest; with `given` ({ variable: value }, as a main story's), only
+  // those that have what it says, and only those are made
+  initials(given) {
     const x = inner(this);
-    const { count, ctx } = nativeModel(this).initials();
+    const { count, ctx } = call(null, () => nativeModel(this).initials(given === undefined ? undefined : json(given)));
     const out = new Array(count);
     for (let k = 0; k < count; k++) out[k] = decodeAt(this, ctx, k * x.size);
     return out;
