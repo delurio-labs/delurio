@@ -2,6 +2,12 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+This release judges nothing differently: on musl, the `delurio` binary, the one the container image holds, allocates with mimalloc, as the Node addon does since 0.20.1, where it allocated with musl's own malloc, so that `check` of a large project holds a third less memory resident.
+
+- In the image, on 8 threads, `check --strict` of delurio's own 45 graphs peaked at 10.0 GiB resident with musl's malloc, and peaks at 6.7 GiB with mimalloc, in the same time (506 s and 500 s, one after the other on the same busy machine) and with the same SARIF. Unlike the addon's, the binary's check was not slowed by musl's malloc. As the addon does, the binary has mimalloc commit an arena's address space as it uses it, so a process held to a data size (`RLIMIT_DATA`) is not charged for arenas it has only reserved: the check took 12.7 GiB of it (10.7 GiB with musl's malloc). The binary on every other platform allocates as before.
+
 ## 0.22.0 (2026-12-04)
 
 This release lets a node say that it yields to the focus another screen placed (SPEC.md §4), so a guide's box that opens on its own, after the person acted on the product, can keep its `initialFocus` and still leave the focus where the product put it. It adds a warning to `check` and a key to the ui schema, so it bumps the minor.
