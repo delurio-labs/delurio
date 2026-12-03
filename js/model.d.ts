@@ -52,7 +52,12 @@ export declare class Model {
      * the state. Read only once a step has thrown, so the exploration itself pays nothing for it.
      */
     placeError<E>(err: E, state: string, ctx: Scalar[]): E;
-    initials(): Scalar[][];
+    /**
+     * Every start of the flow, the first variable slowest; with `given` (`{ variable: value }`, as a main story's
+     * `given`), only those that have what it says, in the same order, and only those are made: none when it names a
+     * variable the flow does not have.
+     */
+    initials(given?: Record<string, Scalar>): Scalar[][];
     scenario(ctx: Scalar[]): Record<string, Scalar>;
 }
 export interface Exploration {
