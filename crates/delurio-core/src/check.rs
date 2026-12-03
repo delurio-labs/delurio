@@ -22,17 +22,18 @@ use crate::holds::{HOLDS_UNKNOWN, check_holds};
 use crate::invokes::check_invokes;
 use crate::js::{self, Object, Value};
 use crate::kit::{Kit, resolve_kit};
-use crate::model::{Model, check_assertions, explore_folded};
+use crate::lazy::Lazy;
+use crate::model::Model;
 use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
 use crate::schemas::{SchemaKind, is_binding_name, schema_kind_of, validate_file};
 use crate::screen_only::screen_only;
-use crate::starts::check_starts;
+use crate::starts::check_starts_walk;
 use crate::story::steps_by_events;
 use crate::then::then_problems;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
-use crate::ui_check::{EVENT_UNHANDLED, check_events, check_modal_focus, check_ui};
+use crate::ui_check::{EVENT_UNHANDLED, check_events_walk, check_modal_focus_walk, check_ui};
 use crate::wireframe::render_screens;
 use crate::yaml::{key_at, parsing_once, read_yaml};
 
@@ -513,6 +514,15 @@ pub fn check_flow_folder(dir: &str, fold: bool) -> Result<Vec<CheckResult>> {
     check_flow(dir, &mut IndexMap::new(), &mut IndexSet::new(), fold)
 }
 
+/// `check_flow_folder`, walked lazily (`crate::lazy`, as `check` walks) or from every start apart: the two are the
+/// same, which the tests hold
+pub fn check_flow_walked(dir: &str, fold: bool, lazy: bool) -> Result<Vec<CheckResult>> {
+    let (kit, mut found) = check_flow_parts_walked(dir, &mut IndexMap::new(), fold, lazy)?;
+    let mut out: Vec<CheckResult> = kit.map(|(_, k)| k).unwrap_or_default();
+    out.append(&mut found);
+    Ok(out)
+}
+
 fn check_flow(
     dir: &str,
     domains: &mut DomainsSeen,
@@ -537,6 +547,20 @@ type KitFound = Option<(String, Vec<CheckResult>)>;
 /// what `check` finds in a flow: its kit's own findings apart, as several flows may draw with one kit, which gives them
 /// once; and the rest
 fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<(KitFound, Vec<CheckResult>)> {
+    // a flow whose lazy walk, or a rule read over it, fails is walked again from every start apart, so that what fails
+    // is worded and placed as that walk words and places it
+    match check_flow_parts_walked(dir, domains, fold, true) {
+        Ok(found) => Ok(found),
+        Err(_) => check_flow_parts_walked(dir, domains, fold, false),
+    }
+}
+
+fn check_flow_parts_walked(
+    dir: &str,
+    domains: &mut DomainsSeen,
+    fold: bool,
+    lazy: bool,
+) -> Result<(KitFound, Vec<CheckResult>)> {
     let file = join2(dir, "flow.yaml");
     let mut g = load(dir)?;
     let kit = match resolve_kit(dir, g.ui().kit(), None) {
@@ -548,7 +572,7 @@ fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<
     let tutorial_text = if exists(&tutorial) { Some(read_text(&tutorial).unwrap_or_default()) } else { None };
     // a situation that differs from one walked only in the variables only the screens read is not walked again
     let folded = if fold { screen_only(&g, &model, tutorial_text.as_deref()) } else { Vec::new() };
-    let ex = explore_folded(&model, None, None, &folded)?;
+    let ex = if lazy { Lazy::walk(&model, &folded)? } else { Lazy::every(&model, &folded)? };
     let mut out = Vec::new();
     let kit_found = kit.as_ref().map(|k| (k.file.clone(), kit_findings(k)));
     let flow_text = read_text(&file).unwrap_or_default();
@@ -571,7 +595,7 @@ fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<
                 &element,
             ));
         }
-        if !ex.at_state.contains_key(name) {
+        if !ex.reached(name) {
             let why = if led.contains(name) {
                 "the transitions that lead to it are never taken: the states they leave are not reached, or their guards never hold"
             } else {
@@ -593,7 +617,7 @@ fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<
             warnings.push(m.to_string());
         }
     };
-    for a in check_assertions(&model, &ex)? {
+    for a in crate::lazy::check_assertions(&model, &ex)? {
         let Some(v) = &a.violation else { continue };
         let at = place_of(&file, Some(&format!("id: {}", a.id)));
         let notes = path_notes(&file, at, &v.start, &v.events, &v.state);
@@ -621,11 +645,11 @@ fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<
             out.push(result(p.rule, &ui, key_at(&text, &p.path), p.message, &id, p.element));
         }
         // the focus a state gives to a node that a modal dialog makes absent wherever the flow is there (SPEC.md §4)
-        for p in check_modal_focus(&g, &model, &ex) {
+        for p in check_modal_focus_walk(&g, &model, &ex) {
             out.push(result(p.rule, &ui, key_at(&text, &p.path), p.message, &id, p.element));
         }
         // a node's event is handled in every situation the exploration reached that shows the node enabled (SPEC.md §4)
-        for u in check_events(&g, &model, &ex) {
+        for u in check_events_walk(&g, &model, &ex) {
             let at = key_at(&text, &u.path);
             // the state the way reaches: for a node marked duringStep, the one its step's outcome leads to
             let reached = u.lands.as_deref().unwrap_or(&u.state);
@@ -634,7 +658,7 @@ fn check_flow_parts(dir: &str, domains: &mut DomainsSeen, fold: bool) -> Result<
         }
     }
     out.extend(check_locales(&mut g, dir));
-    for h in check_starts(&g, &model, &ex)? {
+    for h in check_starts_walk(&g, &model, &ex)? {
         for p in &h.problems {
             warn(&format!("{} starts {}: {p}", h.from, h.flow));
         }

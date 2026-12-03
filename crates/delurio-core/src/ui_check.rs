@@ -16,6 +16,7 @@ use crate::graph::{
     Graph, Label, OPENER, State, UiNode, alternatives, focus_targets, is_dialog, is_row_place, shown_in,
 };
 use crate::js::{self, Object, Value};
+use crate::lazy::Lazy;
 use crate::modal::Modal;
 use crate::model::{Exploration, Model, PathResult, path_to};
 use crate::nodepath;
@@ -564,6 +565,54 @@ pub fn check_modal_focus(g: &Graph, m: &Model, ex: &Exploration) -> Vec<UiProble
     out
 }
 
+/// `check_modal_focus` over the walk `check` makes (`crate::lazy`): the dialog of an entry is the one the first
+/// situation of its state shows, as over every situation, where every situation shows one
+pub fn check_modal_focus_walk(g: &Graph, m: &Model, lz: &Lazy) -> Vec<UiProblem> {
+    if !lz.is_lazy() {
+        return check_modal_focus(g, m, &lz.ex);
+    }
+    let entries = focus_entries(g);
+    let modal = Modal::of_walk(g, m, lz);
+    if !modal.any() || entries.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut ctx = Vec::new();
+    for (state, node, path, element) in &entries {
+        let at = m.state_index(state);
+        let pairs = lz.in_state(at);
+        if pairs.is_empty() || !modal.is_outside(node) {
+            continue;
+        }
+        // a situation of the state that shows no modal dialog
+        let mut bare = false;
+        for &p in pairs {
+            lz.ex.ctx_into(p as usize, &mut ctx);
+            lz.each(m, p as usize, &ctx, &mut |s, c| modal.shown_modal(s, c).is_none(), &mut |_, _, none| {
+                bare |= none;
+                !bare
+            });
+            if bare {
+                break;
+            }
+        }
+        if bare {
+            continue;
+        }
+        let Some((_, first)) = lz.first(m, pairs, &mut |s, c| Some(modal.shown_modal(s, c))) else { continue };
+        let Some(dialog) = first.value else { continue };
+        out.push(UiProblem {
+            rule: "focus-not-shown",
+            path: path.clone(),
+            element: element.clone(),
+            message: format!(
+                "focus.{state} gives the focus to {node}, which the modal dialog {dialog} makes absent wherever the flow is in {state}: while a modal dialog is shown, the nodes outside it are inert, and the focus is inside the dialog (SPEC.md §4)"
+            ),
+        });
+    }
+    out
+}
+
 /// the node key that keeps a node usable while its state's step runs, its event handled once the step ends, by the
 /// state the step's outcome enters (SPEC.md §4)
 pub const DURING_STEP: &str = "duringStep";
@@ -811,6 +860,15 @@ fn lands_unhandled(
 /// `disabledWhen` that does not parse keeps the graph from loading; one that throws in a situation decides nothing, and
 /// the pair is passed over.
 pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
+    let pending = pending_of(g);
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    events_over(g, m, ex, pending)
+}
+
+/// each node that sends an event and each state that shows it, takes its input and has no transition on the event
+fn pending_of(g: &Graph) -> Vec<Pending<'_>> {
     let mut pending: Vec<Pending<'_>> = Vec::new();
     for (node, n) in g.ui().nodes() {
         let Some(event) = n.emits().filter(|&e| e != NAVIGATE) else { continue };
@@ -826,9 +884,10 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
             pending.push(Pending { node, n, state, event, when, disabled_when, marked: marked && runs_step(st) });
         }
     }
-    if pending.is_empty() {
-        return Vec::new();
-    }
+    pending
+}
+
+fn events_over<'a>(g: &'a Graph, m: &Model, ex: &Exploration, pending: Vec<Pending<'a>>) -> Vec<Unhandled> {
     // a node outside a modal dialog the situation shows is absent there, so it is not pressed (SPEC.md §4)
     let modal = Modal::new(g, m, ex);
     // a repeat node's disabledWhen that reads its place among the rows disables it only where it holds in every row:
@@ -908,6 +967,17 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
     let mut out = Vec::new();
     for ((p, h), l) in pending.iter().zip(hit).zip(lands) {
         let Some(h) = h else { continue };
+        out.push(unhandled(g, p, path_to(m, ex, h), l));
+    }
+    out
+}
+
+/// what `check_events` says of a node and a state that shows it enabled and leaves its event unhandled: `way` is the
+/// way to the first situation that shows it so, and `lands` where a press made while the step runs lands unhandled, and
+/// the outcomes taken to it
+fn unhandled(g: &Graph, p: &Pending<'_>, way: PathResult, lands: Option<(String, Vec<String>)>) -> Unhandled {
+    {
+        let l = lands;
         let Pending { node, state, event, when, disabled_when, .. } = *p;
         // a disabledWhen read in every row (every_row) does not hold in some row the app may draw
         let rows = if every_row(p.n, disabled_when).is_some() { " in every row" } else { "" };
@@ -924,7 +994,7 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
                     "node {node} sends {event}, and {state} shows it enabled{cond} while its step runs; it is marked {DURING_STEP}, so a press there is handled once the step ends, but after {} the flow stops in {lands}, which shows it enabled and has no on.{event}: where a step's outcome leads, a node marked {DURING_STEP} has its event handled, or is disabled (disabledIn, disabledWhen) or not shown (SPEC.md §4)",
                     after.join(", then ")
                 );
-                let mut way = path_to(m, ex, h);
+                let mut way = way;
                 way.events.extend(after);
                 (message, Some(way), Some(lands))
             }
@@ -939,11 +1009,11 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
                 let message = format!(
                     "node {node} sends {event}, and {state} shows it enabled{cond} but has no on.{event}: a node shown and not disabled can be pressed, so the state handles its event, or the node is disabled there (disabledIn, disabledWhen) or not shown{marker} (SPEC.md §4)"
                 );
-                let reached = (when.is_some() || disabled_when.is_some()).then(|| path_to(m, ex, h));
+                let reached = (when.is_some() || disabled_when.is_some()).then_some(way);
                 (message, reached, None)
             }
         };
-        out.push(Unhandled {
+        Unhandled {
             node: node.to_string(),
             state: state.to_string(),
             event: event.to_string(),
@@ -952,7 +1022,64 @@ pub fn check_events(g: &Graph, m: &Model, ex: &Exploration) -> Vec<Unhandled> {
             message,
             reached,
             lands,
+        }
+    }
+}
+
+/// a node's situation that a search over the lazy walk stops at: one that shows it enabled and leaves its event
+/// unhandled (and, for a node marked duringStep, where the press lands unhandled), or one whose expressions throw,
+/// which decides nothing
+enum Pressed {
+    Left(Option<(String, Vec<String>)>),
+    Nothing,
+}
+
+/// `check_events` over the walk `check` makes (`crate::lazy`): for each node and state, the first situation, as over
+/// every situation, that shows the node enabled and leaves its event unhandled
+pub fn check_events_walk(g: &Graph, m: &Model, lz: &Lazy) -> Vec<Unhandled> {
+    if !lz.is_lazy() {
+        return check_events(g, m, &lz.ex);
+    }
+    let pending = pending_of(g);
+    if pending.is_empty() {
+        return Vec::new();
+    }
+    let modal = Modal::of_walk(g, m, lz);
+    let disabled_srcs: Vec<Option<String>> = pending.iter().map(|p| every_row(p.n, p.disabled_when)).collect();
+    let testers: Vec<_> = pending
+        .iter()
+        .zip(&disabled_srcs)
+        .map(|(p, every)| (p.when.map(|s| m.tester(s)), every.as_deref().or(p.disabled_when).map(|s| m.tester(s))))
+        .collect();
+    let mut out = Vec::new();
+    for (k, p) in pending.iter().enumerate() {
+        let (w, d) = &testers[k];
+        if !(w.as_ref().is_none_or(Result::is_ok) && d.as_ref().is_none_or(Result::is_ok)) {
+            continue;
+        }
+        let found = lz.first(m, lz.in_state(m.state_index(p.state)), &mut |state, ctx| {
+            let here = enabled_in(&testers[k], state, ctx).map(|e| e && modal.behind(p.node, state, ctx).is_none());
+            match here {
+                Some(true) if p.marked => {
+                    let enabled = |s: &str, c: &[u16]| {
+                        let shown = shown_in(p.n, s) && !takes_no_input(p.n, s);
+                        let enabled = if shown { enabled_in(&testers[k], s, c) } else { Some(false) };
+                        enabled.map(|e| e && modal.behind(p.node, s, c).is_none())
+                    };
+                    let stops = outcome_stops(g, m, state, ctx);
+                    lands_unhandled(g, m, p.event, &enabled, &stops, &mut HashSet::new())
+                        .map(|l| Pressed::Left(Some(l)))
+                }
+                Some(true) => Some(Pressed::Left(None)),
+                Some(false) => None,
+                None => Some(Pressed::Nothing),
+            }
         });
+        if let Some((_, f)) = found
+            && let Pressed::Left(lands) = &f.value
+        {
+            out.push(unhandled(g, p, lz.path(m, &f), lands.clone()));
+        }
     }
     out
 }

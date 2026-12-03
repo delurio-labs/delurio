@@ -12,9 +12,10 @@ use delurio_core::expr::{identifiers, parse_expr};
 use delurio_core::graph::{Graph, State, Transition, alternatives, given, humanize, title_of};
 use delurio_core::js::{self, Object, Value};
 use delurio_core::kit::{CssTarget, Kit, kit_css};
-use delurio_core::model::{AssertionResult, Exploration, FinalPath, Model};
+use delurio_core::lazy::{Exit, Lazy, steps_to};
+use delurio_core::model::{AssertionResult, Exploration, Model};
 use delurio_core::starts::HandOver;
-use delurio_core::story::{Story, narrate, steps_to};
+use delurio_core::story::{Story, narrate};
 use delurio_core::wireframe::{TONE_CSS, uses_tone};
 
 use crate::pan::{PAN_CSS, PAN_SCRIPT};
@@ -54,9 +55,9 @@ fn items(v: Option<&Value>) -> Vec<String> {
 pub struct PageInput<'a> {
     pub g: &'a Graph,
     pub m: &'a Model,
-    pub ex: &'a Exploration,
+    pub lz: &'a Lazy,
     pub assertions: &'a [AssertionResult],
-    pub finals: &'a [FinalPath],
+    pub finals: &'a [Exit],
     pub main: Option<&'a Story>,
     pub spine_main: &'a str,
     pub spine_full: &'a str,
@@ -102,6 +103,20 @@ fn condition_of(a: &Transition<'_>) -> String {
         return text(say);
     }
     guard_of(a).map_or_else(|| "nothing above applies".to_string(), text)
+}
+
+/// what the counts of situations leave out, where the walk leaves anything out (SPEC.md §2): the variables only the
+/// screens read, and the starting values not read yet
+pub fn told_apart(folded: usize, lazy: bool) -> String {
+    match (folded, lazy) {
+        (0, false) => String::new(),
+        (0, true) => " (each standing for every starting value that nothing has read on the way to it)".to_string(),
+        (n, false) => format!(" (told apart by all but {}, which only the screens read)", count(n, "variable")),
+        (n, true) => format!(
+            " (told apart by all but {}, which only the screens read, and each standing for every starting value that nothing has read on the way to it)",
+            count(n, "variable")
+        ),
+    }
 }
 
 fn routing_section(g: &Graph, ex: &Exploration) -> String {
@@ -286,7 +301,7 @@ fn transition_count(g: &Graph) -> usize {
 /// the page of a flow: one HTML file; it fails only where telling a way it ends fails (the exploration reached it, so
 /// it does not)
 pub fn render_page(p: &PageInput<'_>) -> Result<String> {
-    let (g, m, ex, assertions, finals, main) = (p.g, p.m, p.ex, p.assertions, p.finals, p.main);
+    let (g, m, ex, assertions, finals, main) = (p.g, p.m, &p.lz.ex, p.assertions, p.finals, p.main);
     let flow = g.flow();
     let kit = p.kit;
     let holds = assertions.iter().filter(|a| a.violation.is_none()).count();
@@ -425,8 +440,9 @@ pub fn render_page(p: &PageInput<'_>) -> Result<String> {
     } else {
         out.push("<h2>Every way it can end</h2>".into());
         out.push("<div class=\"scroll\"><table><thead><tr><th>It ends with</th><th>When</th><th>What happens</th></tr></thead><tbody>".into());
-        for f in finals {
-            let story = narrate(g, m, &steps_to(m, ex, f.index)?);
+        for e in finals {
+            let f = &e.path;
+            let story = narrate(g, m, &steps_to(m, p.lz, &e.found)?);
             let exit = flow.state(&f.state).map_or_else(String::new, exit_line);
             out.push(format!(
                 "<tr><td><b>{}</b><br><span class=\"muted\">{}</span></td><td>{}</td><td><ol>{}</ol></td></tr>",
@@ -485,11 +501,7 @@ pub fn render_page(p: &PageInput<'_>) -> Result<String> {
     out.push(format!(
         "<p>These hold in all {} situations the model can reach{}, from {} different starting situations{}.</p>",
         ex.len(),
-        if p.folded == 0 {
-            String::new()
-        } else {
-            format!(" (told apart by all but {}, which only the screens read)", count(p.folded, "variable"))
-        },
+        told_apart(p.folded, p.lz.is_lazy()),
         ex.starts,
         if holds == assertions.len() {
             String::new()

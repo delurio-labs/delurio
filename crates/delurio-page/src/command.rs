@@ -16,15 +16,18 @@ use delurio_core::changes::{check_changes, flow_domain};
 use delurio_core::check::{CHECK_USAGE, count, graph_dirs};
 use delurio_core::diff::DIFF_USAGE;
 use delurio_core::error::Error;
+use delurio_core::graph::Graph;
 use delurio_core::graph::{given, humanize, load, read_error};
 use delurio_core::js;
+use delurio_core::kit::Kit;
 use delurio_core::kit::{KIT_FONT, resolve_kit};
-use delurio_core::model::{Model, check_assertions, explore_folded, final_paths};
+use delurio_core::lazy::Lazy;
+use delurio_core::model::{AssertionResult, Model, model_error};
 use delurio_core::nav::{Level, check_goals, findings, load_nav, menu_rows, view_of};
 use delurio_core::nodepath::{basename, join2, relative, resolve1};
 use delurio_core::screen_only::screen_only;
-use delurio_core::starts::check_starts;
-use delurio_core::story::{main_story_index, narrate, steps_by_events, steps_to};
+use delurio_core::starts::check_starts_walk;
+use delurio_core::story::{main_story_walk, narrate, steps_by_events};
 use delurio_core::wireframe::render_screens;
 
 use crate::html::{PageInput, render_page};
@@ -158,69 +161,32 @@ fn flow_page(dir: &str, out: &str, args: &[String], said: &mut Said) -> Result<P
     let tutorial = join2(dir, "tutorial.yaml");
     let tutorial_text = if exists(&tutorial) { std::fs::read_to_string(&tutorial).ok() } else { None };
     let folded = screen_only(&g, &model, tutorial_text.as_deref());
-    let ex = explore_folded(&model, None, None, &folded)?;
-    let assertions = check_assertions(&model, &ex)?;
-    let finals = final_paths(&model, &ex);
-    let main_index = main_story_index(&g, &ex);
-    let declared = match g.flow().main() {
-        None => None,
-        Some(m) => steps_by_events(&model, m)?,
-    };
-    if g.flow().main().is_some() && declared.is_none() {
-        warn("the declared main story cannot be walked: an event is not possible where it is sent");
-    }
-    let main_steps = match declared {
-        Some(steps) => Some(steps),
-        None => main_index.map(|i| steps_to(&model, &ex, i)).transpose()?,
-    };
-    let main = main_steps.as_ref().map(|s| narrate(&g, &model, s));
-    let spine_main = render_spine(&g, &ex, View::Main, main_steps.as_deref())?;
-    let spine_full = render_spine(&g, &ex, View::Full, main_steps.as_deref())?;
-    let screens = render_screens(&g, &mut |m| warn(m), kit.as_ref());
-    // a font file the kit lists that cannot be embedded: the page is drawn without it (SPEC.md §8)
-    for f in kit.iter().flat_map(|k| &k.findings).filter(|f| f.rule == KIT_FONT) {
-        warn(&f.message);
-    }
-    let hand_overs = check_starts(&g, &model, &ex)?;
-    for h in &hand_overs {
-        for p in &h.problems {
-            warn(&format!("{} starts {}: {p}", h.from, h.flow));
+    // a lazy walk whose page fails is walked again from every start, so that what fails is said as that walk says it;
+    // the warnings the failed one gave are taken back
+    let mark = warnings.borrow().len();
+    let walked = match page_walked(&g, &model, kit.as_ref(), &folded, out, true, &warn) {
+        Ok(w) => w,
+        Err(_) => {
+            warnings.borrow_mut().truncate(mark);
+            page_walked(&g, &model, kit.as_ref(), &folded, out, false, &warn)?
         }
-    }
-    // the domain is looked up once: `checkChanges(g)` and the page each looked it up, and found the same
-    let domain = flow_domain(&g, None);
-    for p in check_changes(&g, || domain.clone()).map(|c| c.problems).unwrap_or_default() {
-        warn(&p);
-    }
-    make_dir(out);
-    let page = render_page(&PageInput {
-        g: &g,
-        m: &model,
-        ex: &ex,
-        assertions: &assertions,
-        finals: &finals,
-        main: main.as_ref(),
-        spine_main: &spine_main,
-        spine_full: &spine_full,
-        screens: &screens,
-        kit: kit.as_ref(),
-        hand_overs: &hand_overs,
-        domain: domain.as_ref(),
-        folded: folded.len(),
-    })?;
-    write(&join2(out, "index.html"), &page)?;
-    write(&join2(out, "flow.mmd"), &render_mermaid(&g, &ex))?;
+    };
+    let Walked { pairs, starts, lazy, assertions } = walked;
     let violated: Vec<&str> = assertions.iter().filter(|a| a.violation.is_some()).map(|a| a.id.as_str()).collect();
     let id = g.flow().id_text();
     said.out(format!(
         "{id}: {}, {} from {}{}, {}/{} assertions hold",
         count(g.flow().state_names().len(), "state"),
-        count(ex.len(), "configuration"),
-        count(ex.starts, "start"),
-        if folded.is_empty() {
-            String::new()
-        } else {
-            format!(" (told apart by all but {}, only the screens read)", count(folded.len(), "variable"))
+        count(pairs, "configuration"),
+        count(starts, "start"),
+        match (folded.is_empty(), lazy) {
+            (true, false) => String::new(),
+            (true, true) => " (each standing for every starting value not read on the way to it)".to_string(),
+            (false, false) => format!(" (told apart by all but {}, only the screens read)", count(folded.len(), "variable")),
+            (false, true) => format!(
+                " (told apart by all but {}, only the screens read, each standing for every starting value not read on the way to it)",
+                count(folded.len(), "variable")
+            ),
         },
         assertions.len() - violated.len(),
         assertions.len()
@@ -246,6 +212,82 @@ fn flow_page(dir: &str, out: &str, args: &[String], said: &mut Said) -> Result<P
             error: None,
         },
     })
+}
+
+/// what a flow's page says of its walk
+struct Walked {
+    pairs: usize,
+    starts: usize,
+    lazy: bool,
+    assertions: Vec<AssertionResult>,
+}
+
+/// a flow's page from its walk, lazy (`delurio_core::lazy`) or from every start apart: the page, its diagram and the
+/// warnings, in the order `check` gives them
+fn page_walked(
+    g: &Graph,
+    model: &Model,
+    kit: Option<&Kit>,
+    folded: &[usize],
+    out: &str,
+    lazy: bool,
+    warn: &dyn Fn(&str),
+) -> Result<Walked, Error> {
+    let ex = if lazy { Lazy::walk(model, folded)? } else { Lazy::every(model, folded)? };
+    let assertions = delurio_core::lazy::check_assertions(model, &ex)?;
+    let finals = delurio_core::lazy::final_paths(model, &ex);
+    let declared = match g.flow().main() {
+        None => None,
+        Some(m) => steps_by_events(model, m)?,
+    };
+    if g.flow().main().is_some() && declared.is_none() {
+        warn("the declared main story cannot be walked: an event is not possible where it is sent");
+    }
+    let main_steps = match declared {
+        Some(steps) => Some(steps),
+        None => match main_story_walk(g, model, &ex) {
+            Ok(found) => found.map(|f| delurio_core::lazy::steps_to(model, &ex, &f)).transpose()?,
+            Err(_) => return Err(model_error("the main story is not told over the lazy walk", None)),
+        },
+    };
+    let main = main_steps.as_ref().map(|s| narrate(g, model, s));
+    let spine_main = render_spine(g, &ex.ex, View::Main, main_steps.as_deref())?;
+    let spine_full = render_spine(g, &ex.ex, View::Full, main_steps.as_deref())?;
+    let screens = render_screens(g, &mut |m| warn(m), kit);
+    // a font file the kit lists that cannot be embedded: the page is drawn without it (SPEC.md §8)
+    for f in kit.iter().flat_map(|k| &k.findings).filter(|f| f.rule == KIT_FONT) {
+        warn(&f.message);
+    }
+    let hand_overs = check_starts_walk(g, model, &ex)?;
+    for h in &hand_overs {
+        for p in &h.problems {
+            warn(&format!("{} starts {}: {p}", h.from, h.flow));
+        }
+    }
+    // the domain is looked up once: `checkChanges(g)` and the page each looked it up, and found the same
+    let domain = flow_domain(g, None);
+    for p in check_changes(g, || domain.clone()).map(|c| c.problems).unwrap_or_default() {
+        warn(&p);
+    }
+    make_dir(out);
+    let page = render_page(&PageInput {
+        g,
+        m: model,
+        lz: &ex,
+        assertions: &assertions,
+        finals: &finals,
+        main: main.as_ref(),
+        spine_main: &spine_main,
+        spine_full: &spine_full,
+        screens: &screens,
+        kit,
+        hand_overs: &hand_overs,
+        domain: domain.as_ref(),
+        folded: folded.len(),
+    })?;
+    write(&join2(out, "index.html"), &page)?;
+    write(&join2(out, "flow.mmd"), &render_mermaid(g, &ex.ex))?;
+    Ok(Walked { pairs: ex.len(), starts: ex.ex.starts, lazy: ex.is_lazy(), assertions })
 }
 
 fn exists(path: &str) -> bool {
@@ -569,6 +611,94 @@ mod tests {
             "in all 2 situations the model can reach (told apart by all but 24 variables, which only the screens read)"
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// a flow's page and its diagram, walked lazily or from every start, with the warnings it gave; the counts of
+    /// situations taken out, as the two walks count differently and each says how it counts
+    fn paged(dir: &str, out: &str, lazy: bool) -> (String, String, Vec<String>) {
+        let warnings: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let warn = |m: &str| warnings.borrow_mut().push(m.to_string());
+        let g = load(dir).expect("the flow loads");
+        let kit = resolve_kit(dir, g.ui().kit(), None).expect("the kit");
+        let model = Model::new(g.flow.clone());
+        let tutorial = std::fs::read_to_string(join2(dir, "tutorial.yaml")).ok();
+        let folded = screen_only(&g, &model, tutorial.as_deref());
+        let walked = page_walked(&g, &model, kit.as_ref(), &folded, out, lazy, &warn);
+        assert!(walked.is_ok(), "{dir}: {:?}", walked.err());
+        let counts =
+            regex::Regex::new(r#"<td class="mono">\d+ of \d+</td>|<p>These hold in all [^<]*"#).expect("a regex");
+        let page = std::fs::read_to_string(join2(out, "index.html")).expect("the page is written");
+        let mmd = std::fs::read_to_string(join2(out, "flow.mmd")).expect("the diagram is written");
+        (counts.replace_all(&page, "").into_owned(), mmd, warnings.into_inner())
+    }
+
+    // The page of a flow walked lazily, as `page` walks it, is the page of the walk from every start but for its
+    // counts of situations: the examples, and each with its main story left out, which the page then finds itself.
+    #[test]
+    fn a_page_walked_lazily_is_the_page_of_every_start() {
+        let root = std::env::temp_dir().join(format!("delurio-page-lazy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let examples = std::fs::canonicalize(format!("{}/../../examples", env!("CARGO_MANIFEST_DIR")))
+            .expect("the examples")
+            .to_string_lossy()
+            .to_string();
+        // a copy of the examples, so that each flow's kit and the flows it starts are where it looks for them
+        let bare_root = root.join("examples");
+        copy_dir(std::path::Path::new(&examples), &bare_root);
+        let mut lazily = 0;
+        for d in graph_dirs(&examples) {
+            if !exists(&join2(&d, "flow.yaml")) {
+                continue;
+            }
+            let g = load(&d).expect("the flow loads");
+            let model = Model::new(g.flow.clone());
+            if Lazy::walk(&model, &[]).is_ok_and(|lz| lz.is_lazy()) {
+                lazily += 1;
+            }
+            let full = std::fs::canonicalize(&d).expect("the folder").to_string_lossy().to_string();
+            let rel = full.trim_start_matches(&examples).trim_start_matches('/');
+            let name = rel.replace('/', "-");
+            // the example, and the example with no main story
+            let copy = bare_root.join(rel);
+            let flow = std::fs::read_to_string(copy.join("flow.yaml")).expect("flow.yaml");
+            let mut kept: Vec<&str> = Vec::new();
+            let mut in_main = false;
+            for line in flow.lines() {
+                if line.starts_with("main:") {
+                    in_main = true;
+                    continue;
+                }
+                if in_main && line.starts_with(' ') {
+                    continue;
+                }
+                in_main = false;
+                kept.push(line);
+            }
+            std::fs::write(copy.join("flow.yaml"), kept.join("\n") + "\n").expect("flow.yaml is written");
+            for dir in [d.clone(), copy.to_string_lossy().to_string()] {
+                let bare = if dir == d { "" } else { "-bare" };
+                let at = |k: &str| root.join("out").join(format!("{name}{bare}-{k}")).to_string_lossy().to_string();
+                let lazy = paged(&dir, &at("lazy"), true);
+                let every = paged(&dir, &at("every"), false);
+                assert_eq!(lazy.2, every.2, "{dir}: the warnings");
+                assert_eq!(lazy.1, every.1, "{dir}: the diagram");
+                assert_eq!(lazy.0, every.0, "{dir}: the page");
+            }
+        }
+        assert!(lazily >= 4, "{lazily} examples walked lazily");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).expect("the folder is made");
+        for e in std::fs::read_dir(from).expect("the folder is read").flatten() {
+            let target = to.join(e.file_name());
+            if e.path().is_dir() {
+                copy_dir(&e.path(), &target);
+            } else {
+                std::fs::copy(e.path(), target).expect("the file is copied");
+            }
+        }
     }
 
     #[test]

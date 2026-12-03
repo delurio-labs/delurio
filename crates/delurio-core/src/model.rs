@@ -338,7 +338,7 @@ impl Val<'_> {
 /// the expression a graph gives as a value. The TS parser read whatever it was handed: a number or a boolean has no
 /// length, so no token was read and "unexpected end" was thrown; null threw a TypeError, worded here as Node words it;
 /// a list or a map, which it read in ways of its own, is read here as "unexpected end"
-fn parse_source(v: Option<&Value>) -> std::result::Result<Rc<Expr>, String> {
+pub(crate) fn parse_source(v: Option<&Value>) -> std::result::Result<Rc<Expr>, String> {
     match v {
         Some(Value::String(s)) => parse_expr(s),
         None => Err("Cannot read properties of undefined (reading 'length')".to_string()),
@@ -363,18 +363,18 @@ struct Guard {
 
 // one way out of a state: an event's alternative, or an `always` branch
 #[derive(Debug)]
-struct Way {
-    event: Option<Rc<str>>,
+pub(crate) struct Way {
+    pub(crate) event: Option<Rc<str>>,
     target: Rc<str>,
-    target_at: u32,
+    pub(crate) target_at: u32,
     guard: Option<Guard>,
     /// the effects it applies, in order; one that the flow does not have is its name
     effects: Vec<std::result::Result<Rc<Ready>, String>>,
-    taken: Rc<str>,
+    pub(crate) taken: Rc<str>,
     /// its place among every way of the flow
-    id: usize,
+    pub(crate) id: usize,
     /// its alternative index
-    alt: usize,
+    pub(crate) alt: usize,
     /// where it is written in flow.yaml
     path: Vec<String>,
 }
@@ -433,28 +433,34 @@ pub struct Model {
     /// each variable's values as places in its table
     domain_codes: Vec<Vec<u16>>,
     /// each variable's starting value, None for `any`
-    initial_codes: Vec<Option<u16>>,
+    pub(crate) initial_codes: Vec<Option<u16>>,
     tables: Vec<Table>,
     /// values a caller gives that no table holds, placed after the table's own
     extra: RefCell<Vec<Table>>,
     /// the names a pair's state may have: the flow's states (the first `n_states`), then the targets and the initial
     /// that are none, as the TS model held whatever name a transition gave
-    state_names: Rc<[Rc<str>]>,
-    n_states: usize,
+    pub(crate) state_names: Rc<[Rc<str>]>,
+    pub(crate) n_states: usize,
     state_at: HashMap<String, u32>,
     ways: Vec<Ways>,
     /// every way's `taken`, by its id
-    way_names: Vec<Rc<str>>,
+    pub(crate) way_names: Vec<Rc<str>>,
     /// every way's event, by its id
-    way_events: Rc<[Option<Rc<str>>]>,
+    pub(crate) way_events: Rc<[Option<Rc<str>>]>,
     effects: HashMap<String, Rc<Ready>>,
     compiled: RefCell<HashMap<String, Rc<Compiled>>>,
     /// a variable with more values than a context tells apart, which no exploration can hold
     full: Option<String>,
+    /// for each variable, the code a context of the lazy walk holds while the variable's starting value is not read yet
+    /// (`crate::lazy`): a place of its own in the variable's table, which no value takes; None until a lazy walk asks
+    unknown: RefCell<Vec<Option<u16>>>,
+    /// the variables whose not-yet-read starting value something read (`value_at` of an `unknown` code), in the order
+    /// they were read
+    touched: RefCell<Vec<usize>>,
 }
 
 /// the flow's initial state as a name: its text, `undefined` when it has none
-fn initial_name(flow: Flow<'_>) -> String {
+pub(crate) fn initial_name(flow: Flow<'_>) -> String {
     flow.initial()
         .map_or_else(|| flow.0.get("initial").map_or_else(|| "undefined".to_string(), js::to_js_string), str::to_string)
 }
@@ -566,6 +572,8 @@ impl Model {
             effects,
             compiled: RefCell::new(HashMap::new()),
             full,
+            unknown: RefCell::new(Vec::new()),
+            touched: RefCell::new(Vec::new()),
         };
         let read = m.read_ways(Flow(&flow));
         m.ways = read.ways;
@@ -643,10 +651,15 @@ impl Model {
     /// holds none
     pub fn value_at(&self, var: usize, code: u16) -> Scalar {
         let Some(t) = self.tables.get(var) else { return Scalar::Undefined };
-        let code = code as usize;
-        if let Some(v) = t.values.get(code) {
+        if let Some(v) = t.values.get(code as usize) {
             return v.clone();
         }
+        if self.unknown.borrow().get(var).copied().flatten() == Some(code) {
+            // a starting value the lazy walk has not read yet: the reader is told, and its answer is not used
+            self.touched.borrow_mut().push(var);
+            return Scalar::Undefined;
+        }
+        let code = code as usize;
         self.extra
             .borrow()
             .get(var)
@@ -695,6 +708,65 @@ impl Model {
     pub fn joined(&self, ctx: &[u16]) -> String {
         let parts: Vec<String> = ctx.iter().enumerate().map(|(i, &c)| self.value_at(i, c).written()).collect();
         parts.join(",")
+    }
+
+    /// The code that stands, in the lazy walk's contexts, for the starting value of a variable not read yet: a place of
+    /// its own after every value the variable's table holds, kept so that no value a caller adds later takes it. None
+    /// when the table has no room left.
+    pub(crate) fn unknown_code(&self, var: usize) -> Option<u16> {
+        let mut unknown = self.unknown.borrow_mut();
+        if unknown.len() < self.vars.len() {
+            unknown.resize(self.vars.len(), None);
+        }
+        if let Some(code) = unknown[var] {
+            return Some(code);
+        }
+        let base = self.tables.get(var)?.values.len();
+        // a list of its own, equal to no other value, holds the place
+        let code = self.extra.borrow_mut().get_mut(var)?.intern(Scalar::Other(Rc::new(Value::Null)), base)?;
+        unknown[var] = Some(code);
+        Some(code)
+    }
+
+    /// whether the code is the one that stands for a variable's starting value not read yet
+    pub(crate) fn is_unknown(&self, var: usize, code: u16) -> bool {
+        self.unknown.borrow().get(var).copied().flatten() == Some(code)
+    }
+
+    /// the variables whose not-yet-read starting value was read since the last call, in the order they were read
+    pub(crate) fn take_touched(&self) -> Vec<usize> {
+        std::mem::take(&mut *self.touched.borrow_mut())
+    }
+
+    /// forgets what was read so far
+    pub(crate) fn clear_touched(&self) {
+        self.touched.borrow_mut().clear();
+    }
+
+    /// how many codes a context may hold for a variable: its table's values and those callers added
+    pub(crate) fn code_count(&self, var: usize) -> usize {
+        self.tables.get(var).map_or(0, |t| t.values.len()) + self.extra.borrow().get(var).map_or(0, |t| t.values.len())
+    }
+
+    /// for a state with `always`, by its place: how many rules it has; None for a state without
+    pub(crate) fn always_rules(&self, at: u32) -> Option<usize> {
+        self.ways.get(at as usize).filter(|w| w.always).map(|w| w.groups.first().map_or(0, Vec::len))
+    }
+
+    /// whether a pair's key could not tell two pairs apart by their codes: a state name with `|`, or a value whose text
+    /// has `,` (`Keyer`)
+    pub(crate) fn ambiguous_keys(&self) -> bool {
+        let names = self.state_names.get(..self.n_states).unwrap_or(&[]);
+        names.iter().any(|s| s.contains('|'))
+            || self.domains.iter().any(|values| values.iter().any(|v| v.written().contains(',')))
+    }
+
+    /// whether two codes a context may hold for a variable are values written alike (`true` and `'true'`), which a
+    /// pair's key reads as one
+    pub(crate) fn alike_codes(&self, var: usize) -> bool {
+        let mut seen: HashSet<String> = HashSet::new();
+        (0..self.code_count(var))
+            .any(|c| !self.is_unknown(var, c as u16) && !seen.insert(self.value_at(var, c as u16).written()))
     }
 
     /// the starting value of a variable, None when it starts from any of its values
@@ -1070,7 +1142,7 @@ impl Model {
 
     // the steps out of a pair, in order, each handed to `each` with the way it takes and the context it leaves;
     // returns the way of the first, for `always` counts
-    fn each_step(
+    pub(crate) fn each_step(
         &self,
         at: u32,
         state: &str,
@@ -1194,7 +1266,7 @@ impl Model {
 
     /// the starting values of each variable, and how many combinations of them there are (none where they are more than
     /// a number can hold): every combination, the first variable slowest, is a start (`initial_at`)
-    fn initial_choices(&self) -> (Vec<Vec<u16>>, usize) {
+    pub(crate) fn initial_choices(&self) -> (Vec<Vec<u16>>, usize) {
         // every combination of the starting values, the first variable slowest: the order the nested lists gave
         let choices: Vec<Vec<u16>> = (0..self.vars.len())
             .map(|i| match self.initial_codes[i] {
@@ -1234,7 +1306,7 @@ impl Model {
 }
 
 /// the `k`th combination of the starting values `choices`, the first variable slowest, into `out`
-fn nth_start(choices: &[Vec<u16>], k: usize, out: &mut [u16]) {
+pub(crate) fn nth_start(choices: &[Vec<u16>], k: usize, out: &mut [u16]) {
     let mut rest = k;
     for i in (0..choices.len()).rev() {
         out[i] = choices[i][rest % choices[i].len()];
@@ -1264,13 +1336,13 @@ impl Field {
 /// how an exploration packs a pair into `words` u64 words: the state's place among the model's state names, then
 /// each variable's code, each in as few bits as its values need (a boolean in one bit)
 #[derive(Debug)]
-struct Layout {
-    names: Rc<[Rc<str>]>,
+pub(crate) struct Layout {
+    pub(crate) names: Rc<[Rc<str>]>,
     /// each way's event, by the way's id: the event that led to a pair reached by it
     events: Rc<[Option<Rc<str>>]>,
     state: Field,
     vars: Vec<Field>,
-    words: usize,
+    pub(crate) words: usize,
 }
 
 /// the bits that hold the numbers below `count`
@@ -1280,7 +1352,7 @@ fn bits_for(count: usize) -> u32 {
 
 impl Layout {
     /// `counts`: how many codes each variable's contexts may hold
-    fn new(names: Rc<[Rc<str>]>, events: Rc<[Option<Rc<str>>]>, counts: &[usize]) -> Layout {
+    pub(crate) fn new(names: Rc<[Rc<str>]>, events: Rc<[Option<Rc<str>>]>, counts: &[usize]) -> Layout {
         let (mut word, mut used) = (0usize, 0u32);
         let mut place = |bits: u32| -> Field {
             if bits == 0 {
@@ -1300,7 +1372,7 @@ impl Layout {
     }
 
     /// the words of a pair, written at the end of `out`
-    fn pack(&self, at: u32, ctx: &[u16], out: &mut Vec<u64>) {
+    pub(crate) fn pack(&self, at: u32, ctx: &[u16], out: &mut Vec<u64>) {
         let start = out.len();
         out.resize(start + self.words, 0);
         let words = &mut out[start..];
@@ -1321,7 +1393,7 @@ impl Layout {
     }
 }
 
-const NONE: u32 = u32::MAX;
+pub(crate) const NONE: u32 = u32::MAX;
 
 /// Every (state, context) pair an exploration reached, in the order it reached them. A pair is held in a few packed
 /// words, its parent and the way that led to it, so that the 17 million pairs of a flow with two dozen variables take
@@ -1329,13 +1401,13 @@ const NONE: u32 = u32::MAX;
 /// its parts. A position past the end reads as no pair (an empty state, no parent, no event, an empty context).
 #[derive(Debug, Clone)]
 pub struct Exploration {
-    layout: Rc<Layout>,
+    pub(crate) layout: Rc<Layout>,
     /// each pair's words, `layout.words` a pair
-    packed: Vec<u64>,
+    pub(crate) packed: Vec<u64>,
     /// each pair's parent, NONE for a start
-    parents: Vec<u32>,
+    pub(crate) parents: Vec<u32>,
     /// the way each pair was reached by, NONE for a start
-    ways: Vec<u32>,
+    pub(crate) ways: Vec<u32>,
     pub starts: usize,
     pub taken: IndexSet<Rc<str>>,
     pub at_state: IndexMap<Rc<str>, usize>,
@@ -1451,7 +1523,7 @@ impl Exploration {
 }
 
 /// murmur3's finalizer: the packed pairs differ in their high bits as much as in their low ones
-fn mix(mut x: u64) -> u64 {
+pub(crate) fn mix(mut x: u64) -> u64 {
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
     x ^= x >> 33;
@@ -1626,6 +1698,10 @@ impl Keyer {
                 let mut first: HashMap<String, u16> = HashMap::new();
                 (0..n)
                     .map(|c| {
+                        // the code of a starting value not read yet (crate::lazy) holds no value: it is its own
+                        if m.is_unknown(i, c as u16) {
+                            return c as u16;
+                        }
                         let class = *first.entry(m.value_at(i, c as u16).written()).or_insert(c as u16);
                         trivial &= class == c as u16;
                         class

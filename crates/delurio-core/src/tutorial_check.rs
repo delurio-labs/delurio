@@ -16,8 +16,9 @@ use crate::edges::{NodeKind, kind_of};
 use crate::error::{Error, Result};
 use crate::graph::{Graph, alternatives, given, row_field, shown_in};
 use crate::js::{self, Object, Value};
+use crate::lazy::Lazy;
 use crate::modal::Modal;
-use crate::model::{Ctx, Exploration, Model, Scalar, Step};
+use crate::model::{Ctx, Model, Scalar, Step};
 use crate::yaml::read_yaml;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -183,7 +184,7 @@ fn next_shows(steps: &[Value], i: usize) -> Option<&str> {
     n.get_str("show").or_else(|| n.get_str("end"))
 }
 
-pub fn check_tutorial(g: &Graph, m: &Model, ex: &Exploration, text: &str) -> Result<Vec<TutorialProblem>> {
+pub fn check_tutorial(g: &Graph, m: &Model, ex: &Lazy, text: &str) -> Result<Vec<TutorialProblem>> {
     let t = match read_yaml(text) {
         Ok(t) => t,
         Err(err) => {
@@ -415,7 +416,7 @@ pub fn check_tutorial(g: &Graph, m: &Model, ex: &Exploration, text: &str) -> Res
         return Ok(out);
     }
 
-    let replay = Replay { g, m, ex, modal: Modal::new(g, m, ex), then: Vec::new() };
+    let replay = Replay { g, m, ex, modal: Modal::of_walk(g, m, ex), then: Vec::new() };
     let done = if diagram { replay.diagram(steps, scenario) } else { replay.screens(steps, scenario) };
     match done {
         Ok(()) => Ok(Vec::new()),
@@ -461,7 +462,7 @@ struct Pressed<'v> {
 struct Replay<'a> {
     g: &'a Graph,
     m: &'a Model,
-    ex: &'a Exploration,
+    ex: &'a Lazy,
     /// the modal dialogs, which make the nodes outside them absent where they are shown (SPEC.md §4)
     modal: Modal<'a>,
     /// the step's `then`: the variables' positions (None for a name that is not one) and the values
@@ -949,33 +950,31 @@ impl Replay<'_> {
             .flat_map(|o| o.iter())
             .filter_map(|(name, v)| self.m.vars.iter().position(|x| x == name).map(|i| (i, name, v)))
             .collect();
-        let mut ctx = Vec::new();
-        for i in 0..self.ex.len() {
-            if self.ex.state(i) != wanted {
-                continue;
+        // the first situation of the state, as a walk of every situation reaches them, that has the values and shows
+        // the nodes; an expression that throws before one is found stops the replay
+        let at = self.m.state_index(wanted);
+        let found = self.ex.first(self.m, self.ex.in_state(at), &mut |state, ctx| {
+            if !given.iter().all(|(j, _, v)| self.m.holds(ctx, *j, v)) {
+                return None;
             }
-            self.ex.ctx_into(i, &mut ctx);
-            if !given.iter().all(|(j, _, v)| self.m.holds(&ctx, *j, v)) {
-                continue;
-            }
-            let mut all = true;
             for id in reveal {
                 let when = ui.node(id).and_then(|n| n.get("when").cloned());
                 if when.is_none() {
                     continue;
                 }
-                match self.m.test_value(when.as_ref(), wanted, &ctx) {
+                match self.m.test_value(when.as_ref(), state, ctx) {
                     Ok(true) => {}
-                    Ok(false) => {
-                        all = false;
-                        break;
-                    }
-                    Err(err) => return stop(path_with(path, &["reveal"]), format!("{step}: {}", err.message)),
+                    Ok(false) => return None,
+                    Err(err) => return Some(Err(err.message)),
                 }
             }
-            if all && let Some(hit) = self.ex.config(i) {
-                return Ok(Cursor { state: hit.state, ctx: hit.ctx });
-            }
+            Some(Ok(()))
+        });
+        if let Some((_, f)) = found {
+            return match f.value {
+                Ok(()) => Ok(Cursor { state: Rc::from(self.ex.ex.state(f.pair)), ctx: f.ctx }),
+                Err(message) => stop(path_with(path, &["reveal"]), format!("{step}: {message}")),
+            };
         }
         let with = if given.is_empty() {
             String::new()
@@ -1017,12 +1016,12 @@ impl Replay<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::explore;
+    use crate::lazy::Lazy;
     use crate::wireframe::tests::exam;
 
     fn said(g: &Graph, steps: &str) -> Vec<String> {
         let m = Model::new(g.flow.clone());
-        let ex = explore(&m, None, None).expect("explored");
+        let ex = Lazy::walk(&m, &[]).expect("explored");
         let text = format!("schema: delurio-graph/0\nkind: tutorial\nflow: exam.take\ntitle: Answer\nsteps:\n{steps}");
         let problems = check_tutorial(g, &m, &ex, &text).expect("checked");
         problems.into_iter().map(|p| format!("{}: {}", p.path.join("."), p.message)).collect()
@@ -1076,7 +1075,7 @@ nodes:
     fn said_on(flow: &str, ui: &str, head: &str, steps: &str) -> Vec<String> {
         let g = graph_of(flow, ui);
         let m = Model::new(g.flow.clone());
-        let ex = explore(&m, None, None).expect("explored");
+        let ex = Lazy::walk(&m, &[]).expect("explored");
         let text = format!("schema: delurio-graph/0\nkind: tutorial\n{head}\nsteps:\n{steps}");
         let problems = check_tutorial(&g, &m, &ex, &text).expect("checked");
         problems.into_iter().map(|p| format!("{}: {}", p.path.join("."), p.message)).collect()
