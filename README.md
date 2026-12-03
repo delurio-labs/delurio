@@ -157,6 +157,8 @@ npx @delurio/cli diff examples/qauth-authorize --base origin/main
 
 This prints Markdown for a pull request. It covers what the flow does differently (found by running both revisions) and what changed in the graph.
 
+A domain that several flows call is said once. `delurio diff graphs/domain --base origin/main` compares the domain's folder alone: what changed in the API it describes. Given `--without-domain`, a flow's diff says in one line that the domain it shares changed, and leaves what changed to the domain's own diff. A domain beside the flow belongs to that flow, so its changes stay in the flow's diff.
+
 ## What a change touches
 
 ```sh
