@@ -2,6 +2,14 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.21.0 (unreleased)
+
+This release makes `check` and `page` faster on flows whose variables start from any value, with the same findings: a starting value is given only where an expression reads it (SPEC.md §2, A starting value read only where it is needed). A graph is judged as before, and the page's counts of situations say how the walk counts them.
+
+- `check` no longer walks each start of a flow apart. A variable with `initial: any` stands for every one of its values until the walk reads it, by a guard or an `always` rule, and the walk then goes on once for each value; a rule `check` reads (an assertion, a node's `when`, a `starts.given`, a tutorial's `given`) answers for each value apart where it reads one. Each finding is given at the situation, with the start and the way, where a walk of every start finds it first, so the SARIF is the same; a flow the walk cannot key (two values written alike, a name holding a character the walk keys on), or a rule over it that fails, is walked from every start as before. On delurio's own 45 graphs (2c97ee1e), on 3 threads on the same busy machine, `check --strict` took 509 s at a 7.6 GiB peak with 0.20.1 and takes 109 s at 1.8 GiB, with the same SARIF byte for byte. Alone, review.approve (21,233,664 starts) took 152 s at 4.0 GiB and takes 13 s at 292 MiB; workspace.members (460,800 starts, 9,085,858 situations walked lazily against 15,782,400) took about 40 s at 579 MiB and takes about 57 s at 802 MiB, slower than before.
+- `page` walks as `check` does: its diagram, its ways, its stories and its guarantees are those of the walk of every start, the same on those 45 graphs and on the examples; its counts of situations are of the situations the walk makes, each standing for every starting value not read on the way to it, which the count of the whole says ("2,134,467 situations ... from 4 starts" for review.approve, where every start gave 55,305,216 from 21,233,664). The 45 pages took 402 s at an 8.2 GiB peak, and take 122 s at 2.6 GiB. The main story (`main`) is searched for among the starts the same way, and starts where it did.
+- A replay, and `explore` and `cover` in `@delurio/cli/model`, visit every start, as before.
+
 ## 0.20.1 (2026-12-02)
 
 This release judges nothing differently: on musl (Alpine), the Node addon allocates with mimalloc, where it allocated with musl's own malloc, so that `check` of a large project ends there in about the time it takes on glibc.
