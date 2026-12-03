@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.21.0 (unreleased)
+## 0.21.0 (2026-12-03)
 
 This release makes `check` and `page` faster on flows whose variables start from any value, with the same findings: a starting value is given only where an expression reads it (SPEC.md §2, A starting value read only where it is needed). A graph is judged as before, and the page's counts of situations say how the walk counts them.
 
