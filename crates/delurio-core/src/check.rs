@@ -152,6 +152,7 @@ const RULES: &[Rule] = &[
     rule("focus-not-shown", "A focus or a returnsFocus gives the focus to a node that is not shown there (SPEC.md §4)", E),
     rule("returns-focus-not-dialog", "A returnsFocus does not start at a dialog (SPEC.md §4)", E),
     rule("event-unhandled", "A node sends an event that a state showing it enabled does not handle (SPEC.md §4)", E),
+    rule("yields-focus-unused", "A node is marked yieldsFocus where no focus rule gives it the focus (SPEC.md §4)", W),
     rule("during-step-unused", "A node is marked duringStep where no state that runs a step shows it enabled, or it sends NAVIGATE (SPEC.md §4)", W),
     rule("role-missing", "A field or an action gives no role, by which a screen reader finds it (SPEC.md §4)", W),
     rule("state-no-way-out", "A state that is not an exit has no way out (SPEC.md §2)", E),

@@ -329,6 +329,10 @@
           "examples": [{ "node": "auditItem", "row": "firstAdded" }]
         },
         "initialFocus": { "$ref": "#/$defs/nodeRef", "description": "On a page: the node that has focus when it opens, at the flow's start or when a transition shows it." },
+        "yieldsFocus": {
+          "const": true,
+          "description": "`true`: wherever a focus rule gives this node the focus (a page's initialFocus, a whenGone or whenStays, a returnsFocus, focus.<state>), it takes it only where the focus is on nothing (the document's body) or on this graph's own screen; where an element of another's screen holds it, such as the product's that a guide is drawn beside, the focus stays there. For a box that opens on its own after the person acted on the product (SPEC.md §4, a node that yields to the focus another screen placed)."
+        },
         "modal": {
           "type": "boolean",
           "description": "On a dialog (a page whose role is dialog or alertdialog): whether it is modal, true unless it says false. Where a modal dialog is shown, the nodes outside it are read as absent, as if the state were not in their `in`: the rest of the page is inert (HTML showModal, aria-modal). false: a dialog that leaves the page as it is, such as a guide's box beside the element it points to (SPEC.md §4)."

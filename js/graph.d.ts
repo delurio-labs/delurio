@@ -98,6 +98,8 @@ export interface UiNode {
     disabledWhen?: string;
     emits?: string;
     initialFocus?: string;
+    /** `true`: wherever a focus rule gives this node the focus, it takes it only where the focus is on nothing or on this graph's own screen; where an element of another's screen holds it, such as the product's a guide is drawn beside, the focus stays there (SPEC.md §4, a node that yields to the focus another screen placed). */
+    yieldsFocus?: true;
     /** Drawn once per item of this data: once per row the samples give it, else once. */
     repeat?: string;
     frame?: string;
@@ -227,6 +229,8 @@ export interface FocusAfter {
     row?: 'firstAdded';
     /** `initialFocus`: in the node, which holds another flow's screen, the node that flow gives the focus to as that screen opens. */
     drawn?: 'initialFocus';
+    /** The node says `yieldsFocus`: it has the focus only where, as the flow lands, the focus is on nothing or on this graph's own screen; elsewhere the focus stays on the element of another's screen that holds it. */
+    yields?: true;
 }
 export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string, gone?: readonly string[]): FocusAfter | null;
 export declare function alternatives(spec: TransitionSpec): Transition[];

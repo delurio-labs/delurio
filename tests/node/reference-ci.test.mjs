@@ -124,6 +124,14 @@ test('Each dialog gives the focus to its own node where its opener is gone, a pr
   assert.equal(focusAfter(members.ui, 'loadingMore', 'listing', 'moreMembers', ['member', 'goneAlert', 'limitAlert']), null);
 });
 
+test('A node that yields to the focus another screen placed is given as before, with yields: focusAfter', () => {
+  const edit = load('examples/notes/edit');
+  assert.deepEqual(focusAfter(edit.ui, 'editing', 'discarding'), { node: 'discardTitle', by: 'initialFocus', from: 'discardDialog' });
+  edit.ui.nodes.discardTitle = { ...edit.ui.nodes.discardTitle, yieldsFocus: true };
+  assert.deepEqual(focusAfter(edit.ui, 'editing', 'discarding'), { node: 'discardTitle', by: 'initialFocus', from: 'discardDialog', yields: true });
+  assert.deepEqual(focusAfter(edit.ui, 'discarding', 'editing'), { node: 'cancel', by: 'returnsFocus', from: 'discardDialog' });
+});
+
 test('Evidence is found under --app, and a walk leaves out what only missing needs draw (planned, readNeeds)', () => {
   const restore = readNeeds('examples/notes/restore');
   assert.deepEqual([...planned(restore).nodes], [['keptFor', ['says-when-it-is-erased']]]);

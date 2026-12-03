@@ -462,6 +462,12 @@ impl<'a> UiNode<'a> {
     pub fn initial_focus(&self) -> Option<&'a str> {
         str_of(self.0, "initialFocus")
     }
+    /// `yieldsFocus: true`: the node takes the focus, by whichever rule gives it, only where the focus is on nothing or
+    /// on this graph's own screen, and leaves it where an element of another's screen holds it (SPEC.md §4, a node that
+    /// yields to the focus another screen placed)
+    pub fn yields_focus(&self) -> bool {
+        matches!(self.0.get("yieldsFocus"), Some(Value::Bool(true)))
+    }
     pub fn repeat(&self) -> Option<&'a str> {
         str_of(self.0, "repeat")
     }
@@ -602,6 +608,7 @@ impl FocusTo {
             from: from.map(str::to_string),
             row: self.row.clone(),
             drawn: self.drawn.clone(),
+            yields: false,
         }
     }
 }
@@ -776,6 +783,10 @@ pub struct FocusAfter {
     /// `initialFocus`: in the node, which holds another flow's screen, the node that flow gives the focus to as it opens
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drawn: Option<String>,
+    /// the node says `yieldsFocus`: it has the focus only where, as the flow lands, the focus is on nothing or on this
+    /// graph's own screen; where an element of another's screen holds it, the focus stays there
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub yields: bool,
 }
 
 /// The node that has focus once the flow has moved from the state `from` (None when it starts) into another state
@@ -804,7 +815,22 @@ pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&st
 /// as it always was. Where no dialog closes on the move, and the node `pressed` is not drawn in `to` (by its `in` and
 /// `unless`, or in `gone`), its own `whenGone` gives the focus, the first of it `to` draws, before a page's
 /// `initialFocus` (SPEC.md §4, a pressed node that is gone): given by `focus`, from the node pressed.
+/// The node given carries `yields` where it says `yieldsFocus` (SPEC.md §4, a node that yields to the focus another
+/// screen placed): the walk then finds the focus on it, or on an element that is neither the body nor this graph's own.
 pub fn focus_after_gone(
+    ui: Ui<'_>,
+    from: Option<&str>,
+    to: &str,
+    pressed: Option<&str>,
+    gone: &[&str],
+) -> Option<FocusAfter> {
+    let mut f = focus_by_rules(ui, from, to, pressed, gone)?;
+    f.yields = ui.node(&f.node).is_some_and(|n| n.yields_focus());
+    Some(f)
+}
+
+/// `focus_after_gone`, by the five rules alone
+fn focus_by_rules(
     ui: Ui<'_>,
     from: Option<&str>,
     to: &str,
@@ -836,6 +862,7 @@ pub fn focus_after_gone(
         from: Some(dialog.to_string()),
         row: None,
         drawn: None,
+        yields: false,
     };
     for e in ui.edges() {
         let Some((dialog, target)) = e.returns_focus() else { continue };
@@ -904,6 +931,7 @@ pub fn focus_after_gone(
             from: Some((*id).to_string()),
             row: None,
             drawn: None,
+            yields: false,
         });
     }
     from?;

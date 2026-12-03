@@ -558,3 +558,30 @@ nodes:
         ]
     );
 }
+
+// a node that yields to the focus another screen placed says so with yieldsFocus: true, on any node (SPEC.md §4)
+#[test]
+fn a_node_says_it_yields_the_focus_with_true() {
+    let good = r#"schema: delurio-graph/0
+kind: ui
+id: demo.guide
+catalog: catalog/en.json
+nodes:
+  doneBox: { type: page, role: dialog, modal: false, initialFocus: doneText }
+  doneText: { type: text, yieldsFocus: true }
+  waitingNote: { type: status, role: status, yieldsFocus: true }
+"#;
+    let bad = r#"schema: delurio-graph/0
+kind: ui
+id: demo.guide
+catalog: catalog/en.json
+nodes:
+  doneText: { type: text, yieldsFocus: false }
+  stepText: { type: text, yieldsFocus: product }
+"#;
+    assert_eq!(findings_of("yields-good", &[("ui.yaml", good)])[0].1, Vec::<String>::new());
+    assert_eq!(
+        findings_of("yields-bad", &[("ui.yaml", bad)])[0].1,
+        ["6:40 nodes.doneText.yieldsFocus: must be true", "7:40 nodes.stepText.yieldsFocus: must be true"]
+    );
+}
