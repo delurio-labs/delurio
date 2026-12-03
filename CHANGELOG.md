@@ -4,9 +4,11 @@ While the version is 0.x, a release that can judge the same graphs differently (
 
 ## Unreleased
 
-This release judges nothing differently: on musl, the `delurio` binary, the one the container image holds, allocates with mimalloc, as the Node addon does since 0.20.1, where it allocated with musl's own malloc, so that `check` of a large project holds a third less memory resident.
+This release judges nothing differently: on musl, the `delurio` binary, the one the container image holds, allocates with mimalloc, as the Node addon does since 0.20.1, where it allocated with musl's own malloc, so that `check` of a large project holds a third less memory resident; and `diff` compares a domain on its own, and a flow's diff can leave its shared domain's changes to that diff.
 
 - In the image, on 8 threads, `check --strict` of delurio's own 45 graphs peaked at 10.0 GiB resident with musl's malloc, and peaks at 6.7 GiB with mimalloc, in the same time (506 s and 500 s, one after the other on the same busy machine) and with the same SARIF. Unlike the addon's, the binary's check was not slowed by musl's malloc. As the addon does, the binary has mimalloc commit an arena's address space as it uses it, so a process held to a data size (`RLIMIT_DATA`) is not charged for arenas it has only reserved: the check took 12.7 GiB of it (10.7 GiB with musl's malloc). The binary on every other platform allocates as before.
+- `delurio diff <domain folder>` compares a folder that holds a domain and no `flow.yaml` or `nav.yaml`, such as `graphs/domain`. It says what changed in the API the domain describes, by id, the way a flow's diff says it under "The API it calls". It has no "What it does differently" section, as a domain does nothing of its own, and `--json` writes `"kind": "domain"`. Before, such a folder was refused: "has neither flow.yaml nor nav.yaml".
+- `--without-domain`: a flow's diff puts the changes inside the domain it shares with other flows (`../domain`, `../../domain`) in one line: "N changes in the API it calls, said once in the diff of <its folder>". Without the flag, each change is listed, as before. A pull request that touched delurio's domain and its flows listed the domain's 15 changes again in every flow's diff, about 40 KB each time; one changed policy alone printed the whole policies list twice, 25 KB. The pull request's comment is cut at 60,000 characters, so it ended after one or two flows. A domain beside the flow belongs to that flow and keeps its changes.
 
 ## 0.22.0 (2026-12-04)
 
