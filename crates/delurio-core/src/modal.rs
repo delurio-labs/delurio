@@ -11,7 +11,8 @@ use indexmap::IndexMap;
 
 use crate::error::Result;
 use crate::graph::{Graph, UiNode, is_modal, shown_in};
-use crate::model::{Exploration, Model, explore_folded};
+use crate::lazy::Lazy;
+use crate::model::{Exploration, Model};
 use crate::screen_only::{reads_of, screen_only};
 
 /// a node's `when` made ready over the context, or None when it has none
@@ -92,6 +93,67 @@ impl<'a> Modal<'a> {
         modal
     }
 
+    /// `Modal::new` over the walk `check` makes (`crate::lazy`): over every situation each of its pairs stands for, as
+    /// far as the nodes' `when` read them
+    pub fn of_walk(g: &'a Graph, m: &'a Model, lz: &Lazy) -> Modal<'a> {
+        if !lz.is_lazy() {
+            return Modal::new(g, m, &lz.ex);
+        }
+        let mut modal = Modal::new(g, m, &Exploration::default());
+        if modal.modals.is_empty() {
+            return modal;
+        }
+        let ex = &lz.ex;
+        let mut by_state: Vec<Option<Showing>> = Vec::new();
+        let mut ctx = Vec::new();
+        for i in 0..ex.len() {
+            let at = ex.state_at(i) as usize;
+            if by_state.len() <= at {
+                by_state.resize(at + 1, None);
+            }
+            let state = ex.state(i);
+            let here = by_state[at].get_or_insert_with(|| {
+                let dialogs: Vec<usize> =
+                    modal.modals.iter().copied().filter(|&k| shown_in(modal.nodes[k].1, state)).collect();
+                if dialogs.iter().any(|&k| modal.nodes[k].2.is_none()) {
+                    return None;
+                }
+                let others: Vec<usize> = (0..modal.nodes.len())
+                    .filter(|k| !modal.modals.contains(k) && shown_in(modal.nodes[*k].1, state))
+                    .collect();
+                Some((dialogs, others))
+            });
+            let Some((dialogs, others)) = here else { continue };
+            others.retain(|&k| !modal.outside[k]);
+            if others.is_empty() {
+                continue;
+            }
+            ex.ctx_into(i, &mut ctx);
+            // the nodes some situation of the pair shows with no modal dialog shown
+            let mut found: Vec<usize> = Vec::new();
+            let m_ref = &modal;
+            lz.each(
+                m,
+                i,
+                &ctx,
+                &mut |state, c| {
+                    if dialogs.iter().any(|&k| m_ref.shown(k, state, c)) {
+                        return Vec::new();
+                    }
+                    others.iter().copied().filter(|&k| m_ref.shown(k, state, c)).collect::<Vec<usize>>()
+                },
+                &mut |_, _, shown| {
+                    found.extend(shown);
+                    true
+                },
+            );
+            for k in found {
+                modal.outside[k] = true;
+            }
+        }
+        modal
+    }
+
     /// The modal dialogs of a graph and the nodes outside them over every situation the flow reaches, found as `check`
     /// walks the flow: once for the variables only its screens read (`screen_only`, SPEC.md §2), and, for a node not
     /// found outside whose `when` reads one of them, again with those it reads kept apart, so that a node that only
@@ -99,8 +161,8 @@ impl<'a> Modal<'a> {
     /// situation (`explore`), which the tests hold, at the cost of the walk `check` makes.
     pub fn of_flow(g: &'a Graph, m: &'a Model) -> Result<Modal<'a>> {
         let fold = screen_only(g, m, None);
-        let ex = explore_folded(m, None, None, &fold)?;
-        let mut modal = Modal::new(g, m, &ex);
+        let ex = Lazy::walk(m, &fold)?;
+        let mut modal = Modal::of_walk(g, m, &ex);
         if modal.modals.is_empty() || fold.is_empty() {
             return Ok(modal);
         }
@@ -119,8 +181,8 @@ impl<'a> Modal<'a> {
         }
         for (read, ks) in by_reads {
             let kept: Vec<usize> = fold.iter().copied().filter(|i| !read.contains(i)).collect();
-            let apart = explore_folded(m, None, None, &kept)?;
-            let other = Modal::new(g, m, &apart);
+            let apart = Lazy::walk(m, &kept)?;
+            let other = Modal::of_walk(g, m, &apart);
             for k in ks {
                 modal.outside[k] |= other.outside[k];
             }

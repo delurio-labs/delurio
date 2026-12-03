@@ -10,6 +10,7 @@ use crate::edges::{NodeKind, kind_of, press_label};
 use crate::error::Result;
 use crate::graph::{Graph, Transition, alternatives, given, title_of};
 use crate::js::{self, Value};
+use crate::lazy::{Found, Lazy, TooMany};
 use crate::model::{Ctx, Exploration, Model, Shown, Step};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +63,41 @@ pub fn steps_by_events(m: &Model, main: &Value) -> Result<Option<Vec<PathStep>>>
         other => (other.get_array("events").map_or(&[][..], Vec::as_slice), other.get_object("given")),
     };
     let initial: Rc<str> = Rc::from(m.flow().initial().unwrap_or("undefined"));
+    // the starts `given` fits, searched in their order without making each one: a variable `given` does not name is
+    // read only where the walk reads it (crate::lazy::first_start)
+    let (choices, total) = m.initial_choices();
+    if total == 0 {
+        return Ok(None);
+    }
+    let mut allowed: Vec<Vec<u16>> = choices.iter().map(|c| (0..c.len() as u16).collect()).collect();
+    for (k, v) in given.into_iter().flat_map(|o| o.iter()) {
+        let Some(i) = m.vars.iter().position(|x| x == k) else { return Ok(None) };
+        allowed[i].retain(|&c| m.value_at(i, choices[i][c as usize]).is(v));
+        if allowed[i].is_empty() {
+            return Ok(None);
+        }
+    }
+    let found = crate::lazy::first_start(m, &allowed, &mut |start| {
+        let mut path = vec![PathStep { state: initial.clone(), ctx: start.into(), event: None, taken: None }];
+        match walk(m, &mut path, events, 0) {
+            Ok(true) => Some(Ok(path)),
+            Ok(false) => None,
+            Err(e) => Some(Err(e)),
+        }
+    });
+    match found {
+        None => return Ok(None),
+        Some(Ok((start, found))) => {
+            let mut path = found?;
+            // each value the walk did not read is the start's
+            for step in &mut path {
+                step.ctx =
+                    step.ctx.iter().enumerate().map(|(i, &c)| if m.is_unknown(i, c) { start[i] } else { c }).collect();
+            }
+            return Ok(Some(path));
+        }
+        Some(Err(())) => {}
+    }
     for init in m.initials() {
         let fits = given.into_iter().flat_map(|o| o.iter()).all(|(k, v)| match m.vars.iter().position(|x| x == k) {
             Some(i) => m.holds(&init, i, v),
@@ -131,6 +167,29 @@ pub fn main_story_index(g: &Graph, ex: &Exploration) -> Option<usize> {
         }
     }
     None
+}
+
+/// `main_story_index` over the walk the page makes (`crate::lazy`): the first situation of the first success exit
+/// whose own way to it passes a screen, as over every situation. Err when it cannot be told so (`first_canonical`).
+pub fn main_story_walk(g: &Graph, m: &Model, lz: &Lazy) -> std::result::Result<Option<Found<()>>, TooMany> {
+    let ex = &lz.ex;
+    let mut screen: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+    let mut via: Vec<bool> = Vec::with_capacity(ex.len());
+    for i in 0..ex.len() {
+        let state = ex.state(i);
+        let here = *screen.entry(state).or_insert_with(|| kind_of(g, state) == NodeKind::Screen);
+        let v = here || ex.parent(i).is_some_and(|p| via.get(p).copied().unwrap_or(false));
+        via.push(v);
+    }
+    for (name, st) in g.flow().states() {
+        if !st.is_final() || st.redirect() != Some("success") {
+            continue;
+        }
+        if let Some(found) = lz.first_canonical(m.state_index(name), &via)? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 fn say_of(g: &Graph, taken: Option<&str>) -> Option<String> {

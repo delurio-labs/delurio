@@ -10,8 +10,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Instant;
 
-use delurio_core::check::{check_flow_folder, graph_dirs};
+use delurio_core::check::{check_flow_folder, check_flow_walked, graph_dirs};
 use delurio_core::graph::load;
+use delurio_core::lazy::Lazy;
 use delurio_core::modal::Modal;
 use delurio_core::model::{Model, explore};
 use delurio_core::screen_only::screen_only;
@@ -31,6 +32,12 @@ fn same(dir: &str) -> bool {
     let found = format!("{:#?}", check_flow_folder(dir, true));
     let whole = format!("{:#?}", check_flow_folder(dir, false));
     assert_eq!(found, whole, "{dir}: the findings folded and whole");
+    // the lazy walk `check` makes finds what the walk from every start apart finds (SPEC.md §2)
+    for fold in [true, false] {
+        let every = format!("{:#?}", check_flow_walked(dir, fold, false));
+        let walked = if fold { &found } else { &whole };
+        assert_eq!(*walked, every, "{dir}: the findings walked lazily and from every start (folded: {fold})");
+    }
     let Ok(g) = load(dir) else { return false };
     let m = Model::new(g.flow.clone());
     let Ok(ex) = explore(&m, None, None) else { return false };
@@ -43,6 +50,15 @@ fn same(dir: &str) -> bool {
         && every.outside_nodes().iter().any(|id| {
             g.ui().node(id).and_then(|n| n.when()).is_some_and(|w| vars.iter().any(|v| w.contains(v.as_str())))
         })
+}
+
+/// whether `check` reads the folder's flow over a lazy walk, its starting values not read yet left open, and does not
+/// fall back to the walk from every start apart
+fn walks_lazily(dir: &str) -> bool {
+    let Ok(g) = load(dir) else { return false };
+    let m = Model::new(g.flow.clone());
+    let lazy = Lazy::walk(&m, &[]).is_ok_and(|lz| lz.is_lazy());
+    lazy && check_flow_walked(dir, false, true).is_ok()
 }
 
 fn examples() -> String {
@@ -82,6 +98,11 @@ const PLAIN_GUARDS: [&str; 5] = ["a == 'y'", "b", "not b", "a != 'x' and b", "a 
 /// A flow and its screens, made from a seed: `a` and `b` decide where it goes, and each `t<i>` is toggled by its own
 /// summary and shown by its own words, as a disclosure is, unless the dice make something else read it or change it.
 fn made(seed: u64) -> (String, String) {
+    made_with(seed, 4)
+}
+
+/// `made`, each variable's starting value open (`initial: any`) one time in `any`
+fn made_with(seed: u64, any: u64) -> (String, String) {
     let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let toggles = 1 + (r.next() % 4) as usize;
     let t = |i: usize| format!("t{i}");
@@ -91,7 +112,7 @@ fn made(seed: u64) -> (String, String) {
     };
     let mut flow =
         String::from("schema: delurio-graph/0\nkind: flow\nid: made\nstatus: proposed\ntitle: Made\ncontext:\n");
-    let initial = |r: &mut Rng, fixed: &str| if r.one_in(4) { "any".to_string() } else { fixed.to_string() };
+    let initial = |r: &mut Rng, fixed: &str| if r.one_in(any) { "any".to_string() } else { fixed.to_string() };
     let _ = writeln!(flow, "  a: {{ values: [x, y, z], initial: {} }}", initial(&mut r, "x"));
     let _ = writeln!(flow, "  b: {{ values: [false, true], initial: {} }}", initial(&mut r, "false"));
     for i in 0..toggles {
@@ -253,7 +274,10 @@ fn made(seed: u64) -> (String, String) {
 }
 
 fn write_made(dir: &Path, seed: u64) {
-    let (flow, ui) = made(seed);
+    write_flow(dir, made(seed));
+}
+
+fn write_flow(dir: &Path, (flow, ui): (String, String)) {
     std::fs::create_dir_all(dir.join("catalog")).expect("the folder is made");
     std::fs::write(dir.join("flow.yaml"), flow).expect("flow.yaml is written");
     std::fs::write(dir.join("ui.yaml"), ui).expect("ui.yaml is written");
@@ -264,7 +288,7 @@ fn write_made(dir: &Path, seed: u64) {
 fn flows_made_at_random_are_judged_the_same_folded() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fold");
     let _ = std::fs::remove_dir_all(&root);
-    let (mut loaded, mut with_fold, mut findings, mut modal) = (0, 0, 0, 0);
+    let (mut loaded, mut with_fold, mut findings, mut modal, mut lazily) = (0, 0, 0, 0, 0);
     for seed in 0..400u64 {
         let dir = root.join(format!("made-{seed}"));
         write_made(&dir, seed);
@@ -279,15 +303,40 @@ fn flows_made_at_random_are_judged_the_same_folded() {
                 with_fold += 1;
             }
         }
+        if walks_lazily(&d) {
+            lazily += 1;
+        }
     }
     eprintln!(
-        "400 flows: {loaded} loaded, {with_fold} with a variable folded, {findings} findings, {modal} with a node outside a modal dialog that a folded variable shows"
+        "400 flows: {loaded} loaded, {with_fold} with a variable folded, {findings} findings, {modal} with a node outside a modal dialog that a folded variable shows, {lazily} checked on a lazy walk"
     );
     assert!(modal > 10, "{modal} flows with a node outside a modal dialog that a folded variable shows");
     // the dice make most of them load, most of those fold something, and some do not
     assert!(loaded > 300, "{loaded} loaded");
     assert!(with_fold > 150 && with_fold < loaded, "{with_fold} of {loaded} fold");
     assert!(findings > 400, "{findings} findings");
+}
+
+/// Flows whose starting values are mostly open, so that the lazy walk `check` makes leaves most of them unread for
+/// a while: what it finds is what the walk from every start finds (`same`), and it finds it itself.
+#[test]
+fn flows_made_with_open_starts_are_judged_the_same_lazily() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lazy-made");
+    let _ = std::fs::remove_dir_all(&root);
+    let (mut lazily, mut findings) = (0, 0);
+    for seed in 1000..1400u64 {
+        let dir = root.join(format!("made-{seed}"));
+        write_flow(&dir, made_with(seed, 2));
+        let d = dir.to_string_lossy().to_string();
+        same(&d);
+        if walks_lazily(&d) {
+            lazily += 1;
+            findings += check_flow_folder(&d, true).map_or(0, |f| f.len());
+        }
+    }
+    eprintln!("400 flows with open starts: {lazily} checked on a lazy walk, {findings} findings");
+    assert!(lazily > 350, "{lazily} checked on a lazy walk");
+    assert!(findings > 1000, "{findings} findings");
 }
 
 /// a flow with one disclosure: `opened`, toggled by `more` and read by `folded`'s `when`

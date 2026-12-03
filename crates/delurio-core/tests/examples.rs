@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use delurio_core::graph::{FocusBy, file_exists, focus_after, focus_after_gone, load, load_with, read_file};
+use delurio_core::lazy::Lazy;
 use delurio_core::model::{By, Config, Model, Step, cover, explore};
 use delurio_core::tutorial_check::check_tutorial;
 
@@ -136,7 +137,7 @@ fn tutorial_after(file: &str, line: &str, to: &str) -> Vec<(Vec<String>, String)
     };
     let g = load_with(&dir, &edited, &|f| file_exists(&dir, f)).unwrap();
     let m = Model::new(g.flow.clone());
-    let ex = explore(&m, None, None).unwrap();
+    let ex = Lazy::walk(&m, &[]).unwrap();
     let text = edited("tutorial.yaml").unwrap();
     check_tutorial(&g, &m, &ex, &text).unwrap().into_iter().map(|p| (p.path, p.message)).collect()
 }
@@ -197,7 +198,7 @@ fn a_tutorial_that_no_longer_matches_its_flow_stops_at_its_step() {
 fn a_tutorial_on_the_diagram_walks_to_its_states() {
     let g = load(&example("sign-out")).unwrap();
     let m = Model::new(g.flow.clone());
-    let ex = explore(&m, None, None).unwrap();
+    let ex = Lazy::walk(&m, &[]).unwrap();
     let text = "schema: delurio-graph/0\nkind: tutorial\nid: example.signOut.tutorial\nflow: example.signOut\ntitle: Signing out\nstage: diagram\nscenario: { token: valid, hasCookie: true }\nsteps:\n  - show: checking\n    say: \"The app sends the token it holds.\"\n  - end: signed_out.cookie_cleared\n    say: \"The session ends, and the cookie with it.\"\n";
     assert_eq!(check_tutorial(&g, &m, &ex, text).unwrap(), Vec::new());
     let broken = text.replace("  - end: signed_out.cookie_cleared", "  - end: signed_out");
