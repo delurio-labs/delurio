@@ -18,3 +18,11 @@ path = "src/main.rs"
 [dependencies]
 delurio-core = { path = "../delurio-core" }
 delurio-page = { path = "../delurio-page" }
+
+# On musl (the static binary the container image holds), Rust's allocations go to mimalloc rather than musl's own
+# malloc, as the addon's do: a check holds a third less resident so (main.rs, ALLOCATOR). The binary is not loaded with
+# dlopen, so mimalloc keeps its thread-locals in the initial-exec model; it leaves its memory to the process's exit, and
+# libmimalloc-sys2's extended functions set its options
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc-safe = { version = "=0.1.71", features = ["skip_collect_on_exit"] }
+libmimalloc-sys2 = { version = "=0.1.67", default-features = false, features = ["extended"] }

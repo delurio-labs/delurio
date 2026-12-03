@@ -75,6 +75,8 @@ version = "0.22.0"
 dependencies = [
  "delurio-core",
  "delurio-page",
+ "libmimalloc-sys2",
+ "mimalloc-safe",
 ]
 
 [[package]]
