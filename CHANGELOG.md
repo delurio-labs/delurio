@@ -2,6 +2,14 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+This release lets a node say that it yields to the focus another screen placed (SPEC.md §4), so a guide's box that opens on its own, after the person acted on the product, can keep its `initialFocus` and still leave the focus where the product put it. It adds a warning to `check` and a key to the ui schema, so it bumps the minor.
+
+- `yieldsFocus: true` on a node (SPEC.md §4, A node that yields to the focus another screen placed): wherever a rule of Focus gives the node the focus, whether as a page's `initialFocus`, a `whenGone` or `whenStays`, a `returnsFocus` or `focus.<state>`, it takes it only where the focus is on nothing (the document's body) or on this graph's own screen, and the focus stays on an element of another's screen that holds it. Rehber's done, not-found and missing boxes open on their own after the person's act on the product, and its step's words and its waiting status take the focus after the product loaded a page anew, only where the product gave none of its elements the focus (rehber script 0.5.0, `mayTakeFocus`). The boxes had to drop their `initialFocus`, which held over the product's focus, and can now say it. The ui schema takes the key with the value `true` only, on any node.
+- `focusAfter` gives the node as before and adds `yields: true` where the node says `yieldsFocus`; a node that does not say it is given with no `yields`, so the result is unchanged for every graph written before. A replay then holds that the focus is on the node, or on an element that is neither the document's body nor the graph's own (SPEC.md §7).
+- `check` gives a warning (`yields-focus-unused`) for a node marked `yieldsFocus` that no rule of Focus gives the focus to: no page's `initialFocus`, no `returnsFocus` (one node, a list, or the nodes that open the dialog for `opener`) or its edge's `whenGone`, no node's `whenGone` or `whenStays`, and no `focus.<state>` names it.
+
 ## 0.21.0 (2026-12-03)
 
 This release makes `check` and `page` faster on flows whose variables start from any value, with the same findings: a starting value is given only where an expression reads it (SPEC.md §2, A starting value read only where it is needed). A graph is judged as before, and the page's counts of situations say how the walk counts them.

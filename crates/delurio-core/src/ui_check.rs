@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::expr::{identifiers, parse_expr, source, surely};
 use crate::graph::{
-    Graph, Label, OPENER, State, UiNode, alternatives, focus_targets, is_dialog, is_row_place, shown_in,
+    FocusTarget, Graph, Label, OPENER, State, UiNode, alternatives, focus_targets, is_dialog, is_row_place, shown_in,
 };
 use crate::js::{self, Object, Value};
 use crate::lazy::Lazy;
@@ -486,6 +486,23 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
             );
         }
     }
+    // a node marked to yield to the focus another screen placed, where no rule gives it the focus; the targets are read
+    // only for a graph that marks one
+    let yielding: Vec<&str> = ui.nodes().filter(|(_, n)| n.yields_focus()).map(|(id, _)| id).collect();
+    let given = if yielding.is_empty() { HashSet::new() } else { focus_given(g) };
+    for id in yielding {
+        if given.contains(id) {
+            continue;
+        }
+        push(
+            YIELDS_FOCUS_UNUSED,
+            vec!["nodes".to_string(), id.to_string(), YIELDS_FOCUS.to_string()],
+            format!("nodes/{id}/{YIELDS_FOCUS}"),
+            format!(
+                "{id} is marked {YIELDS_FOCUS}, but no rule gives it the focus: no page's initialFocus, returnsFocus, whenGone, whenStays or focus.<state> names it. The marker says where a node that is given the focus leaves it to another screen, so here it changes nothing (SPEC.md §4)"
+            ),
+        );
+    }
     // a node marked to stay usable while a step runs, where no step shows it enabled, or whose event no state is held to
     for (id, n) in ui.nodes() {
         if !during_step(n) {
@@ -609,6 +626,37 @@ pub fn check_modal_focus_walk(g: &Graph, m: &Model, lz: &Lazy) -> Vec<UiProblem>
                 "focus.{state} gives the focus to {node}, which the modal dialog {dialog} makes absent wherever the flow is in {state}: while a modal dialog is shown, the nodes outside it are inert, and the focus is inside the dialog (SPEC.md §4)"
             ),
         });
+    }
+    out
+}
+
+/// the node key of a node that takes the focus only where it is on nothing or on this graph's own screen (SPEC.md §4,
+/// a node that yields to the focus another screen placed)
+pub const YIELDS_FOCUS: &str = "yieldsFocus";
+
+/// the rule of a node marked `yieldsFocus` that no focus rule gives the focus to (SPEC.md §4)
+pub const YIELDS_FOCUS_UNUSED: &str = "yields-focus-unused";
+
+/// every node a rule of SPEC.md §4, Focus, may give the focus to: a page's `initialFocus`, a `returnsFocus` (one node,
+/// each of a list, or each node that opens the dialog for `opener`) and its edge's `whenGone`, a node's own `whenGone`
+/// and `whenStays`, and `focus.<state>`
+fn focus_given(g: &Graph) -> HashSet<String> {
+    let ui = g.ui();
+    let mut out: HashSet<String> = focus_entries(g).into_iter().map(|(_, node, _, _)| node).collect();
+    for (_, n) in ui.nodes() {
+        out.extend(n.initial_focus().map(str::to_string));
+        out.extend(n.when_gone().into_iter().chain(n.when_stays()).map(|t| t.node));
+    }
+    for e in ui.edges() {
+        out.extend(e.when_gone().into_iter().map(|t| t.node));
+        match e.returns_focus() {
+            Some((dialog, FocusTarget::One(OPENER))) => out.extend(openers_of(g, dialog)),
+            Some((_, FocusTarget::One(t))) => {
+                out.insert(t.to_string());
+            }
+            Some((_, FocusTarget::Any(list))) => out.extend(list.into_iter().map(str::to_string)),
+            None => {}
+        }
     }
     out
 }
@@ -2091,5 +2139,90 @@ nodes:
         let navigate = unused("emits: NAVIGATE, in: [viewing, saving], duringStep: true");
         assert_eq!(navigate.len(), 1);
         assert!(navigate[0].contains("but it sends NAVIGATE, the person leaving the page"));
+    }
+
+    // A guide beside a product: the step's box shows a step; the product's own press ends the task, and the box that
+    // says so opens on its own (doneBox, not modal), where the product may keep the focus on the button pressed.
+    const GUIDE: &str = "schema: delurio-graph/0
+kind: flow
+id: t
+initial: idle
+states:
+  idle:
+    on:
+      OPEN: stepShown
+  stepShown:
+    on:
+      ACTED: donePage
+      STOP: idle
+  donePage:
+    on:
+      CLOSE: idle
+";
+
+    /// a graph of GUIDE whose doneText and stepText say `done` and `step` beside their keys
+    fn guiding(done: &str, step: &str) -> Graph {
+        let ui = format!(
+            "schema: delurio-graph/0
+kind: ui
+id: t
+flow: t
+catalog: catalog/en.json
+focus: {{ idle: launcher }}
+nodes:
+  launcher: {{ type: action, component: Button, role: button, in: [idle], emits: OPEN }}
+  stepBox: {{ type: page, component: Page, role: dialog, modal: false, in: [stepShown], initialFocus: stepNote }}
+  stepNote: {{ type: text, component: Text, in: [stepShown] }}
+  stepText: {{ type: text, component: Text, in: [stepShown]{step} }}
+  stop: {{ type: action, component: Button, role: button, in: [stepShown], emits: STOP }}
+  doneBox: {{ type: page, component: Page, role: dialog, modal: false, in: [donePage], initialFocus: doneText }}
+  doneText: {{ type: text, component: Text, in: [donePage]{done} }}
+  close: {{ type: action, component: Button, role: button, in: [donePage], emits: CLOSE }}
+"
+        );
+        let read = |file: &str| -> Result<String> {
+            match file {
+                "flow.yaml" => Ok(GUIDE.to_string()),
+                "ui.yaml" => Ok(ui.clone()),
+                "catalog/en.json" => Ok("{}".to_string()),
+                _ => Err(Error::graph(format!("no {file}"), None)),
+            }
+        };
+        load_with("t", &read, &|file| matches!(file, "flow.yaml" | "ui.yaml" | "catalog/en.json"))
+            .expect("the graph loads")
+    }
+
+    #[test]
+    fn a_node_that_yields_is_given_the_focus_as_before_and_says_so() {
+        use crate::graph::{FocusBy, focus_after};
+        let g = guiding(", yieldsFocus: true", "");
+        // the done box opens: its initialFocus, which yields to the focus the product placed
+        let f = focus_after(g.ui(), Some("stepShown"), "donePage", None).expect("the done box gives the focus");
+        assert_eq!(
+            (f.by, f.node.as_str(), f.from.as_deref(), f.yields),
+            (FocusBy::InitialFocus, "doneText", Some("doneBox"), true)
+        );
+        // a node that does not say it takes the focus as before, whatever holds it
+        let f = focus_after(g.ui(), Some("idle"), "stepShown", None).expect("the step's box gives the focus");
+        assert_eq!((f.node.as_str(), f.yields), ("stepNote", false));
+        let f = focus_after(g.ui(), Some("donePage"), "idle", None).expect("focus.idle gives the focus");
+        assert_eq!((f.by, f.node.as_str(), f.yields), (FocusBy::Focus, "launcher", false));
+        // without the key, the same node, not marked
+        let g = guiding("", "");
+        let f = focus_after(g.ui(), Some("stepShown"), "donePage", None).expect("the done box gives the focus");
+        assert_eq!((f.node.as_str(), f.yields), ("doneText", false));
+    }
+
+    #[test]
+    fn a_node_that_yields_where_no_rule_gives_it_the_focus_is_a_warning() {
+        let unused = |done: &str, step: &str| -> Vec<UiProblem> {
+            check_ui(&guiding(done, step), &mut |_| {}).into_iter().filter(|p| p.rule == YIELDS_FOCUS_UNUSED).collect()
+        };
+        assert!(unused(", yieldsFocus: true", "").is_empty());
+        let found = unused(", yieldsFocus: true", ", yieldsFocus: true");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, ["nodes", "stepText", "yieldsFocus"]);
+        assert_eq!(found[0].element, "nodes/stepText/yieldsFocus");
+        assert!(found[0].message.starts_with("stepText is marked yieldsFocus, but no rule gives it the focus"));
     }
 }
