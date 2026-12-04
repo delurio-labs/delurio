@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## Unreleased
+## 0.22.0 (2026-12-04)
 
 This release lets a node say that it yields to the focus another screen placed (SPEC.md §4), so a guide's box that opens on its own, after the person acted on the product, can keep its `initialFocus` and still leave the focus where the product put it. It adds a warning to `check` and a key to the ui schema, so it bumps the minor.
 
