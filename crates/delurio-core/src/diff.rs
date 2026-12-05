@@ -8,20 +8,22 @@ use std::process::{Command, Stdio};
 
 use indexmap::{IndexMap, IndexSet};
 
-use crate::compare::{Change, Shift, join_words, text};
+use crate::compare::{Change, Op, Shift, deep_diff, join_words, text};
 use crate::diff_flow::{FlowDomain, FlowSide, flow_behaviour, flow_same_behaviour, flow_structure, run_side};
 use crate::diff_nav::{NavSide, nav_behaviour, nav_same_behaviour, nav_structure, run_nav};
-use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain, merge_domain};
+use crate::domain::{DomainPart, MergedDomain, in_reading_order, is_domain_text, may_be_domain, merge_domain};
 use crate::error::{Error, Result};
 use crate::graph::{Graph, given, humanize, load_with, read_error};
 use crate::js::{self, Object, Value};
 use crate::nav::load_nav_with;
 use crate::nodepath;
 
-pub const DIFF_USAGE: &str = "  delurio diff <old dir> <new dir> [--base <rev>] [--head <rev>] [--json] [--fail-on-behaviour] [--fail-on-regression]
+pub const DIFF_USAGE: &str = "  delurio diff <old dir> <new dir> [--base <rev>] [--head <rev>] [--json] [--without-domain] [--fail-on-behaviour] [--fail-on-regression]
   delurio diff <graph dir> --base <rev> [--head <rev>] ...
     what the new revision changes, as markdown for a PR description (--json: for machines); --base reads the old side
-    from a git revision, --head the new one (default: the directory on disk). Works for flow and navigation graphs.
+    from a git revision, --head the new one (default: the directory on disk). Works for flow and navigation graphs,
+    and for a domain's folder. --without-domain: a flow's diff says in one line that the domain it calls changed,
+    and the domain's own diff says what, once for all the flows that call it.
     --fail-on-behaviour: exit 2 when what the graph does changed;  --fail-on-regression: exit 2 when a guarantee newly
     fails, a goal newly fails or a problem is new";
 
@@ -223,31 +225,37 @@ fn git_source(rev: &str, dir: &str) -> Result<Source> {
     })
 }
 
+// The domain in `dir` of a side (relative to the graph directory): its files, and them read as one (SPEC.md §5); None
+// when the folder holds none
+fn domain_in(src: &Source, dir: &str) -> Result<Option<(Vec<String>, MergedDomain)>> {
+    let names: Vec<String> = src
+        .list(dir)?
+        .into_iter()
+        .filter(|n| may_be_domain(n))
+        .map(|n| if dir == "." { n } else { format!("{dir}/{n}") })
+        .collect();
+    let mut files = Vec::new();
+    for f in in_reading_order(&names) {
+        if is_domain_text(&src.peek(&f)?) {
+            files.push(f);
+        }
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = Vec::new();
+    for file in &files {
+        parts.push(DomainPart { file: file.clone(), text: src.read(file)? });
+    }
+    Ok(Some((files, merge_domain(&parts))))
+}
+
 // The API description of a flow: the domain beside it, else the shared ../domain/ of a capture layout, else
 // ../../domain/ of graphs/ (graphs/<part>/<flow>); all its files read as one (SPEC.md §5). When the flow names its
 // domain, the files must be that domain.
 fn find_domain(src: &Source, g: &Graph) -> Result<Option<FlowDomain>> {
     for dir in [".", "../domain", "../../domain"] {
-        let names: Vec<String> = src
-            .list(dir)?
-            .into_iter()
-            .filter(|n| may_be_domain(n))
-            .map(|n| if dir == "." { n } else { format!("{dir}/{n}") })
-            .collect();
-        let mut files = Vec::new();
-        for f in in_reading_order(&names) {
-            if is_domain_text(&src.peek(&f)?) {
-                files.push(f);
-            }
-        }
-        if files.is_empty() {
-            continue;
-        }
-        let mut parts = Vec::new();
-        for file in &files {
-            parts.push(DomainPart { file: file.clone(), text: src.read(file)? });
-        }
-        let merged = merge_domain(&parts);
+        let Some((files, merged)) = domain_in(src, dir)? else { continue };
         if let Some(Value::String(named)) = g.flow.get("domain")
             && merged.id.as_deref() != Some(named.as_str())
         {
@@ -266,6 +274,8 @@ fn find_domain(src: &Source, g: &Graph) -> Result<Option<FlowDomain>> {
 enum Loaded {
     Flow(Box<FlowSide>),
     Nav(Box<NavSide>),
+    // a folder that holds a domain and no graph: the domain alone, as the flows that call it share it
+    Domain(Box<FlowDomain>),
 }
 
 impl Loaded {
@@ -273,6 +283,7 @@ impl Loaded {
         match self {
             Loaded::Flow(_) => "flow",
             Loaded::Nav(_) => "nav",
+            Loaded::Domain(_) => "domain",
         }
     }
 }
@@ -300,12 +311,14 @@ fn load_side(src: &Source, name: &str, locale: Option<&str>) -> Result<Loaded> {
         if src.exists("nav.yaml")? {
             return Ok(Some(Loaded::Nav(Box::new(load_nav_with(&src.place, locale, &|f| src.read(f))?))));
         }
-        Ok(None)
+        Ok(domain_in(src, ".")?.map(|(files, merged)| {
+            Loaded::Domain(Box::new(FlowDomain { file: files.join(", "), doc: Value::Object(merged.doc) }))
+        }))
     };
     match inner() {
         Err(err) => Err(graph_error(format!("{name} ({}): {}", label(src), err.message))),
         Ok(Some(loaded)) => Ok(loaded),
-        Ok(None) => Err(graph_error(format!("{name} ({}) has neither flow.yaml nor nav.yaml", label(src)))),
+        Ok(None) => Err(graph_error(format!("{name} ({}) has no flow.yaml, nav.yaml or domain", label(src)))),
     }
 }
 
@@ -317,7 +330,7 @@ fn label(s: &Source) -> String {
 }
 
 pub struct Report<'s> {
-    pub kind: &'static str, // flow or nav
+    pub kind: &'static str, // flow, nav or domain
     pub title: String,
     pub before: &'s Source,
     pub after: &'s Source,
@@ -392,6 +405,10 @@ fn exact_line(c: &Change) -> String {
         "added" => format!("- {} added{}", tick(&what), short(c.after.as_ref())),
         "removed" => format!("- {} removed{}", tick(&what), short(c.before.as_ref())),
         "moved" => format!("- {} moved from {} to {}", tick(&what), text(c.before.as_ref()), text(c.after.as_ref())),
+        // a change said in words alone (a shared domain's, `--without-domain`) has no values to show
+        _ if c.before.is_none() && c.after.is_none() && c.say.is_some() => {
+            format!("- {}: {}", tick(&what), md(c.say.as_deref().unwrap_or_default()))
+        }
         _ => format!("- {}: {} → {}", tick(&what), value(c.before.as_ref()), value(c.after.as_ref())),
     }
 }
@@ -474,26 +491,7 @@ fn changed_files(r: &Report<'_>, files: &[String]) -> Vec<String> {
     files.iter().filter(|f| before.get(*f) != after.get(*f)).cloned().collect()
 }
 
-pub fn render_markdown(r: &Report<'_>) -> String {
-    let mut out: Vec<String> = Vec::new();
-    out.push(format!("## {}: what this revision changes", md(&r.title)));
-    out.push(String::new());
-    let kind = if r.kind == "flow" { "Flow graph" } else { "Navigation graph" };
-    let at = |s: &Source| s.rev.as_deref().map_or_else(|| "the directory on disk".to_string(), tick);
-    out.push(if r.before.place == r.after.place {
-        format!("{kind} {}: {} → {}.", tick(&r.after.place), at(r.before), at(r.after))
-    } else {
-        format!("{kind}: {} → {}.", tick(&label(r.before)), tick(&label(r.after)))
-    });
-    let files = files_of(r);
-    let changed = changed_files(r, &files);
-    let differ =
-        if changed.is_empty() { "no file differs".to_string() } else { format!("changed: {}", changed.join(", ")) };
-    out.push(format!("Compared {}; {differ}.", files.join(", ")));
-    out.push(String::new());
-
-    out.push("### What it does differently".to_string());
-    out.push(String::new());
+fn behaviour_lines(r: &Report<'_>, out: &mut Vec<String>) {
     if r.behaviour.is_empty() {
         out.push(md(&r.same));
     } else if r.kind == "flow" {
@@ -531,7 +529,37 @@ pub fn render_markdown(r: &Report<'_>) -> String {
             }
         }
     }
+}
+
+pub fn render_markdown(r: &Report<'_>) -> String {
+    let mut out: Vec<String> = Vec::new();
+    out.push(format!("## {}: what this revision changes", md(&r.title)));
     out.push(String::new());
+    let kind = match r.kind {
+        "flow" => "Flow graph",
+        "nav" => "Navigation graph",
+        _ => "Domain",
+    };
+    let at = |s: &Source| s.rev.as_deref().map_or_else(|| "the directory on disk".to_string(), tick);
+    out.push(if r.before.place == r.after.place {
+        format!("{kind} {}: {} → {}.", tick(&r.after.place), at(r.before), at(r.after))
+    } else {
+        format!("{kind}: {} → {}.", tick(&label(r.before)), tick(&label(r.after)))
+    });
+    let files = files_of(r);
+    let changed = changed_files(r, &files);
+    let differ =
+        if changed.is_empty() { "no file differs".to_string() } else { format!("changed: {}", changed.join(", ")) };
+    out.push(format!("Compared {}; {differ}.", files.join(", ")));
+    out.push(String::new());
+
+    // a domain does nothing of its own: the flows that call it say what they do differently
+    if r.kind != "domain" {
+        out.push("### What it does differently".to_string());
+        out.push(String::new());
+        behaviour_lines(r, &mut out);
+        out.push(String::new());
+    }
 
     out.push("### What changed in the graph".to_string());
     out.push(String::new());
@@ -551,6 +579,7 @@ pub fn render_markdown(r: &Report<'_>) -> String {
             continue;
         }
         let silent: Vec<&Change> = items.iter().copied().filter(|c| c.say.is_none()).collect();
+        let heading = if r.kind == "domain" && area == "domain" { "The API it describes" } else { heading };
         out.push(format!("**{heading}**"));
         out.push(String::new());
         for c in &items {
@@ -620,7 +649,44 @@ pub fn render_json(r: &Report<'_>) -> String {
     format!("{}\n", js::stringify_pretty(&Value::Object(o), 2))
 }
 
+// The changes inside a domain that a flow shares with others, as one line, where the first of them was: the domain's
+// own diff (`delurio diff <its folder>`) says them, once for all the flows that call it. A domain beside the flow is
+// its own and keeps its changes; one added or removed is already one line.
+fn domain_apart(changes: Vec<Change>, domain: Option<&FlowDomain>, place: &str) -> Vec<Change> {
+    let inside = |c: &Change| c.key == "domain" && c.field.is_some();
+    let Some(file) = domain.and_then(|d| d.file.split(", ").next()) else { return changes };
+    let folder = nodepath::dirname(file);
+    let n = changes.iter().filter(|c| inside(c)).count();
+    if folder == "." || n == 0 {
+        return changes;
+    }
+    let shown = nodepath::normalize(&nodepath::join2(place, &folder));
+    let mut out = Vec::with_capacity(changes.len() - n + 1);
+    let mut said = false;
+    for c in changes {
+        if !inside(&c) {
+            out.push(c);
+        } else if !said {
+            said = true;
+            let say = format!("{} in the API it calls, said once in the diff of {shown}.", plural(n, "change"));
+            out.push(Change::new("domain", "domain", Op::Changed, Some(say)));
+        }
+    }
+    out
+}
+
 pub fn compare<'s>(before: &'s Source, after: &'s Source, locale: Option<&str>) -> Result<Report<'s>> {
+    compare_with(before, after, locale, false)
+}
+
+/// `compare`; with `without_domain`, a flow's diff says in one line that the domain it shares with other flows changed,
+/// and the domain's own diff says what (`delurio diff <its folder>`)
+pub fn compare_with<'s>(
+    before: &'s Source,
+    after: &'s Source,
+    locale: Option<&str>,
+    without_domain: bool,
+) -> Result<Report<'s>> {
     let b = load_side(before, "before", locale)?;
     let a = load_side(after, "after", locale)?;
     match (&b, &a) {
@@ -631,15 +697,12 @@ pub fn compare<'s>(before: &'s Source, after: &'s Source, locale: Option<&str>) 
             let fa = &as_.g.flow;
             let title = given(fa, "title").map_or_else(|| humanize(&text(fa.get("id"))), js::to_js_string);
             let behaviour = flow_behaviour(&rb, &ra, &s)?;
-            Ok(Report {
-                kind: "flow",
-                title,
-                before,
-                after,
-                structure: s.changes,
-                behaviour,
-                same: flow_same_behaviour(&ra),
-            })
+            let structure = if without_domain {
+                domain_apart(s.changes, as_.domain.as_ref().or(bs.domain.as_ref()), &after.place)
+            } else {
+                s.changes
+            };
+            Ok(Report { kind: "flow", title, before, after, structure, behaviour, same: flow_same_behaviour(&ra) })
         }
         (Loaded::Nav(bs), Loaded::Nav(as_)) => {
             for w in &bs.warnings {
@@ -661,6 +724,12 @@ pub fn compare<'s>(before: &'s Source, after: &'s Source, locale: Option<&str>) 
                 behaviour,
                 same: nav_same_behaviour(&ra),
             })
+        }
+        (Loaded::Domain(bd), Loaded::Domain(ad)) => {
+            let mut structure = Vec::new();
+            deep_diff("domain", "domain", Some(&bd.doc), Some(&ad.doc), &mut structure, &[]);
+            let title = given(&ad.doc, "title").map_or_else(|| text(ad.doc.get("id")), js::to_js_string);
+            Ok(Report { kind: "domain", title, before, after, structure, behaviour: Vec::new(), same: String::new() })
         }
         _ => Err(graph_error(format!(
             "before ({}) is a {} graph and after ({}) a {} graph",
@@ -708,7 +777,7 @@ fn diff(args: &[String]) -> Result<i32> {
         None => dir_source(new_dir)?,
         Some(rev) => git_source(rev, new_dir)?,
     };
-    let report = compare(&before, &after, flag("--locale"))?;
+    let report = compare_with(&before, &after, flag("--locale"), has("--without-domain"))?;
     let text = if has("--json") { render_json(&report) } else { render_markdown(&report) };
     let mut stdout = std::io::stdout().lock();
     // all of it, before the process exits; a closed pipe is the reader's choice
