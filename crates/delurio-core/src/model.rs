@@ -1254,14 +1254,45 @@ impl Model {
     }
 
     pub fn initials(&self) -> Vec<Ctx> {
+        self.initials_given(None)
+    }
+
+    /// `initials`, only the starts that have what `given` says (`{ variable: value }`, as a main story's `given`), in
+    /// the same order: none when it names a variable the flow does not have. Only those starts are made, so a `given`
+    /// that pins the variables of a flow with millions of starts makes a few.
+    pub fn initials_given(&self, given: Option<&Object>) -> Vec<Ctx> {
         let (choices, total) = self.initial_choices();
-        let mut out = Vec::with_capacity(total);
-        let mut c = vec![0u16; choices.len()];
-        for k in 0..total {
-            nth_start(&choices, k, &mut c);
-            out.push(c.clone().into_boxed_slice());
-        }
+        let Some(allowed) = self.given_places(&choices, total, given) else { return Vec::new() };
+        let mut out = Vec::new();
+        each_start(&choices, &allowed, &mut |c| {
+            out.push(c.into());
+            true
+        });
         out
+    }
+
+    /// The starting values `given` leaves each variable (`{ variable: value }`, as a main story's `given`), as their
+    /// places among its starting values `choices` (`initial_choices`, of `total` starts): every place of a variable
+    /// `given` does not name. None when it names a variable the flow does not have, or a value no start holds, and
+    /// when there are no starts (or more than a number can hold).
+    pub(crate) fn given_places(
+        &self,
+        choices: &[Vec<u16>],
+        total: usize,
+        given: Option<&Object>,
+    ) -> Option<Vec<Vec<u16>>> {
+        if total == 0 {
+            return None;
+        }
+        let mut allowed: Vec<Vec<u16>> = choices.iter().map(|c| (0..c.len() as u16).collect()).collect();
+        for (k, v) in given.into_iter().flat_map(|o| o.iter()) {
+            let i = self.vars.iter().position(|x| x == k)?;
+            allowed[i].retain(|&c| self.value_at(i, choices[i][c as usize]).is(v));
+            if allowed[i].is_empty() {
+                return None;
+            }
+        }
+        Some(allowed)
     }
 
     /// the starting values of each variable, and how many combinations of them there are (none where they are more than
@@ -1302,6 +1333,38 @@ impl Model {
     /// a structure that holds contexts, ready to be written with their values
     pub fn show<'a, T: ?Sized>(&'a self, value: &'a T) -> Shown<'a, T> {
         Shown { model: self, value }
+    }
+}
+
+/// Each start `allowed` leaves (`Model::given_places`): the combinations of the starting values `choices` at those
+/// places, the first variable slowest (the order of `nth_start`), made one at a time and handed to `f`, which gives
+/// false to stop. One context is kept, whatever the number of starts.
+pub(crate) fn each_start(choices: &[Vec<u16>], allowed: &[Vec<u16>], f: &mut dyn FnMut(&[u16]) -> bool) {
+    if allowed.iter().any(Vec::is_empty) {
+        return;
+    }
+    let n = choices.len();
+    let mut at = vec![0usize; n];
+    let mut c: Vec<u16> = (0..n).map(|i| choices[i][allowed[i][0] as usize]).collect();
+    loop {
+        if !f(&c) {
+            return;
+        }
+        // the next start: the last variable fastest
+        let mut i = n;
+        loop {
+            if i == 0 {
+                return;
+            }
+            i -= 1;
+            at[i] += 1;
+            if at[i] < allowed[i].len() {
+                c[i] = choices[i][allowed[i][at[i]] as usize];
+                break;
+            }
+            at[i] = 0;
+            c[i] = choices[i][allowed[i][0] as usize];
+        }
     }
 }
 
@@ -2514,6 +2577,82 @@ mod tests {
             .map(|s| js::stringify(&Value::Array(m.context(&s.ctx).iter().map(Scalar::to_value).collect())))
             .collect();
         assert_eq!(got, [r#"["none",2]"#, r#"["a",2]"#, r#"["b",2]"#]);
+    }
+
+    // the starts `given` fits are those of `initials` that hold what it says, in the same order; `initials` is every
+    // combination of the starting values, the first variable slowest
+    #[test]
+    fn the_starts_given_fits_are_every_start_that_holds_it() {
+        let m = model(
+            r#"{"id":"s","initial":"a","context":{
+            "plan":{"values":["free","team","pro"],"initial":"any"},"seats":{"values":[1,2],"initial":"any"},
+            "paid":{"values":[false,true],"initial":false},"note":{"values":["none","some",null],"initial":"any"}},
+            "guards":{},"effects":{},"states":{"a":{"type":"final"}}}"#,
+        );
+        let (choices, total) = m.initial_choices();
+        assert_eq!(total, 18);
+        let mut c = vec![0u16; choices.len()];
+        let every: Vec<Ctx> = (0..total)
+            .map(|k| {
+                nth_start(&choices, k, &mut c);
+                c.clone().into_boxed_slice()
+            })
+            .collect();
+        assert_eq!(m.initials(), every);
+        let shown = |starts: &[Ctx]| -> Vec<String> {
+            starts
+                .iter()
+                .map(|s| js::stringify(&Value::Array(m.context(s).iter().map(Scalar::to_value).collect())))
+                .collect()
+        };
+        for (given, count) in [
+            (r#"{}"#, 18),
+            (r#"{"plan":"team"}"#, 6),
+            (r#"{"seats":2,"note":null}"#, 3),
+            (r#"{"plan":"pro","seats":1,"paid":false,"note":"some"}"#, 1),
+            (r#"{"paid":true}"#, 0),
+            (r#"{"plan":"gold"}"#, 0),
+            (r#"{"seats":"2"}"#, 0),
+        ] {
+            let g = js::json_parse(given).expect("JSON");
+            let g = g.as_object().expect("a map");
+            let holds: Vec<Ctx> = every
+                .iter()
+                .filter(|s| g.iter().all(|(k, v)| m.vars.iter().position(|x| x == k).is_some_and(|i| m.holds(s, i, v))))
+                .cloned()
+                .collect();
+            assert_eq!(holds.len(), count, "given {given}");
+            assert_eq!(shown(&m.initials_given(Some(g))), shown(&holds), "given {given}");
+        }
+        // a variable the flow does not have: no start
+        let g = js::json_parse(r#"{"plan":"team","tier":"x"}"#).expect("JSON");
+        assert!(m.initials_given(g.as_object()).is_empty());
+    }
+
+    // `given` names every variable of a flow of 2^32 starts but one: the two starts it fits are made, not the
+    // 4,294,967,296 (which no memory holds)
+    #[test]
+    fn a_given_that_names_the_variables_makes_only_its_starts() {
+        let names: Vec<String> = (0..32).map(|i| format!("v{i:02}")).collect();
+        let context: Vec<String> =
+            names.iter().map(|n| format!(r#""{n}":{{"values":[false,true],"initial":"any"}}"#)).collect();
+        let m = model(&format!(
+            r#"{{"id":"big","initial":"a","context":{{{}}},"guards":{{}},"effects":{{}},"states":{{"a":{{"type":"final"}}}}}}"#,
+            context.join(",")
+        ));
+        assert_eq!(m.initial_choices().1, 1 << 32);
+        let given: Vec<String> =
+            names.iter().skip(1).enumerate().map(|(k, n)| format!(r#""{n}":{}"#, k % 3 == 0)).collect();
+        let g = js::json_parse(&format!("{{{}}}", given.join(","))).expect("JSON");
+        let starts = m.initials_given(g.as_object());
+        assert_eq!(starts.len(), 2);
+        let first: Vec<Value> = m.context(&starts[0]).iter().map(Scalar::to_value).collect();
+        assert_eq!(first[0], Value::Bool(false));
+        assert_eq!(first[1], Value::Bool(true));
+        assert_eq!(first[2], Value::Bool(false));
+        let second: Vec<Value> = m.context(&starts[1]).iter().map(Scalar::to_value).collect();
+        assert_eq!(second[0], Value::Bool(true));
+        assert_eq!(&first[1..], &second[1..]);
     }
 
     #[test]

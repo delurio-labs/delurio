@@ -44,7 +44,8 @@ export declare class NativeModel {
   /** the place of a value in a variable's table, added when no table holds it (undefined: None) */
   codeOf(var: number, value?: string | undefined | null): number
   steps(state: string, ctx: Uint16Array): StepsOut
-  initials(): CtxList
+  /** `initials(given)`, `given` as JSON (`{ variable: value }`): only the starts that have what it says */
+  initials(given?: string | undefined | null): CtxList
   test(expr: string, state: string, ctx: Uint16Array): boolean
   /** `value(expr, state, ctx)`, as JSON */
   value(expr: string, state: string, ctx: Uint16Array): string

@@ -200,6 +200,27 @@ test('the keys load does not know survive it, and a copy of a graph is read as t
   assert.equal(typeof story.narrate(other, m, steps).result, 'string');
 });
 
+// a caller that wants a main story's starts reads them with `initials(given)`: on a flow of millions of starts, every start
+// would not fit in memory, so only those `given` fits are made
+test('initials(given) is the starts that hold what given says, in the order of initials()', () => {
+  const g = graph.load('examples/qauth-authorize');
+  const m = new model.Model(g.flow);
+  const every = m.initials();
+  assert.equal(every.length, 64);
+  assert.deepEqual(m.initials(undefined), every);
+  assert.deepEqual(m.initials({}), every);
+  const at = (name) => m.vars.indexOf(name);
+  for (const given of [{ prompt: 'consent' }, { prompt: 'none', hasSession: true }, { hasSession: false, grantCovers: true, firstPartySkip: false, fresh: false }]) {
+    const fits = every.filter((c) => Object.entries(given).every(([k, v]) => c[at(k)] === v));
+    assert.ok(fits.length > 0, JSON.stringify(given));
+    assert.deepEqual(m.initials(given), fits, JSON.stringify(given));
+  }
+  // a value no start holds, and a variable the flow does not have: no start
+  assert.deepEqual(m.initials({ prompt: 'select_account' }), []);
+  assert.deepEqual(m.initials({ prompt: 'consent', tenant: 'x' }), []);
+  assert.throws(() => m.initials(['prompt']), /not a map of variables to values/);
+});
+
 test('what the model gives has the shapes the TypeScript model gave, and keep may call the model again', () => {
   const g = graph.load('examples/notes/edit');
   const m = new model.Model(g.flow);
