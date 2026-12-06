@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## Unreleased
+## 0.22.1 (2026-12-06)
 
 This release judges nothing differently: on musl, the `delurio` binary, the one the container image holds, allocates with mimalloc, as the Node addon does since 0.20.1, where it allocated with musl's own malloc, so that `check` of a large project holds a third less memory resident; `diff` compares a domain on its own, and a flow's diff can leave its shared domain's changes to that diff; and `initials` in `@delurio/cli/model` takes a main story's `given` and makes only the starts that have what it says, and the main story (`main`) is never searched for among every start of a flow at once.
 

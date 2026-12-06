@@ -71,7 +71,7 @@ checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
 
 [[package]]
 name = "delurio"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "delurio-core",
  "delurio-page",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-core"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "fixed_decimal",
  "icu_collator",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-node"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "delurio",
  "delurio-core",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-page"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "delurio-core",
  "indexmap",
