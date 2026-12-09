@@ -260,13 +260,13 @@ mask: [secret, credential, credential]
             r#"32:7 mask: must NOT have duplicate items (items ## 1 and 2 are identical)"#,
             r#"31:13 pageErrors: must be "fail" or "report""#,
             r#"8:13 scenarios.owner.setup.0: "run" is missing (only commands run here: there is no page)"#,
-            r#"9:11 scenarios.member: "open" is missing"#,
             r#"10:41 scenarios.next.then.next: must be a list or an object"#,
             r#"13:33 events.NAVIGATE.0.click: is not allowed here (an action does one thing: give each its own item)"#,
             r#"14:7 events.NAVIGATE.1: "run" is missing (expect goes with run)"#,
             concat!(
                 r#"15:7 events.NAVIGATE.2: "goto" or "reload" or "click" or "fill" or "attach" or "key" or "waitUrl" or "#,
-                r#""waitText" or "waitResponse" or "download" or "resize" or "run" or "WebAuthn.addCredential" is missing"#
+                r#""waitText" or "waitResponse" or "download" or "resize" or "run" or "WebAuthn.addCredential" or "#,
+                r#""request" is missing"#
             ),
             r#"17:13 states.inviting: "call" is missing (fail makes the state's call fail, so it needs call)"#,
             r#"18:37 states.sent.call: "methd" is not a key here; did you mean "method"?"#,
@@ -389,6 +389,65 @@ scenarios:
             format!(
                 r#"10:79 events.PASSKEY.5.WebAuthn.addCredential.userHandle: "{long}" does not match ^(?:[A-Za-z0-9_-]{{1,86}}|.*\{{[^{{}}]+\}}.*)$"#
             ),
+        ]
+    );
+}
+
+// A flow with no screen is replayed over HTTP (SPEC.md §7): an event is a request, with one body, kept values named by
+// where they are in the answer, and no account's browser; a state's response gives what the graph says in words; and
+// a scenario opens no page
+#[test]
+fn a_request_is_one_http_request_and_a_state_s_response_its_values() {
+    let good = r#"kind: binding
+flow: demo.token
+apps: { api: "http://127.0.0.1:9" }
+data: { secrets: { dotenv: secrets.env } }
+scenarios:
+  known: { given: { client: known }, vars: { clientId: app } }
+events:
+  AUTHORIZE:
+    - request: { url: "{api}/authorize", query: { client_id: "{clientId}", n: 2 }, keep: { code: location.query.code } }
+  EXCHANGE:
+    - request: { method: POST, url: "{api}/token", form: { code: "{code}" }, headers: { accept: application/json } }
+    - { run: [node, check.mjs], expect: issued }
+  REVOKE:
+    - request: { method: POST, url: "{api}/revoke", json: { token: "{t}", all: [1, 2] }, follow: true, keep: { t: body.a.b } }
+states:
+  issued: { response: { status: 200, headers: { x-reset: "/^\\d+$/" }, body: { access_token: "/^[A-Za-z0-9_-]+$/" } } }
+  moved: { response: { status: 3xx, redirect: "{api}/ui/**" } }
+"#;
+    let bad = r#"kind: binding
+flow: demo.token
+events:
+  AUTHORIZE:
+    - request: { query: { a: b } }
+    - request: { url: "{api}/a", form: { a: b }, json: { a: b } }
+    - { request: { url: "{api}/a" }, as: owner }
+    - { request: { url: "{api}/a" }, goto: "{api}/b" }
+    - request: { url: "{api}/a", keep: { code: cookie.session, "1x": status }, follow: yes, method: "PO ST" }
+states:
+  issued: { response: { status: 200, cookies: { a: b } } }
+"#;
+    let found = findings_of("request", &[("binding.yaml", good), ("binding.bad.yaml", bad)]);
+    assert_eq!(found[0].1, Vec::<String>::new());
+    assert_eq!(
+        found[1].1,
+        [
+            r#"5:16 events.AUTHORIZE.0.request: "url" is missing"#,
+            r#"6:16 events.AUTHORIZE.1.request: must NOT be valid (a request has one body: form, json or body)"#,
+            concat!(
+                r#"7:42 events.AUTHORIZE.2.as: is not allowed here (a request goes with the walk's own cookies, not an "#,
+                "account's browser: no as)"
+            ),
+            r#"8:18 events.AUTHORIZE.3.request: is not allowed here (an action does one thing: give each its own item)"#,
+            r#"9:101 events.AUTHORIZE.4.request.method: "PO ST" does not match ^[A-Za-z]+$"#,
+            r#"9:88 events.AUTHORIZE.4.request.follow: must be true or false"#,
+            r#"9:64 events.AUTHORIZE.4.request.keep: the name "1x" is not allowed"#,
+            concat!(
+                r#"9:48 events.AUTHORIZE.4.request.keep.code: "cookie.session" does not match "#,
+                r#"^(status|location|location\.query\.[^.]+|header\.[A-Za-z0-9-]+|body(\.[^.]+)+)$"#
+            ),
+            r#"11:38 states.issued.response: "cookies" is not a key here"#,
         ]
     );
 }

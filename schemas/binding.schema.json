@@ -396,7 +396,7 @@
               },
               "open": {
                 "type": "string",
-                "description": "The address the walk starts at.",
+                "description": "The address the walk starts at; a flow with no screen, replayed over HTTP, opens none (SPEC.md §7).",
                 "examples": [
                   "{app}/team"
                 ]
@@ -560,9 +560,6 @@
                 }
               }
             },
-            "required": [
-              "open"
-            ],
             "description": "How a walk starts: where (`given`), as whom, on which page, after what setup."
           }
         },
@@ -821,6 +818,38 @@
                 "description": "Done when the walk reaches the state, before it is checked.",
                 "items": {
                   "$ref": "#/$defs/action"
+                }
+              },
+              "response": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "On a flow with no screen, replayed over HTTP: the values of the state's `response` that the graph says in words, which the answer is held to; what it leaves out is read from the graph (SPEC.md §7).",
+                "properties": {
+                  "status": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ],
+                    "description": "A number, a class such as 4xx, or a regular expression between slashes."
+                  },
+                  "redirect": {
+                    "type": "string",
+                    "description": "An address glob the answer's Location matches (* is one path segment, ** anything)."
+                  },
+                  "headers": {
+                    "type": "object",
+                    "description": "Each header's value: a text, or a regular expression between slashes.",
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    }
+                  },
+                  "body": {
+                    "description": "The body, or a map of its fields over the graph's: each a value, or a regular expression between slashes."
+                  }
                 }
               }
             },
@@ -2198,6 +2227,118 @@
             }
           ]
         },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Sends one HTTP request, with no browser, on a flow with no screen (SPEC.md §7): with the walk's own cookies, and without following a redirect unless `follow` says. Every text is a {placeholder} text.",
+          "properties": {
+            "method": {
+              "type": "string",
+              "pattern": "^[A-Za-z]+$",
+              "description": "The HTTP method: GET unless it says.",
+              "examples": [
+                "POST"
+              ]
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The whole address, its app included.",
+              "examples": [
+                "{api}/oauth/token"
+              ]
+            },
+            "query": {
+              "type": "object",
+              "description": "The query's parameters, added to the address.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "headers": {
+              "type": "object",
+              "description": "The request's headers.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "form": {
+              "type": "object",
+              "description": "The body, sent as application/x-www-form-urlencoded.",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            },
+            "json": {
+              "description": "The body, sent as JSON; every text in it is a {placeholder} text."
+            },
+            "body": {
+              "type": "string",
+              "description": "The body, a text sent as it is."
+            },
+            "follow": {
+              "type": "boolean",
+              "description": "true: the redirects are followed, and the last answer is the one held to the state's response."
+            },
+            "keep": {
+              "type": "object",
+              "description": "Values of the answer kept for the walk's later requests, each a {placeholder} of its own from then on, by name.",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][\\w-]*$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^(status|location|location\\.query\\.[^.]+|header\\.[A-Za-z0-9-]+|body(\\.[^.]+)+)$",
+                "description": "status, location, location.query.<name>, header.<name> or body.<path>",
+                "examples": [
+                  "location.query.code"
+                ]
+              }
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "allOf": [
+            {
+              "$comment": "a request has one body: form, json or body",
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "form",
+                      "json"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "form",
+                      "body"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "json",
+                      "body"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
         "expect": {
           "type": [
             "string",
@@ -2214,7 +2355,7 @@
           "description": "On a click, a fill or an attach: one the app may not ask for, such as a notice shown on some visits only. Once the page is still, its element is looked for once: where it is not there, the action is passed over, and the step's report says so. Proposed on 23 Nov 2026."
         }
       },
-      "description": "One thing the replay does: one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run and WebAuthn.addCredential, which may carry `as`; a click, a fill or an attach may be optional.",
+      "description": "One thing the replay does: one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run, WebAuthn.addCredential and request, which may carry `as` (a request may not); a click, a fill or an attach may be optional.",
       "anyOf": [
         {
           "required": [
@@ -2280,9 +2421,14 @@
           "required": [
             "WebAuthn.addCredential"
           ]
+        },
+        {
+          "required": [
+            "request"
+          ]
         }
       ],
-      "$comment": "an action is one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run, WebAuthn.addCredential",
+      "$comment": "an action is one of goto, reload, click, fill, attach, key, waitUrl, waitText, waitResponse, download, resize, run, WebAuthn.addCredential, request",
       "allOf": [
         {
           "$comment": "an action does one thing: give each its own item",
@@ -2304,7 +2450,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2327,7 +2474,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2349,7 +2497,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2370,7 +2519,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2390,7 +2540,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2409,7 +2560,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2427,7 +2579,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2444,7 +2597,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2460,7 +2614,8 @@
               "download": false,
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2475,7 +2630,8 @@
             "properties": {
               "resize": false,
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2489,7 +2645,8 @@
           "then": {
             "properties": {
               "run": false,
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
             }
           }
         },
@@ -2502,7 +2659,21 @@
           },
           "then": {
             "properties": {
-              "WebAuthn.addCredential": false
+              "WebAuthn.addCredential": false,
+              "request": false
+            }
+          }
+        },
+        {
+          "$comment": "an action does one thing: give each its own item",
+          "if": {
+            "required": [
+              "WebAuthn.addCredential"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request": false
             }
           }
         },
@@ -2544,6 +2715,19 @@
                 ]
               }
             ]
+          }
+        },
+        {
+          "$comment": "a request goes with the walk's own cookies, not an account's browser: no as",
+          "if": {
+            "required": [
+              "request"
+            ]
+          },
+          "then": {
+            "properties": {
+              "as": false
+            }
           }
         }
       ]
