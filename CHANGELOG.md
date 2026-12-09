@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.23.0 (unreleased)
+## 0.23.0 (2026-12-09)
 
 This release adds coverage (SPEC.md §7, Coverage; #4): a report of what passing walks reached, and `delurio coverage`, which fails on a state or a transition of a flow that no report reaches. `cover` covers states and transitions together, caps how long a path may be, and says why what it cannot cover cannot be covered. It also lets a binding replay a flow with no screen over HTTP, with no browser (SPEC.md §7, A flow with no screen is replayed over HTTP): the binding schema takes a `request` action and a state's `response`, and a scenario no longer needs `open`. A new command, a new mode, and a binding `check` refused before that can pass now, so it bumps the minor; `check` judges every graph as before.
 
