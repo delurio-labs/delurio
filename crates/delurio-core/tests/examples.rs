@@ -100,11 +100,19 @@ fn paths_cover_every_reachable_state_and_transition() {
         let ex = explore(&m, None, None).unwrap();
         let states: HashSet<String> = (0..ex.len()).map(|i| ex.state(i).to_string()).collect();
         let transitions: HashSet<String> = ex.taken.iter().map(|t| t.to_string()).collect();
-        for (by, want) in [(By::States, states), (By::Transitions, transitions)] {
+        let both: HashSet<String> = states.union(&transitions).cloned().collect();
+        for (by, want) in [(By::States, states), (By::Transitions, transitions), (By::All, both)] {
             let c = cover(&m, by, None, None).unwrap();
             assert_eq!(cover(&m, by, None, None).unwrap(), c, "{dir} {by:?}: the same paths in every run");
-            let passed: HashSet<&String> =
-                c.paths.iter().flat_map(|p| if by == By::States { &p.states } else { &p.transitions }).collect();
+            let passed: HashSet<&String> = c
+                .paths
+                .iter()
+                .flat_map(|p| match by {
+                    By::States => p.states.iter().collect::<Vec<_>>(),
+                    By::Transitions => p.transitions.iter().collect(),
+                    By::All => p.states.iter().chain(&p.transitions).collect(),
+                })
+                .collect();
             for x in &want {
                 assert!(passed.contains(x), "{dir} {by:?}: {x} is on no path");
             }

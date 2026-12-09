@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use delurio_core::error::Error as CoreError;
 use delurio_core::model::{
-    By, Config, Ctx, Exploration, Model, Scalar, Step, check_assertions, cover, explore, final_paths, path_to,
+    By, Config, Ctx, Exploration, Model, Scalar, Step, check_assertions, cover_capped, explore, final_paths, path_to,
     transitions_of,
 };
 use napi::bindgen_prelude::*;
@@ -333,7 +333,7 @@ pub fn explore_flow(
     ok(ex).map(|ex| NativeExploration::held(&env, ex))
 }
 
-/// `cover(m, by, from, keep)`, as JSON
+/// `cover(m, by, from, keep, { maxSteps })`, as JSON
 #[napi(js_name = "cover")]
 pub fn cover_flow(
     env: Env,
@@ -342,15 +342,19 @@ pub fn cover_flow(
     from: Option<Uint16Array>,
     count: Option<u32>,
     keep: Option<Function<KeepArgs, u32>>,
+    max_steps: Option<u32>,
 ) -> Result<String> {
-    let by = if by == "states" { By::States } else { By::Transitions };
+    let Some(by) = By::parse(&by) else {
+        return Err(napi::Error::from_reason(format!("cover: by is states, transitions or all, not {by}")));
+    };
     let from = starts_of(&m.m, from, count);
+    let cap = max_steps.map(|n| n as usize);
     let c = match &keep {
         Some(k) => {
             let f = keeper(&env, k);
-            cover(&m.m, by, from, Some(&f))
+            cover_capped(&m.m, by, from, Some(&f), cap)
         }
-        None => cover(&m.m, by, from, None),
+        None => cover_capped(&m.m, by, from, None, cap),
     };
     json(&ok(c)?)
 }

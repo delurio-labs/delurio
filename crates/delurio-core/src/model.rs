@@ -2204,14 +2204,40 @@ pub struct CoverPath {
 pub enum By {
     States,
     Transitions,
+    /// every state and every transition, together
+    All,
+}
+
+impl By {
+    /// `states`, `transitions` or `all`
+    pub fn parse(text: &str) -> Option<By> {
+        match text {
+            "states" => Some(By::States),
+            "transitions" => Some(By::Transitions),
+            "all" => Some(By::All),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Cover {
     pub by: By,
     pub paths: Vec<CoverPath>,
-    /// the states (or transitions) of the flow that no reachable situation passes (or takes)
+    /// the states (or transitions, or both) of the flow that no path passes (or takes): no reachable situation does, or
+    /// the way to it is longer than the cap
     pub unreached: Vec<String>,
+    /// why each of `unreached` is, in its order
+    #[serde(serialize_with = "strings")]
+    pub why: IndexMap<String, String>,
+}
+
+fn strings<S: Serializer>(o: &IndexMap<String, String>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    let mut map = s.serialize_map(Some(o.len()))?;
+    for (k, v) in o {
+        map.serialize_entry(k, v)?;
+    }
+    map.end()
 }
 
 // every transition of the flow, named as a Step's `taken` names it
@@ -2247,12 +2273,25 @@ fn hash(text: &str) -> String {
     format!("{n:014x}")
 }
 
-/// Event paths that together pass every reachable state (`states`) or take every reachable transition (`transitions`)
-/// of the flow (#4), from the same starts and through the same steps as `explore(m, from, keep)`. Each is a shortest
-/// way to the state or transition it is first kept for, so it repeats a state only on the way to something not yet
-/// covered. The longest are kept first and a path that covers nothing new is left out: a small set, never every path.
-/// The same flow gives the same paths, in the same order, with the same ids.
+/// Event paths that together pass every reachable state (`states`), take every reachable transition (`transitions`), or
+/// both (`all`) of the flow (#4), from the same starts and through the same steps as `explore(m, from, keep)`. Each is a
+/// shortest way to the state or transition it is first kept for, so it repeats a state only on the way to something
+/// not yet covered. The longest are kept first and a path that covers nothing new is left out: a small set, never every
+/// path. The same flow gives the same paths, in the same order, with the same ids. What no path covers is `unreached`,
+/// each with why (`why`).
 pub fn cover(m: &Model, by: By, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) -> Result<Cover> {
+    cover_capped(m, by, from, keep, None)
+}
+
+/// `cover`, with no path longer than `max_steps` steps: a state or transition whose shortest way is longer is left
+/// unreached, and its why says how long that way is
+pub fn cover_capped(
+    m: &Model,
+    by: By,
+    from: Option<Vec<Ctx>>,
+    keep: Option<Keep<'_>>,
+    max_steps: Option<usize>,
+) -> Result<Cover> {
     let ex = explore(m, from, keep)?;
     let steps_of = |c: &Config| -> Result<Vec<Step>> {
         let mut s = m.steps(&c.state, &c.ctx)?;
@@ -2295,10 +2334,11 @@ pub fn cover(m: &Model, by: By, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) 
         at: usize,
         /// for a transition: the step taken from there
         last: Option<Step>,
+        /// the states it passes: one more than the steps it takes
         depth: usize,
     }
     let mut candidates: Vec<Candidate> = Vec::new();
-    if by == By::States {
+    if by != By::Transitions {
         let mut first: IndexMap<u32, usize> = IndexMap::new();
         for i in 0..ex.len() {
             first.entry(ex.state_at(i)).or_insert(i);
@@ -2306,7 +2346,8 @@ pub fn cover(m: &Model, by: By, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) 
         for &i in first.values() {
             candidates.push(Candidate { at: i, last: None, depth: chain(i).len() });
         }
-    } else {
+    }
+    if by != By::States {
         // the first situation, in exploration order, at which each transition is taken: the end of a shortest way to it
         let mut seen: HashSet<Rc<str>> = HashSet::new();
         let mut i = 0;
@@ -2324,6 +2365,21 @@ pub fn cover(m: &Model, by: By, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) 
         }
     }
     let order = |c: &Candidate| -> usize { c.at * 2 + usize::from(c.last.is_some()) };
+    // what each candidate is the shortest way to: a way longer than the cap is no path, and what it leads to is unreached
+    let mut too_long: HashMap<String, usize> = HashMap::new();
+    if let Some(cap) = max_steps {
+        candidates.retain(|c| {
+            if c.depth - 1 <= cap {
+                return true;
+            }
+            let key = match &c.last {
+                Some(s) => s.taken.to_string(),
+                None => ex.state(c.at).to_string(),
+            };
+            too_long.insert(key, c.depth - 1);
+            false
+        });
+    }
     let mut sorted: Vec<&Candidate> = candidates.iter().collect();
     sorted.sort_by(|a, b| b.depth.cmp(&a.depth).then(order(a).cmp(&order(b))));
     let mut covered: HashSet<String> = HashSet::new();
@@ -2341,7 +2397,18 @@ pub fn cover(m: &Model, by: By, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) 
             }
         }
         let mut covers: Vec<String> = Vec::new();
-        for x in if by == By::States { &states } else { &transitions } {
+        // in the order the path passes them: a state, the transition out of it, the next state
+        let keys: Vec<&String> = match by {
+            By::States => states.iter().collect(),
+            By::Transitions => transitions.iter().collect(),
+            By::All => states
+                .iter()
+                .zip(transitions.iter().map(Some).chain([None]))
+                .flat_map(|(s, t)| [Some(s), t])
+                .flatten()
+                .collect(),
+        };
+        for x in keys {
             if !covered.contains(x) && !covers.contains(x) {
                 covers.push(x.clone());
             }
@@ -2359,15 +2426,105 @@ pub fn cover(m: &Model, by: By, from: Option<Vec<Ctx>>, keep: Option<Keep<'_>>) 
         paths.push((CoverPath { id, start, events, states, transitions, covers }, order(c)));
     }
     paths.sort_by_key(|(_, o)| *o);
-    let all = if by == By::States {
-        m.flow().state_names().into_iter().map(str::to_string).collect()
+    let mut all: Vec<String> = Vec::new();
+    if by != By::Transitions {
+        all.extend(m.flow().state_names().into_iter().map(str::to_string));
+    }
+    if by != By::States {
+        all.extend(transitions_of(m.flow()));
+    }
+    let unreached: Vec<String> = all.into_iter().filter(|x| !covered.contains(x)).collect();
+    let mut why = IndexMap::new();
+    for x in &unreached {
+        let because = match too_long.get(x) {
+            Some(n) => format!("its shortest way takes {n} steps, more than the cap of {}", max_steps.unwrap_or(0)),
+            None if by == By::States || (by == By::All && !x.contains('|')) => unreached_state(m, x),
+            None => untaken(m, &ex, x)?,
+        };
+        why.insert(x.clone(), because);
+    }
+    Ok(Cover { by, paths: paths.into_iter().map(|(p, _)| p).collect(), unreached, why })
+}
+
+/// why no situation is in a state: no transition leads to it, or those that do are never taken
+fn unreached_state(m: &Model, state: &str) -> String {
+    let into: Vec<String> = m
+        .ways
+        .iter()
+        .flat_map(|w| w.groups.iter().flatten())
+        .filter(|w| &*w.target == state)
+        .map(|w| w.taken.to_string())
+        .collect();
+    if into.is_empty() {
+        "no transition leads to it".into()
     } else {
-        transitions_of(m.flow())
+        format!("the transitions that lead to it ({}) are never taken", into.join(", "))
+    }
+}
+
+/// Why no situation the walk reached takes a transition (`<state>|<event or always>|<alternative>`): its state is
+/// reached by none; its guard holds in none of those in its state; wherever it holds, an alternative before it holds
+/// too and is taken; or the walk may not take it (`keep`).
+fn untaken(m: &Model, ex: &Exploration, key: &str) -> Result<String> {
+    let mut parts = key.rsplitn(3, '|');
+    let (Some(_), Some(event), Some(state)) = (parts.next(), parts.next(), parts.next()) else {
+        return Ok("it is no transition of the flow".into());
     };
-    Ok(Cover {
-        by,
-        paths: paths.into_iter().map(|(p, _)| p).collect(),
-        unreached: all.into_iter().filter(|x| !covered.contains(x)).collect(),
+    if !ex.at_state.contains_key(state) {
+        return Ok(format!("it leaves {state}, which no situation reaches"));
+    }
+    let event = if event == "always" { None } else { Some(event) };
+    let Some(group) = m
+        .ways
+        .get(m.state_index(state) as usize)
+        .and_then(|w| w.groups.iter().find(|g| g.first().is_some_and(|w| w.event.as_deref() == event)))
+    else {
+        return Ok("it is no transition of the flow".into());
+    };
+    let Some(way) = group.iter().find(|w| w.taken.as_ref() == key) else {
+        return Ok("it is no transition of the flow".into());
+    };
+    let mut holds = false;
+    let mut before: Vec<&Way> = Vec::new();
+    for i in 0..ex.len() {
+        if ex.state(i) != state {
+            continue;
+        }
+        let ctx = ex.ctx(i);
+        if !m.passes(way, state, &ctx)? {
+            continue;
+        }
+        holds = true;
+        for w in group.iter().take_while(|w| w.alt < way.alt) {
+            if m.passes(w, state, &ctx)? {
+                if !before.iter().any(|b| b.alt == w.alt) {
+                    before.push(w);
+                }
+                break;
+            }
+        }
+    }
+    let rule = if event.is_none() { "rule" } else { "alternative" };
+    before.sort_by_key(|w| w.alt);
+    let before: Vec<&str> = before.iter().map(|w| &*w.taken).collect();
+    Ok(match (holds, before.as_slice()) {
+        (false, _) => {
+            let guard = way.guard.as_ref().map_or(String::new(), |g| {
+                format!(" ({})", g.src.as_str().map_or_else(|| js::stringify(&g.src), str::to_string))
+            });
+            format!("its guard{guard} holds in no situation that reaches {state}")
+        }
+        (true, []) => format!("the walk may not take it from {state}"),
+        (true, [one]) => {
+            format!("wherever its guard holds in {state}, the {rule} before it ({one}) holds too and is taken")
+        }
+        (true, many) => {
+            let a = if event.is_none() { "a" } else { "an" };
+            format!(
+                "wherever its guard holds in {state}, {a} {rule} before it ({}) holds too and is taken",
+                many.join(", ")
+            )
+        }
     })
 }
 
