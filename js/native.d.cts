@@ -105,8 +105,8 @@ export interface ConfigsOut {
   ctx: Uint16Array
 }
 
-/** `cover(m, by, from, keep)`, as JSON */
-export declare function cover(m: NativeModel, by: string, from?: Uint16Array | undefined | null, count?: number | undefined | null, keep?: ((arg: KeepArgs) => number) | undefined | null): string
+/** `cover(m, by, from, keep, { maxSteps })`, as JSON */
+export declare function cover(m: NativeModel, by: string, from?: Uint16Array | undefined | null, count?: number | undefined | null, keep?: ((arg: KeepArgs) => number) | undefined | null, maxSteps?: number | undefined | null): string
 
 /** contexts, one after the other */
 export interface CtxList {

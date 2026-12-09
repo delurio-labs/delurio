@@ -96,16 +96,22 @@ export interface CoverPath {
     covers: string[];
 }
 export interface Cover {
-    by: 'states' | 'transitions';
+    by: 'states' | 'transitions' | 'all';
     paths: CoverPath[];
     unreached: string[];
+    /** why each of `unreached` is: no situation reaches it, its guard never holds, an alternative before it is taken, or its way is longer than `maxSteps` */
+    why: Record<string, string>;
+}
+export interface CoverOptions {
+    /** no path takes more steps: what only a longer way reaches is unreached */
+    maxSteps?: number;
 }
 export declare function transitionsOf(flow: Flow): string[];
 /**
- * Event paths that together pass every reachable state (`states`) or take every reachable transition (`transitions`)
- * of the flow (#4), from the same starts and through the same steps as `explore(m, from, keep)`. Each is a shortest
- * way to the state or transition it is first kept for, so it repeats a state only on the way to something not yet
- * covered. The longest are kept first and a path that covers nothing new is left out: a small set, never every path.
- * The same flow gives the same paths, in the same order, with the same ids.
+ * Event paths that together pass every reachable state (`states`), take every reachable transition (`transitions`),
+ * or both (`all`) of the flow (#4), from the same starts and through the same steps as `explore(m, from, keep)`. Each
+ * is a shortest way to the state or transition it is first kept for, so it repeats a state only on the way to
+ * something not yet covered. The longest are kept first and a path that covers nothing new is left out: a small set,
+ * never every path. The same flow gives the same paths, in the same order, with the same ids.
  */
-export declare function cover(m: Model, by: 'states' | 'transitions', from?: Scalar[][], keep?: (at: Config, s: Step) => boolean): Cover;
+export declare function cover(m: Model, by: 'states' | 'transitions' | 'all', from?: Scalar[][], keep?: (at: Config, s: Step) => boolean, options?: CoverOptions): Cover;

@@ -128,12 +128,14 @@ export function transitionsOf(flow) {
 }
 
 /**
- * Event paths that together pass every reachable state (`states`) or take every reachable transition (`transitions`)
- * of the flow (#4), from the same starts and through the same steps as `explore(m, from, keep)`.
+ * Event paths that together pass every reachable state (`states`), take every reachable transition (`transitions`), or
+ * both (`all`) of the flow (#4), from the same starts and through the same steps as `explore(m, from, keep)`; with
+ * `maxSteps`, no path is longer.
  */
-export function cover(m, by, from, keep) {
+export function cover(m, by, from, keep, options) {
   const t = new Trap();
   const [codes, count] = starts(m, from);
-  return JSON.parse(call(t, () => native.cover(nativeModel(m), String(by), codes, count, keep === undefined || keep === null ? undefined : t.keeper(keep, m))));
+  const maxSteps = options?.maxSteps;
+  return JSON.parse(call(t, () => native.cover(nativeModel(m), String(by), codes, count, keep === undefined || keep === null ? undefined : t.keeper(keep, m), maxSteps === undefined || maxSteps === null ? undefined : maxSteps)));
 }
 
