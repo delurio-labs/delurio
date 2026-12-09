@@ -2,6 +2,15 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+This release lets a binding replay a flow with no screen over HTTP, with no browser (SPEC.md §7, A flow with no screen is replayed over HTTP): the binding schema takes a `request` action and a state's `response`, and a scenario no longer needs `open`. A binding `check` refused before can pass now, so it bumps the minor.
+
+- `request: { method, url, query, headers, form, json, body, follow, keep }` is an action of its own, for the events, the states' `before` and the effects of a flow with no screen. It sends one request with the walk's own cookies, follows a redirect only where `follow: true` says, so that a redirect is a state the walk sees, and `keep` names values of the answer (`status`, `location`, `location.query.<name>`, `header.<name>`, `body.<path>`) that the walk's later requests fill in as `{placeholders}`. The schema holds a request to one body (`form`, `json` or `body`), to no `as`, and to one verb, as every action.
+- `states.<state>.response: { status, redirect, headers, body }` gives the values of the state's `response` that the graph says in words, each a value or a regular expression between slashes, and `redirect` an address glob. What it leaves out is read from the graph.
+- A scenario's `open` is no longer required by the schema: a flow with no screen opens no page. A replay of a flow with screens still refuses a scenario without it, when it loads the binding.
+- The replay over HTTP holds each state's `response` to the answer of the walk's last request: its status, its code where the standards put it (the body's `error`, `code` or problem `type`, a redirect's `error`, `WWW-Authenticate`'s `error`), its `Location`, its headers, and its JSON body field by field, where a field the graph does not declare fails. A request that writes is sent only where the replay is told the app may take it. delurio's own engine replays so.
+
 ## 0.22.1 (2026-12-06)
 
 This release judges nothing differently: on musl, the `delurio` binary, the one the container image holds, allocates with mimalloc, as the Node addon does since 0.20.1, where it allocated with musl's own malloc, so that `check` of a large project holds a third less memory resident; `diff` compares a domain on its own, and a flow's diff can leave its shared domain's changes to that diff; and `initials` in `@delurio/cli/model` takes a main story's `given` and makes only the starts that have what it says, and the main story (`main`) is never searched for among every start of a flow at once.
