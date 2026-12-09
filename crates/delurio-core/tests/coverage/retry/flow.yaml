@@ -1,0 +1,58 @@
+# A flow with branches and a retry loop, for the paths that cover every state and transition (#4): a person asks for
+# a code by email or by text message, may ask for it again, and may enter a wrong one twice before the third try ends
+# the sign-in.
+schema: delurio-graph/0
+kind: flow
+id: fixture.retry
+status: proposed
+title: Sign in with a code
+summary: A person asks for a code by email or by text message, enters it, and may try again twice.
+
+context:
+  channel:
+    values: [none, email, sms]
+    initial: none
+    say: { none: "", email: "the code goes by email", sms: "the code goes by text message" }
+  tries:
+    values: [first, second, last]
+    initial: first
+    say: { first: "", second: "the person tries a second time", last: "the person tries a last time" }
+  right:
+    values: [false, true]
+    initial: false
+    say: { "true": "the code entered is right", "false": "the code entered is wrong" }
+
+effects:
+  byEmail: { set: { channel: email } }
+  bySms: { set: { channel: sms } }
+  guess: { havoc: [right] }
+  secondTry: { set: { tries: second } }
+  lastTry: { set: { tries: last } }
+
+initial: choosing
+states:
+  choosing:
+    title: Choose how the code comes
+    on:
+      EMAIL: { target: sending, effect: [byEmail], say: "the person picks email" }
+      SMS: { target: sending, effect: [bySms], say: "the person picks a text message" }
+  sending:
+    title: Send the code
+    on:
+      SENT: { target: entering, say: "the code is sent" }
+      FAILED: { target: choosing, say: "the code could not be sent, and the person picks again" }
+  entering:
+    title: Enter the code
+    on:
+      SUBMIT: { target: checking, effect: [guess], say: "the person enters a code" }
+      RESEND: { target: sending, say: "the person asks for the code again" }
+      BACK: { target: choosing, say: "the person picks another way" }
+  checking:
+    title: Check the code
+    always:
+      - { target: signed_in, guard: right, say: "the code is right" }
+      - { target: entering, guard: "tries == 'first'", effect: [secondTry], say: "the code is wrong, and a second try is left" }
+      - { target: entering, guard: "tries == 'second'", effect: [lastTry], say: "the code is wrong, and a last try is left" }
+      - { target: locked_out, say: "the code is wrong a third time" }
+  signed_in: { type: final, title: Signed in }
+  locked_out: { type: final, title: Locked out }

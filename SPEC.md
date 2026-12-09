@@ -133,7 +133,7 @@ Each assertion is `never: <expression>`: it holds when no reachable configuratio
 
 `check` gives an error (`state-unreachable`) for a state that no reachable configuration is in: no transition leads to it, or those that do are never taken from a start. It gives one (`state-no-way-out`) for a state that is not an exit (`type: final`) and has no `on`, `always` or `invoke`, so that a flow that reaches it stops there without ending. Both are given at the state and fail `--strict`; the page marks an unreachable state too. Transitions that no situation takes are shown on the page and fail nothing yet; that is [#2](https://github.com/delurio-labs/delurio/issues/2).
 
-`cover` in `@delurio/cli/model` gives event paths that together pass every reachable state, or take every reachable transition, from the same starts the checker explores (or the ones a replay is bound to). Each path is a shortest way to the state or transition it is kept for, so it repeats a state only on the way to something not yet covered; the longest are kept first, and a path that covers nothing new is left out. Each has an id, a hash of its start and its transitions, and lists what it covers, and the result lists what no situation reaches. The same flow gives the same paths in the same order. A replay walks them (`--cover`, §7). Why a transition cannot be reached, a coverage report of the walks, and the command that fails on what they did not reach are [#4](https://github.com/delurio-labs/delurio/issues/4).
+`cover` in `@delurio/cli/model` gives event paths that together pass every reachable state (`states`), take every reachable transition (`transitions`), or both (`all`), from the same starts the checker explores (or the ones a replay is bound to). Each path is a shortest way to the state or transition it is kept for, so it repeats a state only on the way to something not yet covered, as a retry loop is walked only as many times as a transition further on needs; the longest are kept first, and a path that covers nothing new is left out: a small set, never every path. Each has an id, a hash of its start and its transitions, and lists what it covers, states and transitions in the order the path passes them. The same flow gives the same paths in the same order. With `maxSteps`, no path takes more steps: a state or a transition whose shortest way is longer is left out. The result lists what no path covers (`unreached`), each with why (`why`): a state no transition leads to, or whose transitions in are never taken; a transition that leaves a state no situation reaches; one whose guard holds in no situation that reaches its state, such as a guard two conditions that exclude each other make false; one that the alternatives (or the rules) before it take wherever its guard holds; one the walk may not take (a replay's steps it cannot drive); and one whose shortest way is longer than `maxSteps`. A replay walks the paths (`--cover`, §7), and what its walks reached is a coverage report, which `delurio coverage` holds to the flow (§7, Coverage).
 
 ### Several flows
 
@@ -534,6 +534,34 @@ A tutorial planned from the graph, such as the video tool's tutorials that toget
 A video is an MP4 file. Its captions are WebVTT (`tutorial.vtt`, what an HTML `<track>` plays, with `tutorial.srt` beside it), and its chapters a WebVTT chapters track (`chapters.vtt`). Every video delurio publishes is marked as AI-made in three ways, none of which can be turned off: a first card that says the whole video is made with AI, an imperceptible watermark in the sound and the picture, and signed, time-stamped provenance metadata (C2PA). The watermark and the metadata are the machine-readable marking that Art. 50(2) of the EU AI Act asks of a system that generates synthetic audio and video, and the Commission's Code of Practice of 10 June 2026 describes. The disclosure is there because every voice is made from real people's recordings and may resemble one of them, which Art. 50(4) treats as a deep fake to disclose; a catalogue voice is no different from a cloned one in that, and delurio cannot tell which listener would recognise which voice (Taha, 24 Oct 2026: "Klon olmayan sesler de gerçek insan sesinden"). It opens the video, since Art. 50(5) asks for it at the latest at the first exposure, and no label is burnt into the picture after it (Taha, 25 Oct 2026: "en başta 'videonun tamamı' diye belirtip yazsak yetmez mi"); a clip cut from the middle loses the card but keeps the watermark and the metadata. A video's maker may draw its own mark in a corner of the picture, for the whole video. That mark is not the AI label, and neither is a draft's stamp (below): the first card is the disclosure, and nothing but that mark and the stamp is burnt into the picture. A lawyer is to confirm this reading. delurio's video tool adds both to every video it makes; the certificate that signs the metadata is not on the C2PA trust list yet.
 
 A **draft** is a review copy of a video, made for the person who asked for it, and it is never published: no player, page or embed plays it. It keeps the first card and the watermark in the sound, and leaves out only the watermark in the picture. In its place a visible stamp on every frame shows the maker's mark, the word for draft in the video's language, the time of the frame in the video and the draft's id, and its signed metadata assert that it is a draft. A video published once its draft is approved carries all three marks, as every published video does, and no stamp.
+
+### Coverage
+
+A **coverage report** says, of each flow, the states and the transitions that passing walks reached: walks of a replay, or the project's own tests that drive the app and write what they passed. It is JSON, and has nothing else:
+
+```json
+{
+  "schema": "delurio-coverage/0",
+  "flows": {
+    "example.signIn": {
+      "states": ["choosing", "sending", "entering"],
+      "transitions": ["choosing|EMAIL|0", "sending|SENT|0"]
+    }
+  }
+}
+```
+
+A flow is named by its `id`; a transition as `cover` names it, `<state>|<event or always>|<alternative>`, the alternative's place in its list from 0. A replay writes one, `coverage.json` beside its report, of the walks that passed: a walk that failed reached nothing, not even the states it passed before the step that failed.
+
+`delurio coverage <flow dir | graphs dir>... --report <file>...` reads one or more reports together and holds each flow under the folders to them: every state that a situation of the flow is in, and every transition one takes, from every start, as `check` walks it (§2), must be in a report. It prints, per flow, how many states and transitions were reached of how many, and names each one that was not. A flow that no report names reached nothing. What only missing needs are drawn as is left out (§13), as a replay takes no step into it, and so is what only a step into it leads to; the command lists those states as planned. A name a report gives that the flow does not have, as a report of another revision of it has, is said in a note and counts for nothing.
+
+| Exit | Meaning |
+|---|---|
+| 0 | the reports reach every state and transition of every flow |
+| 1 | a report is missing, is not JSON, has another `schema`, or has a key, a list or a name other than these; a folder holds no flow, or a flow does not load: never a pass |
+| 2 | a state or a transition of a flow is in no report; each is named |
+
+Decided on 9 Dec 2026 ([#4](https://github.com/delurio-labs/delurio/issues/4)), for a project's CI to fail on a state or a transition that no test reaches.
 
 ## 8. Kit (`kind: kit`)
 

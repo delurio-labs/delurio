@@ -9,6 +9,7 @@ pub mod anchors;
 pub mod changes;
 pub mod check;
 pub mod compare;
+pub mod coverage;
 pub mod diff;
 pub mod diff_flow;
 pub mod diff_nav;

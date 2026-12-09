@@ -178,6 +178,23 @@ touching no graph: docs/notes.md
 
 A graph is touched by its own files, by a `source:` anchor on a line the change touches (or on a file it touches, where the anchor names the whole file), by an action of its domain that it invokes, by its bindings and the files they use, and by a catalog or a kit it shares with other graphs. What cannot be known, such as a base with no merge base or a graph file that does not load, touches every graph and says so (SPEC.md §9). Without `--head <ref>` the change runs to the working tree; `--graphs <dir>` names the graphs folder (default `graphs`), `--repo <dir>` the checkout, and `--json` writes the answer for machines.
 
+## What the tests reached
+
+```sh
+npx @delurio/cli coverage graphs --report replay/coverage.json
+```
+
+This fails when a state or a transition of a flow is reached by no walk: a CI gate for "no state and no transition without a test". A coverage report says, per flow, the states and the transitions that passing walks reached (SPEC.md §7, Coverage); a replay writes one, and a project's own tests can write one too. Several reports are read together (`--report` again). On a sign-in by code whose tests never let the code be wrong three times:
+
+```
+fixture.retry: 5 of 6 states, 10 of 11 transitions reached
+  not reached: state locked_out
+  not reached: transition checking|always|3
+2 states or transitions of 1 flow not reached by any walk
+```
+
+It exits 2 there, 0 when everything is reached, and 1 when a report is missing or is not one. Walks that reach everything come from `cover(m, 'all')` in `@delurio/cli/model`: a few short paths that together pass every state and take every transition, each listing what it covers, with why for anything no path can reach.
+
 ## As a library
 
 A tool built on the format can use the same loader and checker the CLI uses, from Node:

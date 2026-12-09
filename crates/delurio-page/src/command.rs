@@ -14,6 +14,7 @@ use std::sync::mpsc;
 use delurio_core::affected::AFFECTED_USAGE;
 use delurio_core::changes::{check_changes, flow_domain};
 use delurio_core::check::{CHECK_USAGE, count, graph_dirs};
+use delurio_core::coverage::COVERAGE_USAGE;
 use delurio_core::diff::DIFF_USAGE;
 use delurio_core::error::Error;
 use delurio_core::graph::Graph;
@@ -46,7 +47,7 @@ pub const PAGE_USAGE: &str = "  delurio page <graph dir | graphs folder> [--out 
 
 /// the usage of the whole command line, as cli.ts writes it
 pub fn usage() -> String {
-    ["usage:", CHECK_USAGE, PAGE_USAGE, DIFF_USAGE, AFFECTED_USAGE].join("\n")
+    ["usage:", CHECK_USAGE, PAGE_USAGE, DIFF_USAGE, AFFECTED_USAGE, COVERAGE_USAGE].join("\n")
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
