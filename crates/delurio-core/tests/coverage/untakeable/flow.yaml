@@ -1,0 +1,28 @@
+# A flow whose transitions no situation takes, each for another reason (#4): a guard that two conditions make false,
+# an alternative the ones before it always take first, and a state only those lead to.
+schema: delurio-graph/0
+kind: flow
+id: fixture.untakeable
+status: proposed
+title: Pick a plan
+summary: A person picks a plan; some ways of the graph can never be taken.
+
+context:
+  plan:
+    values: [free, paid]
+    initial: any
+    say: { free: "the plan is free", paid: "the plan is paid" }
+
+initial: picking
+states:
+  picking:
+    title: Pick a plan
+    on:
+      GO:
+        - { target: paid, guard: "plan == 'paid'", say: "the paid plan" }
+        - { target: free, say: "the free plan" }
+        - { target: never, say: "a plan the ones before always take" }
+      BOTH: { target: never, guard: "plan == 'paid' and plan == 'free'", say: "a plan both free and paid" }
+  paid: { type: final, title: Paid }
+  free: { type: final, title: Free }
+  never: { type: final, title: Never }

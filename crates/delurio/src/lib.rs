@@ -5,6 +5,7 @@ pub mod affected;
 
 use affected::affected_main;
 use delurio_core::check::check_main;
+use delurio_core::coverage::coverage_main;
 use delurio_core::diff::diff_main;
 use delurio_page::command::{page_main, usage};
 
@@ -14,6 +15,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("check") => check_main(&args[1..]),
         Some("diff") => diff_main(&args[1..]),
         Some("affected") => affected_main(&args[1..]),
+        Some("coverage") => coverage_main(&args[1..]),
         Some("page") => page_main(&args[1..]),
         _ => {
             eprintln!("{}", usage());
