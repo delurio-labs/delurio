@@ -69,7 +69,7 @@ fn each_dialog_gives_the_focus_to_its_own_node_where_its_opener_is_gone() {
     // Resend keeps its row and its button: no alert is drawn, and the graph says nothing, so the focus stays; a failed
     // step's alert has it (focus.listing, the first of its list drawn)
     let resend = |gone: &[&str]| at("resending", Some("invitationResend"), gone);
-    assert_eq!(resend(&["goneAlert", "limitAlert"]), None);
+    assert_eq!(resend(&["goneAlert", "limitAlert", "unreadAlert"]), None);
     assert_eq!(resend(&["limitAlert"]), said("goneAlert"));
     assert_eq!(resend(&["goneAlert"]), said("limitAlert"));
     // Send again on an invitation that ran out moves its row away: its own whenGone, the note that says so, or the
@@ -89,7 +89,7 @@ fn each_dialog_gives_the_focus_to_its_own_node_where_its_opener_is_gone() {
         Some((FocusBy::Focus, "member".to_string(), Some("moreMembers".to_string()), Some("firstAdded".to_string())));
     assert_eq!(more(&[]), first);
     assert_eq!(more(&["moreMembers"]), first);
-    assert_eq!(more(&["member", "goneAlert", "limitAlert"]), None);
+    assert_eq!(more(&["member", "goneAlert", "limitAlert", "unreadAlert"]), None);
 }
 
 // "Paths cover every reachable state and every transition, the same in every run"

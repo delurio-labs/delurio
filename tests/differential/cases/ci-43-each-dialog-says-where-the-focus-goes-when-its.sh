@@ -14,7 +14,7 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 2
-grep -F 'gone/ui.yaml:256:75: error: whenGone gives the focus of removeDialog to removeTitle where the node its returnsFocus names is gone, but no state removeDialog closes into shows it (listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:263:75: error: whenGone gives the focus of removeDialog to removeTitle where the node its returnsFocus names is gone, but no state removeDialog closes into shows it (listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
 test "$(grep -c 'focus-not-shown' "$TMPDIR_CASE/gone.txt")" -eq 1
 
 # a returnsFocus to a node no state the dialog closes into shows is held only where none of them shows a node of the
@@ -36,12 +36,12 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" 2>&1 || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 1
-grep -F 'gone/ui.yaml:254:73: error: ui edge 3: whenGone names the unknown node removedNode [load]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:261:73: error: ui edge 3: whenGone names the unknown node removedNode [load]' "$TMPDIR_CASE/gone.txt"
 
 # each node of a focus.<state> list is held as one node is, at its place
 rm -rf "$TMPDIR_CASE/gone"
 cp -r examples/members "$TMPDIR_CASE/gone"
-sed -i 's/^  listing: \[goneAlert, limitAlert\]/  listing: [goneAlert, removeTitle, nosuchNote]/' "$u"
+sed -i 's/^  listing: \[goneAlert, limitAlert, unreadAlert\]/  listing: [goneAlert, removeTitle, nosuchNote]/' "$u"
 code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" || code=$?
 cat "$TMPDIR_CASE/gone.txt"
@@ -68,13 +68,13 @@ code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 2
-grep -F 'gone/ui.yaml:168:28: error: whenGone of expiredSendAgain gives the focus to removeTitle where expiredSendAgain, pressed, is gone, but no state its event SEND_AGAIN leads to shows it (resending and listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:175:28: error: whenGone of expiredSendAgain gives the focus to removeTitle where expiredSendAgain, pressed, is gone, but no state its event SEND_AGAIN leads to shows it (resending and listing) (SPEC.md §4) [focus-not-shown]' "$TMPDIR_CASE/gone.txt"
 sed -i 's/    whenGone: \[resentNote, removeTitle\] # its row/    whenGone: [resentNote, resentNode] # its row/' "$u"
 code=0
 "$DELURIO" check "$TMPDIR_CASE/gone" --strict > "$TMPDIR_CASE/gone.txt" 2>&1 || code=$?
 cat "$TMPDIR_CASE/gone.txt"
 test "$code" -eq 1
-grep -F 'gone/ui.yaml:168:28: error: ui node expiredSendAgain: whenGone names the unknown node resentNode [load]' "$TMPDIR_CASE/gone.txt"
+grep -F 'gone/ui.yaml:175:28: error: ui node expiredSendAgain: whenGone names the unknown node resentNode [load]' "$TMPDIR_CASE/gone.txt"
 rm -rf "$TMPDIR_CASE/gone"
 cp -r examples/members "$TMPDIR_CASE/gone"
 sed -i 's/^    emits: SEND_AGAIN$//' "$u"
