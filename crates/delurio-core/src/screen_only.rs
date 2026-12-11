@@ -64,6 +64,33 @@ fn effect_names(t: &Transition<'_>) -> Vec<String> {
     }
 }
 
+/// The events of each state (`<state>|<event>`) under which some alternative changes a variable only the screens read
+/// (`vars`, their places, as `screen_only` gives them): a disclosure's summary toggling its "opened". A walk that folds
+/// those variables (SPEC.md §2) gives each only the value it starts with, so it takes such an alternative only from
+/// that value, and whether one is ever taken is not what that walk says.
+pub fn screen_only_groups(g: &Graph, m: &Model, vars: &[usize]) -> HashSet<String> {
+    let names: HashSet<&str> = vars.iter().filter_map(|&i| m.vars.get(i)).map(String::as_str).collect();
+    if names.is_empty() {
+        return HashSet::new();
+    }
+    let flow = g.flow();
+    let changes = |effect: &str| {
+        flow.effect(effect).is_some_and(|e| {
+            e.set().into_iter().flat_map(|o| o.iter()).any(|(k, _)| names.contains(k.as_str()))
+                || e.havoc().iter().any(|h| names.contains(h))
+        })
+    };
+    let mut out = HashSet::new();
+    for (state, st) in flow.states() {
+        for (event, spec) in st.on() {
+            if alternatives(spec).iter().any(|a| effect_names(a).iter().any(|n| changes(n))) {
+                out.insert(format!("{state}|{event}"));
+            }
+        }
+    }
+    out
+}
+
 /// The variables of a flow that only its screens read, by their places in the model's contexts, in the order of the
 /// flow's context. `tutorial` is the text of the flow's tutorial.yaml, when it has one.
 pub fn screen_only(g: &Graph, m: &Model, tutorial: Option<&str>) -> Vec<usize> {

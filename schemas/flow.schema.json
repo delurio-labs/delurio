@@ -320,6 +320,7 @@
         "effect": { "type": "array", "description": "The effects applied, in order, when the transition is taken.", "items": { "$ref": "#/$defs/identifier" } },
         "say": { "type": "string", "description": "The transition in words." },
         "starts": { "$ref": "#/$defs/starts" },
+        "neverTaken": { "type": "string", "minLength": 1, "description": "Why no situation the flow starts in takes this transition, which is written all the same: `check` does not fail on it as never taken, and fails if a situation takes it (SPEC.md §2)." },
         "source": { "$ref": "#/$defs/sourceAnchor" }
       }
     },
