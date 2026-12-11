@@ -39,6 +39,8 @@ actions:
     body: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
     result: { returns: Invitation }
     sideEffects: [the invitation no longer opens the workspace]
+    refusals:
+      NOT_FOUND: { status: 404 }
   readMembers:
     serverFn: GET
     needs: session

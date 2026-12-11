@@ -20,7 +20,7 @@ samples:
 changes: { key: Changes.note }
 
 focus:
-  listing: [goneAlert, limitAlert] # a step that failed: its alert; none drawn, nothing moves the focus
+  listing: [goneAlert, limitAlert, unreadAlert] # a step that failed: its alert; none drawn, nothing moves the focus
 
 nodes:
   page:
@@ -71,6 +71,13 @@ nodes:
     text: { key: Members.limited }
     in: [listing]
     when: "done == 'limited'"
+  unreadAlert:
+    type: alert
+    component: Alert
+    role: alert
+    text: { key: Members.unread }
+    in: [listing]
+    when: "done == 'unread'"
   members:
     type: list
     component: List
@@ -254,4 +261,4 @@ edges:
   - { labelledBy: [removeDialog, removeTitle] }
   - { labelledBy: [cancelDialog, cancelTitle] }
   - { returnsFocus: [removeDialog, memberRemove], whenGone: [removedNote, goneAlert] }
-  - { returnsFocus: [cancelDialog, invitationCancel], whenGone: cancelledNote }
+  - { returnsFocus: [cancelDialog, invitationCancel], whenGone: [cancelledNote, goneAlert] }
