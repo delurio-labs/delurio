@@ -16,9 +16,9 @@ summary: The owner of a workspace removes one of its members, or cancels or rese
 
 context:
   done:
-    values: [nothing, removed, cancelled, resent, gone, limited]
+    values: [nothing, removed, cancelled, resent, gone, limited, unread]
     initial: nothing
-    say: { nothing: "", removed: "a member was removed", cancelled: "an invitation was cancelled", resent: "an invitation was sent again", gone: "the member or the invitation was already gone", limited: "an invitation was sent too often today" }
+    say: { nothing: "", removed: "a member was removed", cancelled: "an invitation was cancelled", resent: "an invitation was sent again", gone: "the member or the invitation was already gone", limited: "an invitation was sent too often today", unread: "the next members could not be read" }
   more:
     values: [true, false]
     initial: any
@@ -30,16 +30,23 @@ effects:
   sayResent: { set: { done: resent } }
   sayGone: { set: { done: gone } }
   sayLimited: { set: { done: limited } }
+  sayUnread: { set: { done: unread } }
   readMore: { havoc: [more] }
 
 failures:
   removing:
     from: removeMember
     gone: [NOT_FOUND]
+  cancelling:
+    from: cancelInvitation
+    gone: [NOT_FOUND]
   resending:
     from: resendInvitation
     gone: [NOT_FOUND]
     limited: [TOO_MANY]
+  loadingMore:
+    from: readMembers
+    unread: [network, timeout, 5xx]
 
 main: [REMOVE, CONFIRM, DONE]
 initial: listing
@@ -73,6 +80,7 @@ states:
     invoke: { action: cancelInvitation }
     on:
       DONE: { target: listing, effect: [sayCancelled], say: "the invitation's row is gone" }
+      FAIL.gone: { target: listing, effect: [sayGone], say: "the invitation had been accepted or cancelled meanwhile" }
   resending:
     title: Send the invitation again
     invoke: { action: resendInvitation }
@@ -85,3 +93,4 @@ states:
     invoke: { action: readMembers }
     on:
       DONE: { target: listing, effect: [readMore], say: "the next members are in the list" }
+      FAIL.unread: { target: listing, effect: [sayUnread], say: "the next members could not be read, and the list stays as it was" }

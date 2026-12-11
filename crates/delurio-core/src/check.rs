@@ -17,7 +17,7 @@ use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain};
 use crate::domain::{DomainPart, MergedDomain, in_reading_order, merge_domain};
 use crate::domain_names::{EntityPlace, check_domain_names};
 use crate::error::{At, Error, ErrorPlace, Result};
-use crate::graph::{Graph, alternatives, load, read_error};
+use crate::graph::{Graph, Transition, alternatives, load, read_error};
 use crate::holds::{HOLDS_UNKNOWN, check_holds};
 use crate::invokes::check_invokes;
 use crate::js::{self, Object, Value};
@@ -28,7 +28,7 @@ use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
 use crate::schemas::{SchemaKind, is_binding_name, schema_kind_of, validate_file};
-use crate::screen_only::screen_only;
+use crate::screen_only::{screen_only, screen_only_groups};
 use crate::starts::check_starts_walk;
 use crate::story::steps_by_events;
 use crate::then::then_problems;
@@ -157,6 +157,9 @@ const RULES: &[Rule] = &[
     rule("role-missing", "A field or an action gives no role, by which a screen reader finds it (SPEC.md §4)", W),
     rule("state-no-way-out", "A state that is not an exit has no way out (SPEC.md §2)", E),
     rule("state-unreachable", "No situation the flow starts in reaches the state (SPEC.md §2)", E),
+    rule("transition-never-taken", "No situation the flow starts in takes a transition that does not say why (neverTaken), or one that says so is taken (SPEC.md §2)", E),
+    rule("effect-needs-failure", "A state that runs a step (invoke) handles no success (DONE) or no failure (FAIL, FAIL.<class>) (SPEC.md §2)", E),
+    rule("duplicate-exit-response", "Two exits tell the outside world the same: the same status and code in their response, and the same cause in their name (SPEC.md §2)", E),
     rule("tutorial-mismatch", "A tutorial no longer matches its flow (SPEC.md §7)", E),
     rule("binding-then", "A scenario's then names an effect its flow does not have, a variable the effect's havoc does not list, or a value the variable does not have (SPEC.md §7)", E),
     rule("prose-placeholder", "A {name} in the flow's title, a state's title or a transition's say is neither a sample value nor a node, and a tutorial planned from the graph says it as the bare name (SPEC.md §7)", W),
@@ -492,6 +495,192 @@ fn targeted(g: &Graph) -> HashSet<&str> {
     out
 }
 
+/// what a model's way names a transition: `<state>|<event or always>|<alternative>`, and the way it is written
+fn way_words(state: &str, event: Option<&str>, i: usize, many: bool, target: &str) -> String {
+    match event {
+        None => format!("rule {} of {state}'s always, to {target},", i + 1),
+        Some(e) if many => format!("alternative {} of {state} on {e}, to {target},", i + 1),
+        Some(e) => format!("the transition of {state} on {e} to {target}"),
+    }
+}
+
+/// Every transition of a state some situation reaches is taken by some situation, or says why the model never takes it
+/// (`neverTaken: <why>`); one that says so is taken by none (SPEC.md §2). A transition that leaves a state no situation
+/// reaches is `state-unreachable`'s; one that only toggles what a screen folds away (`toggles`, `screen_only_groups`)
+/// is not held to it, as the walk gives such a variable only the value it starts with.
+fn never_taken(g: &Graph, ex: &Lazy, toggles: &HashSet<String>, file: &str, text: &str, id: &str) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    for (name, st) in g.flow().states() {
+        if !ex.reached(name) {
+            continue;
+        }
+        let mut ways: Vec<(Option<&str>, usize, bool, Transition<'_>)> = Vec::new();
+        let always = st.always();
+        let many = always.len() > 1;
+        ways.extend(always.into_iter().enumerate().map(|(i, a)| (None, i, many, a)));
+        for (event, spec) in st.on() {
+            if toggles.contains(&format!("{name}|{event}")) {
+                continue;
+            }
+            let many = matches!(spec, Value::Array(_));
+            ways.extend(alternatives(spec).into_iter().enumerate().map(|(i, a)| (Some(event), i, many, a)));
+        }
+        for (event, i, many, a) in ways {
+            let key = format!("{name}|{}|{i}", event.unwrap_or("always"));
+            let taken = ex.ex.taken.contains(key.as_str());
+            let why = match &a {
+                Transition::Full(v) => v.get_str("neverTaken").filter(|w| !js::trim(w).is_empty()),
+                Transition::Target(_) => None,
+            };
+            let mut path = vec!["states".to_string(), name.to_string()];
+            match event {
+                None => path.extend(["always".to_string(), i.to_string()]),
+                Some(e) => {
+                    path.extend(["on".to_string(), e.to_string()]);
+                    if many {
+                        path.push(i.to_string());
+                    }
+                }
+            }
+            let words = way_words(name, event, i, many, &a.target_text());
+            let message = match (taken, why) {
+                (false, None) => format!(
+                    "{words} is taken by no situation the flow starts in, though {name} is reached: its guard holds in none of them, or wherever it holds a transition before it is taken; take it out, or say why the model never takes it (neverTaken: <why>) (SPEC.md §2)"
+                ),
+                (true, Some(why)) => format!(
+                    "{words} says it is never taken ({why}), but a situation the flow starts in takes it; take out its neverTaken (SPEC.md §2)"
+                ),
+                _ => continue,
+            };
+            out.push(result(
+                "transition-never-taken",
+                file,
+                key_at(text, &path),
+                message,
+                id,
+                format!("transitions/{key}"),
+            ));
+        }
+    }
+    out
+}
+
+/// whether an event ends a step in failure: `FAIL`, or `FAIL.<class>` (SPEC.md §2, Events)
+fn is_failure(event: &str) -> bool {
+    event == "FAIL" || event.starts_with("FAIL.")
+}
+
+/// Every state that runs an action or something external (`invoke: { action }`, `{ external }`) handles its success,
+/// `DONE`, and its failure, `FAIL` or a `FAIL.<class>` (SPEC.md §2, Events): a step that can fail and has no way on
+/// from its failure leaves the flow stuck there. A state that waits for another flow (`invoke: { flow }`) goes on by
+/// that flow's outcomes, whatever their events.
+fn steps_without_outcomes(g: &Graph, file: &str, text: &str, id: &str) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    for (name, st) in g.flow().states() {
+        let Some(invoke) = st.invoke() else { continue };
+        if st.is_final() || invoke.get("flow").is_some() {
+            continue;
+        }
+        let on = st.on();
+        let mut missing = Vec::new();
+        if !on.iter().any(|(e, _)| *e == "DONE") {
+            missing.push("its success (DONE)");
+        }
+        if !on.iter().any(|(e, _)| is_failure(e)) {
+            missing.push("its failure (FAIL, or a FAIL.<class> for each kind of failure)");
+        }
+        if missing.is_empty() {
+            continue;
+        }
+        let message = format!(
+            "state {name} runs a step (invoke) and does not handle {}: a step ends in success or in failure, and the flow goes on from both; give it a transition on each (SPEC.md §2, Events)",
+            missing.join(" nor ")
+        );
+        out.push(result(
+            "effect-needs-failure",
+            file,
+            key_at(text, &["states", name]),
+            message,
+            id,
+            format!("states/{name}"),
+        ));
+    }
+    out
+}
+
+/// a value written so that two that hold the same are written alike, whatever the order of a map's keys
+fn canonical(v: &Value) -> String {
+    match v {
+        Value::Object(o) => {
+            let mut keys: Vec<&String> = o.iter().map(|(k, _)| k).collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|k| format!("{}:{}", js::quote_string(k), o.get(k).map_or_else(String::new, canonical)))
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => format!("[{}]", items.iter().map(canonical).collect::<Vec<_>>().join(",")),
+        v => js::stringify(v),
+    }
+}
+
+/// What an exit tells the outside world: its `response`, with the exit's own `code` where the response gives none (an
+/// exit of a web protocol flow, §2), written alike for two that are the same; and its status and code in words. None
+/// for an exit with no response, or an empty one.
+fn told(st: crate::graph::State<'_>) -> Option<(String, String)> {
+    let r = st.response().filter(|r| !r.is_empty())?;
+    let mut answer = r.clone();
+    if answer.get("code").is_none()
+        && let Some(code) = st.code()
+    {
+        answer.insert("code".to_string(), Value::from(code));
+    }
+    let words = |k: &str| answer.get(k).map(js::to_js_string);
+    let said = match (words("status"), words("code")) {
+        (None, None) => "the same response".to_string(),
+        (Some(s), None) => format!("status {s}, no code, and the rest of its response alike"),
+        (None, Some(c)) => format!("code {c}, no status, and the rest of its response alike"),
+        (Some(s), Some(c)) => format!("status {s}, code {c}, and the rest of its response alike"),
+    };
+    Some((canonical(&Value::Object(answer)), said))
+}
+
+/// Two exits of a flow whose steps answer the outside world (`response`) do not tell it the same: the same response,
+/// its status, code, redirect, headers and body, and the same cause in their names (`<error>.<cause>`, or none), which
+/// the caller cannot tell apart (SPEC.md §1, Text; §2). An exit with no response is not compared.
+fn exits_told_alike(g: &Graph, file: &str, text: &str, id: &str) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let mut seen: IndexMap<String, &str> = IndexMap::new();
+    for (name, st) in g.flow().states() {
+        if !st.is_final() {
+            continue;
+        }
+        let Some((answer, said)) = told(st) else { continue };
+        let cause = name.split_once('.').map(|(_, c)| c);
+        let key = format!("{answer}|{}", cause.unwrap_or(""));
+        let Some(first) = seen.get(&key) else {
+            seen.insert(key, name);
+            continue;
+        };
+        let cause_words =
+            cause.map_or_else(|| "no cause in either name".to_string(), |c| format!("the cause {c} in both names"));
+        let message = format!(
+            "exit {name} tells the outside world what exit {first} tells, {said}, with {cause_words}: the caller cannot tell them apart; make them one exit, or name each by its cause (<error>.<cause>) (SPEC.md §1, Text; §2)"
+        );
+        let first_at = key_at(text, &["states", first]);
+        let note = Note {
+            file: rel(file),
+            line: first_at.line,
+            column: first_at.column,
+            message: format!("exit {first} tells the same"),
+        };
+        let at = key_at(text, &["states", name]);
+        out.push(result_with("duplicate-exit-response", file, at, message, id, format!("states/{name}"), vec![note]));
+    }
+    out
+}
+
 /// What loading a kit found, its fonts' files and the families its CSS draws in that it does not carry (SPEC.md §8),
 /// at the place in its files, as findings of the kit's folder.
 fn kit_findings(kit: &Kit) -> Vec<CheckResult> {
@@ -572,7 +761,8 @@ fn check_flow_parts_walked(
     let tutorial = join2(dir, "tutorial.yaml");
     let tutorial_text = if exists(&tutorial) { Some(read_text(&tutorial).unwrap_or_default()) } else { None };
     // a situation that differs from one walked only in the variables only the screens read is not walked again
-    let folded = if fold { screen_only(&g, &model, tutorial_text.as_deref()) } else { Vec::new() };
+    let only = screen_only(&g, &model, tutorial_text.as_deref());
+    let folded = if fold { only.clone() } else { Vec::new() };
     let ex = if lazy { Lazy::walk(&model, &folded)? } else { Lazy::every(&model, &folded)? };
     let mut out = Vec::new();
     let kit_found = kit.as_ref().map(|k| (k.file.clone(), kit_findings(k)));
@@ -612,6 +802,9 @@ fn check_flow_parts_walked(
             ));
         }
     }
+    out.extend(never_taken(&g, &ex, &screen_only_groups(&g, &model, &only), &file, &flow_text, &id));
+    out.extend(steps_without_outcomes(&g, &file, &flow_text, &id));
+    out.extend(exits_told_alike(&g, &file, &flow_text, &id));
     let mut warnings: Vec<String> = Vec::new();
     let mut warn = |m: &str| {
         if !warnings.iter().any(|w| w == m) {
