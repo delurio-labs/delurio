@@ -2,6 +2,15 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.24.0 (unreleased)
+
+This release fails `check` on the rest of a flow's structure (SPEC.md §2; #2): a transition no situation takes, a step that handles no success or no failure, and two exits that tell the outside world the same. Each is an error at its place in flow.yaml, with its rule id, and fails `--strict`, so it bumps the minor. A transition the model keeps all the same says why with `neverTaken`, a new key of the flow schema.
+
+- `transition-never-taken`: a transition of a reached state that no situation the flow starts in takes, as the page draws "(never taken)": its guard holds in none of them, or wherever it holds a transition before it is taken. `neverTaken: <why>` on the transition says that the model means it so, and `check` then fails if a situation takes it after all. A transition that leaves an unreachable state is left to `state-unreachable`, and one that only toggles what the screens fold away is not judged, as the walk gives such a variable only its starting value.
+- `effect-needs-failure`: a state that runs an action or something external (`invoke: { action }`, `{ external }`) handles `DONE` and a failure, `FAIL` or a `FAIL.<class>`. A state that waits for another flow (`invoke: { flow }`) goes on by that flow's outcomes and is not judged.
+- `duplicate-exit-response`: two exits with the same `response` (the exit's own `code` standing in where the response gives none) and the same cause in their names (`<error>.<cause>`), or none in either, which the caller cannot tell apart. The note points at the first.
+- The members example handles the failure of its two steps that had none: cancelling an invitation already gone (`FAIL.gone`, as resending does) and reading more members (`FAIL.unread`, with an alert that takes the focus).
+
 ## 0.23.0 (2026-12-09)
 
 This release adds coverage (SPEC.md §7, Coverage; #4): a report of what passing walks reached, and `delurio coverage`, which fails on a state or a transition of a flow that no report reaches. `cover` covers states and transitions together, caps how long a path may be, and says why what it cannot cover cannot be covered. It also lets a binding replay a flow with no screen over HTTP, with no browser (SPEC.md §7, A flow with no screen is replayed over HTTP): the binding schema takes a `request` action and a state's `response`, and a scenario no longer needs `open`. A new command, a new mode, and a binding `check` refused before that can pass now, so it bumps the minor; `check` judges every graph as before.
