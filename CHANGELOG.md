@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.24.0 (unreleased)
+## 0.24.0 (2026-12-14)
 
 This release fails `check` on the rest of a flow's structure (SPEC.md §2; #2): a transition no situation takes, a step that handles no success or no failure, and two exits that tell the outside world the same. Each is an error at its place in flow.yaml, with its rule id, and fails `--strict`, so it bumps the minor. A transition the model keeps all the same says why with `neverTaken`, a new key of the flow schema.
 
