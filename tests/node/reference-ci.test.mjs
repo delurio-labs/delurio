@@ -114,14 +114,14 @@ test('Each dialog gives the focus to its own node where its opener is gone, a pr
   assert.equal(at('removing', 'memberRemove', ['memberRemove']), 'returnsFocus removedNote from removeDialog');
   assert.equal(at('removing', 'memberRemove', ['memberRemove', 'removedNote']), 'returnsFocus goneAlert from removeDialog');
   assert.equal(at('cancelling', 'invitationCancel', ['invitationCancel']), 'returnsFocus cancelledNote from cancelDialog');
-  assert.equal(at('resending', 'invitationResend', ['goneAlert', 'limitAlert']), null);
+  assert.equal(at('resending', 'invitationResend', ['goneAlert', 'limitAlert', 'unreadAlert']), null);
   assert.equal(at('resending', 'invitationResend', ['goneAlert']), 'focus limitAlert');
   assert.equal(at('resending', 'expiredSendAgain', ['expiredSendAgain', 'goneAlert', 'limitAlert']), 'focus resentNote from expiredSendAgain');
   assert.equal(at('resending', 'expiredSendAgain', ['expiredSendAgain', 'resentNote', 'limitAlert']), 'focus goneAlert from expiredSendAgain');
   assert.equal(at('resending', 'expiredSendAgain', ['goneAlert']), 'focus limitAlert');
   const more = focusAfter(members.ui, 'loadingMore', 'listing', 'moreMembers', []);
   assert.deepEqual(more, { node: 'member', by: 'focus', from: 'moreMembers', row: 'firstAdded' });
-  assert.equal(focusAfter(members.ui, 'loadingMore', 'listing', 'moreMembers', ['member', 'goneAlert', 'limitAlert']), null);
+  assert.equal(focusAfter(members.ui, 'loadingMore', 'listing', 'moreMembers', ['member', 'goneAlert', 'limitAlert', 'unreadAlert']), null);
 });
 
 test('A node that yields to the focus another screen placed is given as before, with yields: focusAfter', () => {
