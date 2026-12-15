@@ -1,0 +1,49 @@
+# A bridge between a merchant and the wallet app of the person who pays: the merchant's part (SPEC.md §5, Actors). The
+# merchant's backend and the receiver of its webhook are programs outside the bridge, named here as actors, so that a
+# flow's `by` names which of them takes a step, and the policy for each says what it may call. The wallet's part is
+# ./wallet.yaml: each file of a split domain gives the actors of its part.
+schema: delurio-graph/0
+kind: domain
+id: example.bridge
+status: proposed
+title: Payment bridge
+actors:
+  merchantBackend: { kind: system, title: the merchant's backend }
+  merchantWebhook: { kind: system, title: the merchant's webhook receiver }
+entities:
+  PresentationRequest:
+    required: [id, merchantId, state]
+    fields:
+      id: { type: string, format: uuid }
+      merchantId: { type: string }
+      state: { enum: [pending, verified, rejected, cancelled, expired] }
+      nonce: { type: string, sensitivity: credential }
+    lifecycle:
+      - "none -> pending: the merchant's backend asks for a proof"
+      - "pending -> verified: the wallet's answer holds"
+      - "pending -> rejected: the wallet's answer does not hold"
+      - "pending -> cancelled: the merchant's backend cancels the request"
+      - "pending -> expired: no answer came in time"
+policies:
+  - actor: merchantBackend
+    needs: merchantKey
+    read: [PresentationRequest]
+    write: [PresentationRequest]
+    do: [createRequest, readResult, cancelRequest]
+actions:
+  createRequest:
+    route: POST /requests
+    needs: merchantKey
+    result: { returns: PresentationRequest }
+    refusals: { UNKNOWN_MERCHANT: { status: 401 } }
+  readResult:
+    route: GET /requests/{id}
+    needs: merchantKey
+    result: { returns: PresentationRequest }
+  cancelRequest:
+    route: DELETE /requests/{id}
+    needs: merchantKey
+    result: { status: 204 }
+    refusals: { ALREADY_ANSWERED: { status: 409 } }
+  verifyPresentation:
+    result: { returns: PresentationRequest }

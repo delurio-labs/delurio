@@ -1,0 +1,72 @@
+# Asking a person's wallet for a proof, for a merchant: a flow with no screen, in which three programs take the steps
+# (SPEC.md §2, Events; §5, Actors). The merchant's backend sends the request, the person's wallet posts its answer, and
+# the bridge tells the merchant's webhook receiver the result. `by` names who takes a step, an actor of the domain
+# (../domain/); `invoke: { external }` is a call the bridge itself makes and waits for.
+schema: delurio-graph/0
+kind: flow
+id: example.pay
+status: proposed
+title: Ask a wallet for a proof
+summary: A merchant's backend asks for a proof, the person's wallet answers, and the bridge tells the merchant.
+domain: example.bridge
+
+failures:
+  cancelling:
+    from: cancelRequest
+    answered: [ALREADY_ANSWERED]
+
+initial: idle
+states:
+  idle:
+    title: Wait for the merchant's request
+    by: merchantBackend
+    on:
+      CREATE: { target: creating, say: the merchant's backend asks for a presentation request }
+  creating:
+    title: Create the presentation request
+    invoke: { action: createRequest }
+    on:
+      DONE: awaitingWallet
+      FAIL: { target: refused, say: the merchant is not known }
+  awaitingWallet:
+    title: Wait for the wallet's answer
+    by: wallet
+    on:
+      PRESENTATION_POSTED: { target: receiving, say: the wallet posts its answer to the response address }
+      CANCEL: { target: cancelling, by: merchantBackend, say: the merchant's backend cancels the request }
+      EXPIRED: { target: expired, say: the request's time runs out on the bridge's own clock }
+  receiving:
+    title: Take the wallet's answer
+    invoke: { action: postPresentation }
+    on:
+      DONE: verifying
+      FAIL: { target: awaitingWallet, say: "the answer is malformed, and the wallet may post again" }
+  verifying:
+    title: Verify the presentation
+    invoke: { action: verifyPresentation }
+    on:
+      DONE: notifying
+      FAIL: { target: notifying, say: "the answer does not hold, which the merchant is told too" }
+  cancelling:
+    title: Cancel the request
+    invoke: { action: cancelRequest }
+    on:
+      DONE: cancelled
+      FAIL.answered: { target: notifying, say: the wallet answered first }
+      FAIL: { target: awaitingWallet, say: "the bridge could not cancel it, and still waits" }
+  notifying:
+    title: Tell the merchant the result
+    invoke: { external: merchantWebhook }
+    on:
+      DONE: { target: notified, say: the webhook receiver answers 2xx }
+      FAIL: { target: retrying, say: "it answers another status, or none in time" }
+  retrying:
+    title: Wait to tell the merchant again
+    on:
+      RETRY_TIME: { target: notifying, say: the bridge's own clock says to try again }
+      GIVE_UP: { target: unnotified, say: the bridge has tried as often as it does }
+  refused: { type: final, title: Refused, response: { status: 401, code: UNKNOWN_MERCHANT } }
+  expired: { type: final, title: Expired }
+  cancelled: { type: final, title: Cancelled, response: { status: 204 } }
+  notified: { type: final, title: The merchant knows the result }
+  unnotified: { type: final, title: The merchant was not told }
