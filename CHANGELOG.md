@@ -2,6 +2,18 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.25.0 (unreleased)
+
+This release lets a graph name the programs outside the service that take its steps (SPEC.md §2, Events; §5, Actors): a merchant's backend, a person's wallet app, the receiver of a webhook. A domain names them under `actors`, a state's or a transition's `by` names one of them where it named only `human`, `ai`, `agent` or `ci`, and a domain that gives actors binds its policies' `actor` to them. Three new errors fail `--strict`, so it bumps the minor; a graph that gives no actors is judged as before.
+
+- `actors: { <name>: { kind, title, note } }` in a domain: `kind` is `human`, `ai`, `agent`, `ci` or `system` (another program), `title` the actor in words. In a split domain each file may give the actors of its part. The domain schema has it; an actor's name is an identifier and none of the four kinds.
+- `by` on a state names one of the four kinds or an actor of the flow's domain, and `by` on a transition says who sends its event where that is another party than the state's (the flow schema has both). `invoke: { external }` stays a call the bridge makes and waits for; one that names an actor is said by its title in the revision diff.
+- `actor-unknown`: a `by` that is neither a kind nor an actor of the flow's domain, or an actor named while the flow's domain is not found.
+- `actor-not-allowed`: a step by an actor calls an action with a route or a server function (its own `invoke`, or that of the state an event it sends leads to; `DONE` and the failures are nobody's) that no policy for the actor lists in `do`. A step inside the service is the server's own and is not held.
+- `policy-unknown` also covers a policy whose `actor` is not one of the actors of a domain that gives them.
+- The page draws a step by an actor in the actor's kind, a `system` in a solid box on the server's grey, with the actor's title on the node's line ("idle · the merchant's backend"), and its legend names the systems that take steps. `spineGraph`, `spineSvg` and `nodeLine` in the module API find the flow's domain beside it as the page does, so a diagram video says the same. The revision diff says "done by the merchant's backend", "is now sent by …" for a transition's `by`, and an `external` that names an actor by its title.
+- A new example, `examples/payment-bridge`: a merchant's backend, a person's wallet app and the merchant's webhook receiver, in a flow with no screen and a domain split in two.
+
 ## 0.24.0 (2026-12-14)
 
 This release fails `check` on the rest of a flow's structure (SPEC.md §2; #2): a transition no situation takes, a step that handles no success or no failure, and two exits that tell the outside world the same. Each is an error at its place in flow.yaml, with its rule id, and fails `--strict`, so it bumps the minor. A transition the model keeps all the same says why with `neverTaken`, a new key of the flow schema.
