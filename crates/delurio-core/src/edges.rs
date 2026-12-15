@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 use regex::{Captures, Regex};
 use serde::Serialize;
 
+use crate::actors::Actors;
 use crate::graph::{Graph, State, Transition, alternatives, given, humanize, shown_in};
 use crate::js::{self, Object, Value};
 use crate::message;
@@ -119,6 +120,11 @@ pub fn response_line(r: &Object) -> String {
 }
 
 pub fn node_line(g: &Graph, name: &str) -> String {
+    node_line_with(g, name, &Actors::default())
+}
+
+/// `node_line`, where a step by an actor of the flow's domain is said by the actor's title (SPEC.md §5, Actors)
+pub fn node_line_with(g: &Graph, name: &str, actors: &Actors) -> String {
     let st = g.flow().state(name);
     let kind = kind_of(g, name);
     if kind == NodeKind::Exit
@@ -130,7 +136,8 @@ pub fn node_line(g: &Graph, name: &str) -> String {
         let flow = st.and_then(|s| s.invoke()).and_then(|i| i.get("flow"));
         return format!("sign-in flow · {}", flow.map_or_else(|| "undefined".to_string(), js::to_js_string));
     }
-    let by = st.and_then(|s| s.0.get("by")).and_then(|b| by_word(&js::to_js_string(b)));
+    let by = st.and_then(|s| s.0.get("by")).map(js::to_js_string);
+    let by = by.as_deref().and_then(|b| by_word(b).or_else(|| actors.title(b)));
     if st.is_some_and(|s| s.goal()) {
         return format!("{name} · goal");
     }

@@ -37,6 +37,7 @@ use crate::mermaid::render_mermaid;
 use crate::nav_page::{NavPageInput, render_nav_mermaid, render_nav_page};
 use crate::spine::{View, render_spine};
 use crate::watch::{Rendered, watch_pages};
+use delurio_core::actors::Actors;
 
 /// the usage lines of `page`
 pub const PAGE_USAGE: &str = "  delurio page <graph dir | graphs folder> [--out <dir>] [--kit <kit>] [--locale <code>] [--strict] [--watch] [--serve [--port <n>]]
@@ -252,8 +253,12 @@ fn page_walked(
         },
     };
     let main = main_steps.as_ref().map(|s| narrate(g, model, s));
-    let spine_main = render_spine(g, &ex.ex, View::Main, main_steps.as_deref())?;
-    let spine_full = render_spine(g, &ex.ex, View::Full, main_steps.as_deref())?;
+    // the domain is looked up once: `checkChanges(g)` and the page each looked it up, and found the same; the diagram
+    // draws a step by one of its actors in the actor's kind, with its title (SPEC.md §5, Actors)
+    let domain = flow_domain(g, None);
+    let actors = Actors::of(domain.as_ref());
+    let spine_main = render_spine(g, &ex.ex, View::Main, main_steps.as_deref(), &actors)?;
+    let spine_full = render_spine(g, &ex.ex, View::Full, main_steps.as_deref(), &actors)?;
     let screens = render_screens(g, &mut |m| warn(m), kit);
     // a font file the kit lists that cannot be embedded: the page is drawn without it (SPEC.md §8)
     for f in kit.iter().flat_map(|k| &k.findings).filter(|f| f.rule == KIT_FONT) {
@@ -265,8 +270,6 @@ fn page_walked(
             warn(&format!("{} starts {}: {p}", h.from, h.flow));
         }
     }
-    // the domain is looked up once: `checkChanges(g)` and the page each looked it up, and found the same
-    let domain = flow_domain(g, None);
     for p in check_changes(g, || domain.clone()).map(|c| c.problems).unwrap_or_default() {
         warn(&p);
     }

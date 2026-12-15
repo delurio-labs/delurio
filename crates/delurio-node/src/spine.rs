@@ -31,6 +31,11 @@ fn view_of(view: &str) -> Result<View> {
     }
 }
 
+/// the actors of the flow's domain, found beside it as the page finds it (SPEC.md §5, Actors)
+fn actors_of(g: &delurio_core::graph::Graph) -> delurio_core::actors::Actors {
+    delurio_core::actors::Actors::of(delurio_core::changes::flow_domain(g, None).as_ref())
+}
+
 /// the graph `renderSpine` hands elkjs, as JSON
 #[napi]
 pub fn spine_graph(
@@ -40,7 +45,8 @@ pub fn spine_graph(
     story: Option<Vec<String>>,
 ) -> Result<String> {
     let story = story_of(&story);
-    let root = delurio_page::spine::spine_graph(&g.g, &ex.ex, view_of(&view)?, story.as_deref());
+    let actors = actors_of(&g.g);
+    let root = delurio_page::spine::spine_graph(&g.g, &ex.ex, view_of(&view)?, story.as_deref(), &actors);
     crate::conv::json(&root)
 }
 
@@ -55,5 +61,6 @@ pub fn spine_svg(
 ) -> Result<String> {
     let story = story_of(&story);
     let laid = crate::conv::parse(&laid)?;
-    Ok(delurio_page::spine::spine_svg(&g.g, &ex.ex, view_of(&view)?, story.as_deref(), &laid))
+    let actors = actors_of(&g.g);
+    Ok(delurio_page::spine::spine_svg(&g.g, &ex.ex, view_of(&view)?, story.as_deref(), &laid, &actors))
 }

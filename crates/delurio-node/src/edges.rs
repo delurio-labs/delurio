@@ -1,6 +1,8 @@
 //! edges.js: the edges a flow's diagrams draw and the words of their nodes (edges.ts).
 
-use delurio_core::edges::{BY, collect_edges, exit_line, kind_of, node_line, plain, press_label, response_line, wrap};
+use delurio_core::edges::{
+    BY, collect_edges, exit_line, kind_of, node_line_with, plain, press_label, response_line, wrap,
+};
 use delurio_core::graph::State;
 use delurio_core::js::{Object, Value};
 use napi::bindgen_prelude::*;
@@ -41,7 +43,8 @@ pub fn response_line_of(r: String) -> Result<String> {
 /// `nodeLine(g, name)`
 #[napi(js_name = "nodeLine")]
 pub fn node_line_of(g: &NativeGraph, name: String) -> String {
-    node_line(&g.g, &name)
+    let actors = delurio_core::actors::Actors::of(delurio_core::changes::flow_domain(&g.g, None).as_ref());
+    node_line_with(&g.g, &name, &actors)
 }
 
 /// `plain(g, key)`
