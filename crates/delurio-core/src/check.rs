@@ -12,6 +12,7 @@ use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 use serde::Serialize;
 
+use crate::actors::check_actors;
 use crate::anchors::check_anchors;
 use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain};
 use crate::domain::{DomainPart, MergedDomain, in_reading_order, merge_domain};
@@ -174,7 +175,9 @@ const RULES: &[Rule] = &[
     rule("need-gap", "A need that is missing, listed in the gaps: counted, and fails nothing (SPEC.md §13)", N),
     rule("invoke-unknown", "An invoke or a failures entry names an action its flow's domain does not have, or the domain is not found (SPEC.md §5)", E),
     rule("refusal-unknown", "A failure class lists a code that is neither a refusal of its action nor a transport code (SPEC.md §2, §5)", E),
-    rule("policy-unknown", "A policy names an action or an entity its domain does not have (SPEC.md §5)", E),
+    rule("policy-unknown", "A policy names an action or an entity its domain does not have, or an actor where its domain gives actors (SPEC.md §5)", E),
+    rule("actor-unknown", "A by names neither human, ai, agent nor ci, nor an actor of its flow's domain (SPEC.md §2, §5)", E),
+    rule("actor-not-allowed", "A step by an actor calls an action that no policy for the actor lists in do (SPEC.md §5)", E),
     rule("planned-built", "A planned entity or action names its code (SPEC.md §5)", E),
     rule("graph-warning", "Another warning of the graph", E),
     rule("nav-problem", "A problem of the navigation graph", E),
@@ -879,6 +882,11 @@ fn check_flow_parts_walked(
         out.push(result("changes-note-gap", &ui, at, message, &id, "changes/missing"));
     }
     for p in check_invokes(&g, || domain.get_or_init(|| flow_domain(&g, Some(&mut *domains))).clone()) {
+        out.push(result(p.rule.as_str(), &file, key_at(&flow_text, &p.path), p.message, &id, p.element));
+    }
+    // who takes each step names a kind or an actor of the flow's domain, and an actor calls what a policy lets it
+    // (SPEC.md §5, Actors)
+    for p in check_actors(&g, || domain.get_or_init(|| flow_domain(&g, Some(&mut *domains))).clone()) {
         out.push(result(p.rule.as_str(), &file, key_at(&flow_text, &p.path), p.message, &id, p.element));
     }
     // what a node holds names a field of the flow's domain (SPEC.md §4)
