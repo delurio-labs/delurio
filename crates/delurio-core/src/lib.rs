@@ -31,6 +31,8 @@ pub mod model;
 pub mod nav;
 pub mod needs;
 pub mod nodepath;
+pub mod openapi;
+pub mod openapi_export;
 pub mod schemas;
 pub mod screen_only;
 pub mod starts;

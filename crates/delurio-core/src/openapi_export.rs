@@ -1,0 +1,359 @@
+//! A domain written out as an OpenAPI 3.1 document (SPEC.md §5, Written out): `delurio openapi <domain folder>`. Every
+//! route that is not planned is an operation, every entity a schema of `components.schemas`, every refusal with a status
+//! one more response, RFC 9457 problem details whose `type` lists the codes. The same domain gives the same bytes, and
+//! the document so written binds back with nothing to report (openapi.rs). What has no OpenAPI counterpart is left out:
+//! server functions, steps inside the service, planned actions, policies, side effects, invariants and a refusal's
+//! redirect.
+
+use std::collections::BTreeMap;
+
+use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain, merge_domain};
+use crate::js::{self, Object, Value};
+use crate::nodepath::{basename, join2};
+use crate::openapi::{route_parts, template};
+use crate::yaml::read_yaml;
+
+pub const OPENAPI_USAGE: &str = "  delurio openapi <domain folder> [--output <file>]
+    writes the domain, all its files read as one, as an OpenAPI 3.1 document (JSON) on stdout or to the file: every
+    route that is not planned an operation, every entity a schema; the same domain gives the same bytes";
+
+/// delurio's keywords on a schema, written as `x-delurio-<keyword>` (SPEC.md §5), and the words of a capture
+const OWN: [&str; 10] =
+    ["key", "references", "unique", "sensitivity", "lifecycle", "owner", "editableBy", "matching", "opaque", "note"];
+/// the keywords whose value is a schema, and those whose value is a list or a map of schemas
+const ONE: [&str; 5] = ["items", "additionalProperties", "not", "contains", "propertyNames"];
+const LIST: [&str; 4] = ["allOf", "anyOf", "oneOf", "prefixItems"];
+const MAP: [&str; 3] = ["properties", "patternProperties", "$defs"];
+
+fn obj<const K: usize>(entries: [(&str, Value); K]) -> Value {
+    let mut o = Object::new();
+    for (k, v) in entries {
+        o.insert(k, v);
+    }
+    Value::Object(o)
+}
+
+fn s(text: &str) -> Value {
+    Value::String(text.to_string())
+}
+
+/// a schema of the graph as OpenAPI writes it: delurio's keywords as `x-delurio-<keyword>`, and a credential
+/// `writeOnly`, so that no response gives it
+fn schema(v: &Value) -> Value {
+    let Value::Object(o) = v else { return v.clone() };
+    let mut out = Object::new();
+    for (k, x) in o.iter() {
+        if OWN.contains(&k.as_str()) {
+            out.insert(format!("x-delurio-{k}"), x.clone());
+        } else if ONE.contains(&k.as_str()) {
+            out.insert(k.clone(), schema(x));
+        } else if let (true, Value::Array(a)) = (LIST.contains(&k.as_str()), x) {
+            out.insert(k.clone(), Value::Array(a.iter().map(schema).collect()));
+        } else if let (true, Value::Object(m)) = (MAP.contains(&k.as_str()), x) {
+            let mut each = Object::new();
+            for (name, y) in m.iter() {
+                each.insert(name.clone(), schema(y));
+            }
+            out.insert(k.clone(), Value::Object(each));
+        } else {
+            out.insert(k.clone(), x.clone());
+        }
+    }
+    if v.get_str("sensitivity") == Some("credential") {
+        out.insert("writeOnly", Value::Bool(true));
+    }
+    Value::Object(out)
+}
+
+/// an entity as the JSON Schema it is: `{ type: object, properties: <fields>, required: <required> }`
+fn entity_schema(e: &Value) -> Value {
+    let mut o = Object::new();
+    for k in ["title", "description"] {
+        if let Some(x) = e.get(k) {
+            o.insert(k, x.clone());
+        }
+    }
+    o.insert("type", s("object"));
+    if let Some(Value::Object(fields)) = e.get("fields") {
+        let mut props = Object::new();
+        for (name, f) in fields.iter() {
+            props.insert(name.clone(), schema(f));
+        }
+        o.insert("properties", Value::Object(props));
+    }
+    if let Some(r) = e.get("required") {
+        o.insert("required", r.clone());
+    }
+    if let Some(x) = e.get("examples") {
+        o.insert("examples", x.clone());
+    }
+    for k in ["key", "lifecycle"] {
+        if let Some(x) = e.get(k) {
+            o.insert(format!("x-delurio-{k}"), x.clone());
+        }
+    }
+    Value::Object(o)
+}
+
+/// RFC 9457 problem details whose `type` is one of the codes
+fn problem(codes: &[String], bodies: Vec<Value>) -> Value {
+    let props = obj([
+        ("type", obj([("type", s("string")), ("enum", Value::Array(codes.iter().map(|c| s(c)).collect()))])),
+        ("title", obj([("type", s("string"))])),
+        ("status", obj([("type", s("integer"))])),
+        ("detail", obj([("type", s("string"))])),
+        ("instance", obj([("type", s("string"))])),
+    ]);
+    let base = obj([("type", s("object")), ("required", Value::Array(vec![s("type")])), ("properties", props)]);
+    if bodies.is_empty() {
+        return base;
+    }
+    let mut all = vec![base];
+    all.extend(bodies.iter().map(schema));
+    obj([("allOf", Value::Array(all))])
+}
+
+fn problem_response(codes: &[String], bodies: Vec<Value>) -> Value {
+    let content = obj([("application/problem+json", obj([("schema", problem(codes, bodies))]))]);
+    obj([("description", s(&codes.join(", "))), ("content", content)])
+}
+
+/// the domain, all its files read as one, as an OpenAPI 3.1 document
+pub fn export(doc: &Object, id: &str) -> Value {
+    let empty = Object::new();
+    let entities = doc.get("entities").and_then(Value::as_object).unwrap_or(&empty);
+    let actions = doc.get("actions").and_then(Value::as_object).unwrap_or(&empty);
+    let mut info = Object::new();
+    info.insert("title", doc.get("title").cloned().unwrap_or_else(|| s(id)));
+    if let Some(summary) = doc.get("summary") {
+        info.insert("summary", summary.clone());
+    }
+    info.insert("version", s("0"));
+
+    let mut paths = Object::new();
+    let mut schemes: Vec<String> = Vec::new();
+    for (name, a) in actions.iter() {
+        if !a.is_object() || a.get("serverFn").is_some() || a.get("planned").is_some() {
+            continue;
+        }
+        let Some((method, path)) = a.get_str("route").and_then(route_parts) else { continue };
+        let mut op = Object::new();
+        op.insert("operationId", s(a.get_str("operationId").unwrap_or(name)));
+        for k in ["summary", "description"] {
+            if let Some(x) = a.get(k) {
+                op.insert(k, x.clone());
+            }
+        }
+        let mut params = Vec::new();
+        for p in template(&path).1 {
+            params.push(obj([
+                ("name", s(&p)),
+                ("in", s("path")),
+                ("required", Value::Bool(true)),
+                ("schema", obj([("type", s("string"))])),
+            ]));
+        }
+        if let Some(Value::Object(props)) = a.get("query").and_then(|q| q.get("properties")) {
+            let required = a.get("query").and_then(|q| q.get_array("required")).cloned().unwrap_or_default();
+            for (p, x) in props.iter() {
+                let req = required.iter().any(|r| r.as_str() == Some(p));
+                params.push(obj([
+                    ("name", s(p)),
+                    ("in", s("query")),
+                    ("required", Value::Bool(req)),
+                    ("schema", schema(x)),
+                ]));
+            }
+        }
+        if !params.is_empty() {
+            op.insert("parameters", Value::Array(params));
+        }
+        if let Some(body) = a.get("body").filter(|b| b.is_object()) {
+            let content = obj([("application/json", obj([("schema", schema(body))]))]);
+            op.insert("requestBody", obj([("required", Value::Bool(true)), ("content", content)]));
+        }
+
+        let mut responses = Object::new();
+        let result = a.get("result").filter(|r| r.is_object());
+        let redirect = result.and_then(|r| r.get_str("redirect"));
+        let status = result
+            .and_then(|r| r.get("status"))
+            .and_then(Value::as_f64)
+            .map_or(if redirect.is_some() { 303 } else { 200 }, |n| n as u16);
+        let mut ok = Object::new();
+        let words = match (result.and_then(|r| r.get_str("returns")), redirect) {
+            (Some(e), _) => format!("The {e}"),
+            (None, Some(r)) => format!("Redirects: {r}"),
+            (None, None) => "Done".to_string(),
+        };
+        ok.insert("description", s(&words));
+        if redirect.is_some() {
+            ok.insert("headers", obj([("Location", obj([("schema", obj([("type", s("string"))]))]))]));
+        }
+        if let Some(r) = result {
+            let body = match r.get_str("returns") {
+                Some(e) if entities.contains_key(e) => Some(obj([("$ref", s(&format!("#/components/schemas/{e}")))])),
+                Some(_) => None,
+                None => {
+                    let mut own = r.as_object().cloned().unwrap_or_default();
+                    for k in ["redirect", "status"] {
+                        own.remove(k);
+                    }
+                    (!own.is_empty()).then(|| schema(&Value::Object(own)))
+                }
+            };
+            if let Some(body) = body {
+                ok.insert("content", obj([("application/json", obj([("schema", body)]))]));
+            }
+        }
+        responses.insert(status.to_string(), Value::Object(ok));
+        let mut by_status: BTreeMap<u16, (Vec<String>, Vec<Value>)> = BTreeMap::new();
+        let mut unstated: (Vec<String>, Vec<Value>) = (Vec::new(), Vec::new());
+        if let Some(rs) = a.get_object("refusals") {
+            for (code, r) in rs.iter() {
+                let at = match r.get("status").and_then(Value::as_f64) {
+                    Some(n) => by_status.entry(n as u16).or_default(),
+                    None => &mut unstated,
+                };
+                at.0.push(code.clone());
+                if let Some(b) = r.get("body").filter(|b| b.is_object()) {
+                    at.1.push(b.clone());
+                }
+            }
+        }
+        for (status, (codes, bodies)) in by_status {
+            if !responses.contains_key(&status.to_string()) {
+                responses.insert(status.to_string(), problem_response(&codes, bodies));
+            }
+        }
+        if !unstated.0.is_empty() {
+            responses.insert("default", problem_response(&unstated.0, unstated.1));
+        }
+        op.insert("responses", Value::Object(responses));
+        let security = match a.get_str("needs") {
+            Some(needs) => {
+                if !schemes.iter().any(|x| x == needs) {
+                    schemes.push(needs.to_string());
+                }
+                vec![obj([(needs, Value::Array(Vec::new()))])]
+            }
+            None => Vec::new(),
+        };
+        op.insert("security", Value::Array(security));
+        let item = paths.get_mut(&path).and_then(Value::as_object_mut);
+        match item {
+            Some(item) => {
+                let m = method.to_lowercase();
+                if !item.contains_key(&m) {
+                    item.insert(m, Value::Object(op));
+                }
+            }
+            None => {
+                let mut item = Object::new();
+                item.insert(method.to_lowercase(), Value::Object(op));
+                paths.insert(path, Value::Object(item));
+            }
+        }
+    }
+
+    let mut components = Object::new();
+    if !entities.is_empty() {
+        let mut schemas = Object::new();
+        for (name, e) in entities.iter() {
+            if e.get("planned").is_some() {
+                continue;
+            }
+            schemas.insert(name.clone(), entity_schema(e));
+        }
+        components.insert("schemas", Value::Object(schemas));
+    }
+    if !schemes.is_empty() {
+        let mut each = Object::new();
+        for name in &schemes {
+            let words = format!(
+                "What the action needs, {name} in delurio's needs: the graph does not say how the app takes it"
+            );
+            each.insert(name.clone(), obj([("type", s("http")), ("scheme", s("bearer")), ("description", s(&words))]));
+        }
+        components.insert("securitySchemes", Value::Object(each));
+    }
+    let mut root = Object::new();
+    root.insert("openapi", s("3.1.0"));
+    root.insert("info", Value::Object(info));
+    root.insert("paths", Value::Object(paths));
+    if !components.is_empty() {
+        root.insert("components", Value::Object(components));
+    }
+    Value::Object(root)
+}
+
+/// `delurio openapi <domain folder> [--output <file>]`: the exit code
+pub fn openapi_main(args: &[String]) -> i32 {
+    let output = args.iter().position(|a| a == "--output").and_then(|i| args.get(i + 1));
+    let dirs: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && args[i - 1] == "--output"))
+        .map(|(_, a)| a)
+        .collect();
+    if let Some(unknown) = args.iter().find(|a| a.starts_with("--") && *a != "--output") {
+        eprintln!("unknown option {unknown}\nusage:\n{OPENAPI_USAGE}");
+        return 1;
+    }
+    let [dir] = dirs.as_slice() else {
+        eprintln!("usage:\n{OPENAPI_USAGE}");
+        return 1;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        eprintln!("{dir} is not a folder\nusage:\n{OPENAPI_USAGE}");
+        return 1;
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|n| may_be_domain(n))
+        .map(|n| join2(dir, &n))
+        .collect();
+    js::sort_utf16(&mut names);
+    let mut parts = Vec::new();
+    for file in in_reading_order(&names) {
+        let Ok(text) = std::fs::read_to_string(&file) else { continue };
+        if !is_domain_text(&text) {
+            continue;
+        }
+        if let Err(e) = read_yaml(&text) {
+            eprintln!("{file}: {}", e.first_line());
+            return 1;
+        }
+        parts.push(DomainPart { file, text });
+    }
+    if parts.is_empty() {
+        eprintln!("{dir} has no domain file (kind: domain)\nusage:\n{OPENAPI_USAGE}");
+        return 1;
+    }
+    let merged = merge_domain(&parts);
+    if !merged.problems.is_empty() {
+        for p in &merged.problems {
+            eprintln!("{}:{}:{}: error: {} [{}]", p.file, p.line, p.column, p.message, p.rule.as_str());
+        }
+        return 1;
+    }
+    let id = merged.id.clone().unwrap_or_else(|| basename(dir));
+    let text = format!("{}\n", js::stringify_pretty(&export(&merged.doc, &id), 2));
+    match output {
+        Some(o) => {
+            if let Err(e) = std::fs::write(o, text) {
+                eprintln!("error: {o}: {e}");
+                return 1;
+            }
+        }
+        None => {
+            use std::io::Write;
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(text.as_bytes());
+            let _ = stdout.flush();
+        }
+    }
+    0
+}
