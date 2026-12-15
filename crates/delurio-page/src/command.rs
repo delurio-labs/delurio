@@ -26,6 +26,7 @@ use delurio_core::lazy::Lazy;
 use delurio_core::model::{AssertionResult, Model, model_error};
 use delurio_core::nav::{Level, check_goals, findings, load_nav, menu_rows, view_of};
 use delurio_core::nodepath::{basename, join2, relative, resolve1};
+use delurio_core::openapi_export::OPENAPI_USAGE;
 use delurio_core::screen_only::screen_only;
 use delurio_core::starts::check_starts_walk;
 use delurio_core::story::{main_story_walk, narrate, steps_by_events};
@@ -48,7 +49,7 @@ pub const PAGE_USAGE: &str = "  delurio page <graph dir | graphs folder> [--out 
 
 /// the usage of the whole command line, as cli.ts writes it
 pub fn usage() -> String {
-    ["usage:", CHECK_USAGE, PAGE_USAGE, DIFF_USAGE, AFFECTED_USAGE, COVERAGE_USAGE].join("\n")
+    ["usage:", CHECK_USAGE, PAGE_USAGE, DIFF_USAGE, AFFECTED_USAGE, COVERAGE_USAGE, OPENAPI_USAGE].join("\n")
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

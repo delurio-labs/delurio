@@ -28,6 +28,7 @@ use crate::model::Model;
 use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
+use crate::openapi::check_openapi;
 use crate::schemas::{SchemaKind, is_binding_name, schema_kind_of, validate_file};
 use crate::screen_only::{screen_only, screen_only_groups};
 use crate::starts::check_starts_walk;
@@ -179,6 +180,15 @@ const RULES: &[Rule] = &[
     rule("actor-unknown", "A by names neither human, ai, agent nor ci, nor an actor of its flow's domain (SPEC.md §2, §5)", E),
     rule("actor-not-allowed", "A step by an actor calls an action that no policy for the actor lists in do (SPEC.md §5)", E),
     rule("planned-built", "A planned entity or action names its code (SPEC.md §5)", E),
+    rule("openapi-unreadable", "An OpenAPI document a domain names is not there, not JSON or YAML, or not OpenAPI 3.0 or 3.1 (SPEC.md §5)", E),
+    rule("openapi-route", "An action's route is no operation of the app's OpenAPI documents, or names its path parameters otherwise (SPEC.md §5)", E),
+    rule("openapi-planned-built", "A planned action's route is an operation of the app's OpenAPI documents already (SPEC.md §5)", E),
+    rule("openapi-operation-id", "An action's operation has an operationId that is neither the action's name nor the operationId it gives (SPEC.md §5)", E),
+    rule("openapi-operation-unbound", "An operation of the app's OpenAPI documents is the route of no action of the domain (SPEC.md §5)", E),
+    rule("openapi-schema", "An action's body, query or result and its operation's request body, query parameters or success response differ (SPEC.md §5)", E),
+    rule("openapi-credential", "An operation's success response gives a field of sensitivity: credential (SPEC.md §5)", E),
+    rule("openapi-refusal", "A refusal's status or code is no response of its operation, or a 4xx or a code of the operation is no refusal (SPEC.md §5)", E),
+    rule("openapi-security", "An action that needs something has no security requirement, or one that needs nothing has one (SPEC.md §5)", E),
     rule("graph-warning", "Another warning of the graph", E),
     rule("nav-problem", "A problem of the navigation graph", E),
     rule("nav-note", "A note on the navigation graph", W),
@@ -1578,6 +1588,12 @@ fn check_run(args: &[String]) -> i32 {
         let at = At { line: p.line, column: p.column };
         results.push(result(p.rule.as_str(), &p.file, at, p.message.clone(), &p.graph, p.element.clone()));
     }
+    // each domain held to the app's OpenAPI documents it names, in both directions (SPEC.md §5)
+    let openapi = check_openapi(&files, app.as_deref());
+    for p in &openapi.problems {
+        let at = At { line: p.line, column: p.column };
+        results.push(result(p.rule, &p.file, at, p.message.clone(), &p.graph, p.element.clone()));
+    }
     results.sort_by(|a, b| {
         js::locale_compare(&a.file, &b.file)
             .then(a.line.cmp(&b.line))
@@ -1603,14 +1619,19 @@ fn check_run(args: &[String]) -> i32 {
     let mut said: Vec<String> = Vec::new();
     if no_app {
         let of = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        let what = [
+        let mut what = vec![
             count(anchors.anchors, "source anchor"),
             of(anchors.citations, "citation in words", "citations in words"),
             of(needs.not_looked_for, "piece of evidence", "pieces of evidence"),
         ];
-        let [anchors, citations, evidence] = &what;
+        // the OpenAPI documents, once a domain names one
+        if openapi.documents > 0 {
+            what.push(count(openapi.documents, "OpenAPI document"));
+        }
+        let last = what.pop().unwrap_or_default();
         said.push(format!(
-            "--no-app: {anchors}, {citations} and {evidence} name files of the application, which are not here, and were not looked for (SPEC.md §10)"
+            "--no-app: {} and {last} name files of the application, which are not here, and were not looked for (SPEC.md §10)",
+            what.join(", ")
         ));
     }
     let failing = results.iter().filter(|r| {

@@ -35,6 +35,7 @@ use indexmap::{IndexMap, IndexSet};
 use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain, merge_domain};
 use crate::js::{self, Object, Value};
 use crate::nodepath::{basename, dirname, join2, normalize};
+use crate::openapi::{read_document, route_parts, template};
 use crate::schemas::{SchemaKind, anchors_in, is_binding_name};
 use crate::yaml::{parsing_once, read_yaml};
 
@@ -1320,6 +1321,46 @@ fn select(change: &Change<'_>) -> Affected {
                 for g in targets {
                     let say = format!("{how}: the anchor of {} in {}{invokes}", a.at, d.id);
                     let reason = Reason { precision: Some(precision), ..Reason::new(Rule::Anchor, file, say) };
+                    hit = run.touch(Some(g), reason) || hit;
+                }
+            }
+        }
+
+        // an OpenAPI document a domain names: an anchor of the actions whose routes it has, at file level; one that
+        // cannot be read at the head, of every action of the domain (SPEC.md §9)
+        for d in &model.domains {
+            let Some(named) = d.doc.get("openapi").and_then(Value::as_object) else { continue };
+            for (name, at) in named.iter() {
+                let Some(at) = at.as_str() else { continue };
+                let at = normalize(at);
+                let at = at.strip_prefix("./").unwrap_or(&at);
+                if !paths.contains(&at) {
+                    continue;
+                }
+                let read = change.head.read(at).ok_or_else(String::new).and_then(|t| read_document(&t, at));
+                let (targets, invokes) = match read {
+                    Err(_) => (model.flows_of_domain(d), ""),
+                    Ok(doc) => {
+                        let ops: HashSet<(String, String)> =
+                            doc.operations.iter().map(|o| (o.method.clone(), template(&o.address).0)).collect();
+                        let has = |a: &Value| {
+                            a.get_str("route")
+                                .and_then(route_parts)
+                                .is_some_and(|(m, p)| ops.contains(&(m, template(&p).0)))
+                        };
+                        let actions: Vec<&String> = d
+                            .doc
+                            .get("actions")
+                            .and_then(Value::as_object)
+                            .map(|a| a.iter().filter(|(_, a)| has(a)).map(|(n, _)| n).collect())
+                            .unwrap_or_default();
+                        let unique: IndexSet<usize> = actions.iter().flat_map(|n| model.invoking(d, n)).collect();
+                        (unique.into_iter().collect(), ", which it invokes")
+                    }
+                };
+                for g in targets {
+                    let say = format!("{at} is {said}: the OpenAPI document {name} of {}{invokes}", d.id);
+                    let reason = Reason { precision: Some(Precision::File), ..Reason::new(Rule::Anchor, file, say) };
                     hit = run.touch(Some(g), reason) || hit;
                 }
             }
