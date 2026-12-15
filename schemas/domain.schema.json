@@ -20,6 +20,12 @@
       "description": "The data, by entity name. An entity is the JSON Schema `{ type: object, properties: <fields>, required: <required> }`.",
       "additionalProperties": { "$ref": "#/$defs/entity" }
     },
+    "actors": {
+      "type": "object",
+      "description": "The parties that act on the domain from outside it, by name (SPEC.md §5, Actors): a flow's `by` names them, and where a domain gives them, each policy's `actor` is one of them.",
+      "propertyNames": { "pattern": "^[a-z][A-Za-z0-9]*$", "not": { "enum": ["human", "ai", "agent", "ci"] } },
+      "additionalProperties": { "$ref": "#/$defs/actor" }
+    },
     "policies": {
       "type": "array",
       "description": "Who may do what to which data (delurio's own: no standard says it).",
@@ -277,13 +283,25 @@
         "source": { "$ref": "#/$defs/sourceAnchor" }
       }
     },
+    "actor": {
+      "type": "object",
+      "description": "A party that acts on the domain from outside it.",
+      "required": ["kind", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "description": "One of the four kinds a state's `by` gives, or `system`: another program, such as a merchant's backend, a person's wallet app or the receiver of a webhook.", "enum": ["human", "ai", "agent", "ci", "system"] },
+        "title": { "type": "string", "description": "The actor in words, as the page and the revision diff name it.", "examples": ["the merchant's backend"] },
+        "note": { "type": "string", "description": "The author's own words about the actor, which no tool reads." },
+        "source": { "$ref": "#/$defs/sourceAnchor" }
+      }
+    },
     "policy": {
       "type": "object",
       "description": "Who may do what to which data.",
       "required": ["actor"],
       "additionalProperties": false,
       "properties": {
-        "actor": { "type": "string", "description": "Who the policy is for.", "examples": ["end-user", "anyone", "agent"] },
+        "actor": { "type": "string", "description": "Who the policy is for: in a domain that gives `actors`, one of them by its name (SPEC.md §5, Actors).", "examples": ["end-user", "anyone", "merchantBackend"] },
         "needs": { "type": "string", "description": "What the actor must hold.", "examples": ["session"] },
         "where": { "type": "string", "description": "The condition under which it holds, in words." },
         "read": { "$ref": "#/$defs/names", "description": "The entities of the domain the actor may read." },

@@ -88,6 +88,11 @@
       "description": "The id of a graph.",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
     },
+    "by": {
+      "description": "Who takes a step: one of the four kinds, or an actor of the flow's domain by its name (SPEC.md §5, Actors).",
+      "anyOf": [{ "enum": ["human", "ai", "agent", "ci"] }, { "$ref": "#/$defs/identifier" }],
+      "examples": ["human", "ci", "merchantBackend"]
+    },
     "identifier": {
       "type": "string",
       "description": "An identifier of the graph: English camelCase (SPEC.md §1, Text).",
@@ -238,10 +243,7 @@
       "properties": {
         "title": { "type": "string", "description": "The state in words; the id is used when it is missing." },
         "description": { "type": "string", "description": "What happens in the state, in words." },
-        "by": {
-          "description": "Who does the step: `human`, `ai`, `agent` or `ci`. A server step with no actor has none.",
-          "enum": ["human", "ai", "agent", "ci"]
-        },
+        "by": { "$ref": "#/$defs/by", "description": "Who does the step: `human`, `ai`, `agent` or `ci`, or an actor of the flow's domain (SPEC.md §5, Actors). A server step with no actor has none." },
         "goal": { "type": "boolean", "description": "`true` on the state the flow is for, the one it keeps returning to (for flows that never end)." },
         "includes": { "type": "array", "description": "What the step covers beyond its title, each in words.", "items": { "type": "string" } },
         "invoke": { "$ref": "#/$defs/invoke" },
@@ -319,6 +321,7 @@
         "guard": { "$ref": "#/$defs/expression", "description": "The transition is taken only when this holds: an expression, or the name of a guard." },
         "effect": { "type": "array", "description": "The effects applied, in order, when the transition is taken.", "items": { "$ref": "#/$defs/identifier" } },
         "say": { "type": "string", "description": "The transition in words." },
+        "by": { "$ref": "#/$defs/by", "description": "Who sends the transition's event, where that is another party than the state's `by` (SPEC.md §2, Events)." },
         "starts": { "$ref": "#/$defs/starts" },
         "neverTaken": { "type": "string", "minLength": 1, "description": "Why no situation the flow starts in takes this transition, which is written all the same: `check` does not fail on it as never taken, and fails if a situation takes it (SPEC.md §2)." },
         "source": { "$ref": "#/$defs/sourceAnchor" }
