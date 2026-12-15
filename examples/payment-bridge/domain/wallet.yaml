@@ -1,0 +1,15 @@
+# The wallet's part of the payment bridge (SPEC.md §5, Actors): the person's wallet app posts its answer to the
+# request's response address itself, so it is an actor of its own, allowed only that.
+schema: delurio-graph/0
+kind: domain
+id: example.bridge
+actors:
+  wallet: { kind: system, title: the person's wallet app }
+policies:
+  - { actor: wallet, do: [postPresentation] }
+actions:
+  postPresentation:
+    route: POST /responses/{id}
+    body: { type: object, required: [vp_token, state], properties: { vp_token: { type: string }, state: { type: string } } }
+    result: { status: 200 }
+    refusals: { INVALID_REQUEST: { status: 400 } }
