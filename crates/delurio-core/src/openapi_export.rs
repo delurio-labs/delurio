@@ -131,7 +131,7 @@ pub fn export(doc: &Object, id: &str) -> Value {
     info.insert("version", s("0"));
 
     let mut paths = Object::new();
-    let mut schemes: Vec<String> = Vec::new();
+    let mut schemes: Vec<(String, String)> = Vec::new(); // a scheme's name, and the needs it stands for
     for (name, a) in actions.iter() {
         if !a.is_object() || a.get("serverFn").is_some() || a.get("planned").is_some() {
             continue;
@@ -232,10 +232,8 @@ pub fn export(doc: &Object, id: &str) -> Value {
         op.insert("responses", Value::Object(responses));
         let security = match a.get_str("needs") {
             Some(needs) => {
-                if !schemes.iter().any(|x| x == needs) {
-                    schemes.push(needs.to_string());
-                }
-                vec![obj([(needs, Value::Array(Vec::new()))])]
+                let name = scheme_name(needs, &mut schemes);
+                vec![obj([(name.as_str(), Value::Array(Vec::new()))])]
             }
             None => Vec::new(),
         };
@@ -269,9 +267,9 @@ pub fn export(doc: &Object, id: &str) -> Value {
     }
     if !schemes.is_empty() {
         let mut each = Object::new();
-        for name in &schemes {
+        for (name, needs) in &schemes {
             let words = format!(
-                "What the action needs, {name} in delurio's needs: the graph does not say how the app takes it"
+                "What the action needs (delurio's needs): {needs}. The graph does not say how the app takes it"
             );
             each.insert(name.clone(), obj([("type", s("http")), ("scheme", s("bearer")), ("description", s(&words))]));
         }
@@ -285,6 +283,37 @@ pub fn export(doc: &Object, id: &str) -> Value {
         root.insert("components", Value::Object(components));
     }
     Value::Object(root)
+}
+
+/// the name of the security scheme a `needs` stands for: the word itself when OpenAPI takes it as a name
+/// (`^[a-zA-Z0-9._-]+$`), else its words made one, each other character a `-`, and a number after a name taken
+fn scheme_name(needs: &str, schemes: &mut Vec<(String, String)>) -> String {
+    if let Some((name, _)) = schemes.iter().find(|(_, n)| n == needs) {
+        return name.clone();
+    }
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    let base = if !needs.is_empty() && needs.chars().all(ok) {
+        needs.to_string()
+    } else {
+        let mut slug = String::new();
+        for c in needs.chars() {
+            let c = if ok(c) { c } else { '-' };
+            if !(c == '-' && slug.ends_with('-')) {
+                slug.push(c);
+            }
+        }
+        let slug: String = slug.trim_matches('-').chars().take(48).collect();
+        let slug = slug.trim_end_matches('-').to_string();
+        if slug.is_empty() { "needs".to_string() } else { slug }
+    };
+    let mut name = base.clone();
+    let mut n = 1;
+    while schemes.iter().any(|(taken, _)| *taken == name) {
+        n += 1;
+        name = format!("{base}-{n}");
+    }
+    schemes.push((name.clone(), needs.to_string()));
+    name
 }
 
 /// `delurio openapi <domain folder> [--output <file>]`: the exit code
@@ -356,4 +385,28 @@ pub fn openapi_main(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_needs_in_words_is_made_a_scheme_name() {
+        let mut schemes = Vec::new();
+        assert_eq!(scheme_name("session", &mut schemes), "session");
+        assert_eq!(
+            scheme_name("course.view on the course, then the caller's own rows", &mut schemes),
+            "course.view-on-the-course-then-the-caller-s-own"
+        );
+        assert_eq!(
+            scheme_name("course.view on the course; then the caller's own rows", &mut schemes),
+            "course.view-on-the-course-then-the-caller-s-own-2"
+        );
+        assert_eq!(scheme_name("session", &mut schemes), "session");
+        assert_eq!(scheme_name("¿?", &mut schemes), "needs");
+        assert_eq!(schemes.len(), 4);
+        let long = scheme_name(&"a b ".repeat(40), &mut schemes);
+        assert!(long.len() <= 48 && !long.ends_with('-'), "{long}");
+    }
 }
