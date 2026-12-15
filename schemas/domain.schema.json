@@ -14,7 +14,13 @@
     "summary": { "type": "string", "description": "What the domain covers, in a few plain sentences." },
     "status": { "$ref": "#/$defs/status" },
     "source": { "$ref": "#/$defs/sourceAnchor" },
-    "openapi": { "type": "string", "description": "The OpenAPI document the app already publishes, relative to this file; each action then names its operation by `operationId` instead of copying it." },
+    "openapi": {
+      "type": "object",
+      "description": "The app's own OpenAPI documents (3.0 or 3.1, JSON or YAML), each by a name of its own, each a path from the application's repository root. `check` holds the domain to them in both directions: every route is an operation of theirs, and every operation of theirs the route of an action (SPEC.md §5). In a split domain each file may name its own.",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 },
+      "examples": [{ "api": "openapi.json" }, { "merchant": "api/openapi/merchant.v1.json" }]
+    },
     "entities": {
       "type": "object",
       "description": "The data, by entity name. An entity is the JSON Schema `{ type: object, properties: <fields>, required: <required> }`.",
@@ -233,7 +239,7 @@
           "description": "The action is a server function: the product's own pages call it through their framework (such as TanStack Start's `createServerFn`), at an address the framework gives it, and nobody else calls it. Its method: `GET` reads and changes nothing, `POST` may write. It is no OpenAPI operation, so it has no `route`, no `query` and no `operationId`; its input is its `body`, whatever its method (SPEC.md §5).",
           "enum": ["GET", "POST"]
         },
-        "operationId": { "type": "string", "description": "The operation in the app's own OpenAPI document (named at the top with `openapi:`), when it is not this action's name. Only a route has one." },
+        "operationId": { "type": "string", "description": "The operationId of this action's operation in the app's own OpenAPI documents (named at the top with `openapi:`) and in the document it is written out as, when it is not this action's name. Only a route has one." },
         "summary": { "type": "string", "description": "OpenAPI: the operation in a few words." },
         "description": { "type": "string", "description": "OpenAPI: what the operation or the step does, in words." },
         "needs": { "type": "string", "description": "delurio: what the caller must hold (the operation's security requirement).", "examples": ["session"] },
