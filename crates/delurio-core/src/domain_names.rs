@@ -1,7 +1,7 @@
 //! The names a domain gives one another (SPEC.md §5), each held to what the domain has, all its files read as one: an
 //! action's `returns` and every `references` (on an entity's field, or in a body, a query, a result or a refusal's body)
 //! name an entity; an entity's `key` and `required` name its own fields; a policy's `do` names actions, and its `read`
-//! and `write` entities. A name that the domain does not have is an error, as a flow's `invoke` names are (decided on
+//! and `write` entities, and in a domain that gives `actors`, its `actor` is one of them. A name that the domain does not have is an error, as a flow's `invoke` names are (decided on
 //! 16 Nov 2026, d-1116-10). Each finding is given in the file that gives the name, at its line, with a note where another
 //! domain beside it has the entity: a domain names only its own, and one domain may be split across files instead.
 //! The port of domain-names.ts.
@@ -159,6 +159,7 @@ pub fn check_domain_names(
     let empty = Object::new();
     let entities = doc.get("entities").and_then(Value::as_object).unwrap_or(&empty);
     let actions = doc.get("actions").and_then(Value::as_object).unwrap_or(&empty);
+    let actors = doc.get("actors").and_then(Value::as_object);
     let is_entity = |name: &str| entities.contains_key(name);
     let is_action = |name: &str| actions.contains_key(name);
     let fields_of = |entity: &str| entities.get(entity).and_then(|e| e.get("fields")).and_then(Value::as_object);
@@ -287,6 +288,19 @@ pub fn check_domain_names(
         for (i, p) in data.get("policies").and_then(Value::as_array).into_iter().flatten().enumerate() {
             let Value::Object(p) = p else { continue };
             let actor = p.get("actor").and_then(Value::as_str).map_or_else(|| i.to_string(), str::to_string);
+            // a domain that gives actors names each policy's actor among them (SPEC.md §5, Actors)
+            if let Some(actors) = actors
+                && let Some(Value::String(named)) = p.get("actor")
+                && !actors.contains_key(named)
+            {
+                at(
+                    NameRule::PolicyUnknown,
+                    strs(&["policies", &i.to_string(), "actor"]),
+                    format!("a policy is for {named}, which is not an actor of the domain {id} (SPEC.md §5, Actors)"),
+                    format!("policies/{actor}/actor"),
+                    None,
+                );
+            }
             for key in ["do", "read", "write"] {
                 let Some(Value::Array(names)) = p.get(key) else { continue };
                 for (j, name) in names.iter().enumerate() {
@@ -424,6 +438,46 @@ mod tests {
                 message: "Person is an entity of the domain people: a domain names only its own entities, and one domain may be split across the files of its directory (SPEC.md §5)".into(),
             }]
         );
+    }
+
+    #[test]
+    fn a_domain_that_gives_actors_names_each_policy_s_actor_among_them() {
+        // the actors are given in one file and a policy for one that is not there in another: the finding is where the
+        // policy names it; a domain that gives no actors keeps its policies' actors in words
+        let parts = [
+            DomainPart {
+                file: "b/domain.yaml".into(),
+                text: "kind: domain\nid: b\nactors:\n  wallet: { kind: system, title: the wallet }\nactions:\n  post: {}\n".into(),
+            },
+            DomainPart {
+                file: "b/merchant.yaml".into(),
+                text: "kind: domain\nid: b\npolicies:\n  - { actor: wallet, do: [post] }\n  - { actor: merchant, do: [post] }\n"
+                    .into(),
+            },
+        ];
+        let doc = crate::domain::merge_domain(&parts).doc;
+        let found = check_domain_names(&parts, &doc, "b", &nowhere);
+        let said: Vec<(&str, &str, usize, usize, &str, &str)> = found
+            .iter()
+            .map(|p| (p.rule.as_str(), p.file.as_str(), p.line, p.column, p.message.as_str(), p.element.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [(
+                "policy-unknown",
+                "b/merchant.yaml",
+                5,
+                7,
+                "a policy is for merchant, which is not an actor of the domain b (SPEC.md §5, Actors)",
+                "policies/merchant/actor"
+            )]
+        );
+        let words = [DomainPart {
+            file: "w.yaml".into(),
+            text: "kind: domain\nid: w\npolicies:\n  - { actor: anyone }\n".into(),
+        }];
+        let doc = crate::domain::merge_domain(&words).doc;
+        assert_eq!(check_domain_names(&words, &doc, "w", &nowhere), []);
     }
 
     #[test]
