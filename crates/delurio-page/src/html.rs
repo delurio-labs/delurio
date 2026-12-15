@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use delurio_core::actors::Actors;
 use delurio_core::changes::Domain;
 use delurio_core::check::count;
 use delurio_core::edges::{EdgeKind, NodeKind, collect_edges, exit_line, kind_of, press_label, response_line};
@@ -224,7 +225,7 @@ fn swatch_line(cls: &str) -> String {
     )
 }
 
-fn legend(g: &Graph, ex: &Exploration, has_main: bool) -> String {
+fn legend(g: &Graph, ex: &Exploration, has_main: bool, actors: &Actors) -> String {
     let states: Vec<(&str, State<'_>)> = g.flow().states().collect();
     let edges = collect_edges(g, ex);
     let mut items: Vec<String> = Vec::new();
@@ -240,7 +241,13 @@ fn legend(g: &Graph, ex: &Exploration, has_main: bool) -> String {
     if edges.iter().any(|e| e.kind == EdgeKind::Route) {
         add(swatch_line("route"), "dotted line: decided by a rule, nobody acts");
     }
-    let by = |w: &str| states.iter().any(|(_, s)| s.0.get("by").and_then(Value::as_str) == Some(w));
+    // the kind each step is drawn in: its `by`, or the kind of the actor it names (SPEC.md §5, Actors)
+    let by_kinds: Vec<(&str, Option<&str>)> = states
+        .iter()
+        .filter_map(|(_, s)| s.0.get("by").and_then(Value::as_str))
+        .map(|b| (b, actors.kind_of(b)))
+        .collect();
+    let by = |w: &str| by_kinds.iter().any(|(_, k)| *k == Some(w));
     if by("human") {
         add(swatch_node("human", 4, false), "a person does it (editor, review, approval)");
     }
@@ -252,6 +259,16 @@ fn legend(g: &Graph, ex: &Exploration, has_main: bool) -> String {
     }
     if by("ci") {
         add(swatch_node("ci", 0, false), "CI does it, automatically");
+    }
+    // another program takes the step: the actors of kind system the flow names, by their titles, in the domain's order
+    let systems: Vec<&str> = actors
+        .0
+        .values()
+        .filter(|a| a.kind == "system" && by_kinds.iter().any(|(b, _)| *b == a.name))
+        .map(|a| a.title.as_str())
+        .collect();
+    if !systems.is_empty() {
+        add(swatch_node("system", 4, false), &format!("another system does it: {}", systems.join(", ")));
     }
     if states.iter().any(|(_, s)| s.goal()) {
         add(swatch_node("goal", 4, false), "green: the goal the flow keeps returning to");
@@ -357,7 +374,7 @@ pub fn render_page(p: &PageInput<'_>) -> Result<String> {
         "<div class=\"scroll panel-main pz\">{}</div><div class=\"scroll panel-full pz\">{}</div></div>",
         p.spine_main, p.spine_full
     ));
-    out.push(legend(g, ex, main.is_some()));
+    out.push(legend(g, ex, main.is_some(), &Actors::of(p.domain)));
     let covers: Vec<(&str, State<'_>)> = flow.states().filter(|(_, s)| has_items(s.0.get("includes"))).collect();
     if !covers.is_empty() {
         out.push("<h2>What each step covers</h2><div class=\"covers\">".into());

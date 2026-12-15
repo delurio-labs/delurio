@@ -4,7 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use delurio_core::edges::{EdgeKind, NodeKind, VizEdge, collect_edges, kind_of, node_line, wrap};
+use delurio_core::actors::Actors;
+use delurio_core::edges::{EdgeKind, NodeKind, VizEdge, collect_edges, kind_of, node_line_with, wrap};
 use delurio_core::error::Error;
 use delurio_core::graph::{Graph, given, title_of};
 use delurio_core::js::{self, Object, Value};
@@ -81,7 +82,7 @@ fn strs(items: &[&str]) -> Value {
 
 /// The graph `renderSpine` hands to `new ELK().layout`, exactly as spine.ts builds it: the start, every state the view
 /// draws, and one edge per pair of states, its label holding every transition between them.
-pub fn spine_graph(g: &Graph, ex: &Exploration, view: View, _story: Option<&[PathStep]>) -> Value {
+pub fn spine_graph(g: &Graph, ex: &Exploration, view: View, _story: Option<&[PathStep]>, actors: &Actors) -> Value {
     let edges = edges_of(g, ex, view);
     let initial = initial_of(g);
     let mut visible: HashSet<&str> = HashSet::from([initial.as_str()]);
@@ -94,7 +95,7 @@ pub fn spine_graph(g: &Graph, ex: &Exploration, view: View, _story: Option<&[Pat
     let mut children = vec![obj([("id", START.into()), ("width", 14.0.into()), ("height", 14.0.into())])];
     for name in names {
         let title = js::len16(&title_of(g.flow(), name)) as f64 * CHAR_TITLE;
-        let line = js::len16(&node_line(g, name)) as f64 * CHAR_LINE;
+        let line = js::len16(&node_line_with(g, name, actors)) as f64 * CHAR_LINE;
         let width = (150f64.max(title).max(line) + 36.0).ceil();
         let mut node = Object::from_iter([("id", Value::from(name)), ("width", width.into()), ("height", 58.0.into())]);
         if kind_of(g, name) == NodeKind::Exit {
@@ -180,7 +181,14 @@ fn path(e: &Value) -> String {
 /// Every state's group carries `data-state`, and every edge and its label `data-from` and `data-to`: one edge is drawn
 /// per pair of states, its label holding every transition between them. `story`: the states to draw as the story
 /// (`on-main`), in order.
-pub fn spine_svg(g: &Graph, ex: &Exploration, view: View, story: Option<&[PathStep]>, laid_out: &Value) -> String {
+pub fn spine_svg(
+    g: &Graph,
+    ex: &Exploration,
+    view: View,
+    story: Option<&[PathStep]>,
+    laid_out: &Value,
+    actors: &Actors,
+) -> String {
     let edges = edges_of(g, ex, view);
     let v = view.as_str();
 
@@ -298,9 +306,12 @@ pub fn spine_svg(g: &Graph, ex: &Exploration, view: View, story: Option<&[PathSt
         let screen = kind == NodeKind::Screen;
         let open = if screen { format!("<a href=\"#screen-{}\">", esc(&id)) } else { String::new() };
         let close = if screen { "</a>" } else { "" };
-        let by_value = s.get("by");
-        let by = by_value.map_or_else(String::new, |b| format!(" by-{}", js::to_js_string(b)));
-        let by_is = |w: &str| by_value.and_then(Value::as_str) == Some(w);
+        // a step by an actor of the domain is drawn in the actor's kind (SPEC.md §5, Actors); a name that is neither
+        // keeps its own class, as before
+        let by_text = s.get("by").map(js::to_js_string);
+        let by_kind = by_text.as_deref().map(|b| actors.kind_of(b).unwrap_or(b));
+        let by = by_kind.map_or_else(String::new, |b| format!(" by-{b}"));
+        let by_is = |w: &str| by_kind == Some(w);
         let includes = st.includes();
         let mut tip = vec![given(s, "description").map_or_else(|| id.clone(), js::to_js_string)];
         tip.extend(includes.iter().map(|i| format!("+ {i}")));
@@ -363,7 +374,7 @@ pub fn spine_svg(g: &Graph, ex: &Exploration, view: View, story: Option<&[PathSt
             "<text class=\"nline\" x=\"{}\" y=\"{}\" text-anchor=\"middle\">{}{}</text>",
             r1(x + w / 2.0),
             r1(y + 44.0),
-            esc(&node_line(g, &id)),
+            esc(&node_line_with(g, &id, actors)),
             if unreachable { " · unreachable" } else { "" }
         ));
         out.push(format!("</g>{close}"));
@@ -396,10 +407,16 @@ fn node_kind_name(k: NodeKind) -> &'static str {
 }
 
 /// `await renderSpine(g, ex, view, story)`: the diagram laid out by the elkjs of this crate
-pub fn render_spine(g: &Graph, ex: &Exploration, view: View, story: Option<&[PathStep]>) -> Result<String, Error> {
-    let laid = crate::elk::layout(&spine_graph(g, ex, view, story))
+pub fn render_spine(
+    g: &Graph,
+    ex: &Exploration,
+    view: View,
+    story: Option<&[PathStep]>,
+    actors: &Actors,
+) -> Result<String, Error> {
+    let laid = crate::elk::layout(&spine_graph(g, ex, view, story, actors))
         .map_err(|e| Error::graph(format!("the diagram cannot be laid out: {e}"), None))?;
-    Ok(spine_svg(g, ex, view, story, &laid))
+    Ok(spine_svg(g, ex, view, story, &laid, actors))
 }
 
 #[cfg(test)]
@@ -416,7 +433,11 @@ mod tests {
         let m = Model::new(g.flow.clone());
         let ex = explore(&m, None, None).unwrap();
         let story = main_story_index(&g, &ex).map(|i| steps_to(&m, &ex, i).unwrap());
-        (spine_graph(&g, &ex, view, story.as_deref()), render_spine(&g, &ex, view, story.as_deref()).unwrap())
+        let none = Actors::default();
+        (
+            spine_graph(&g, &ex, view, story.as_deref(), &none),
+            render_spine(&g, &ex, view, story.as_deref(), &none).unwrap(),
+        )
     }
 
     #[test]

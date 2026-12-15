@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
+use crate::actors::Actors;
 use crate::compare::{
     Change, Key, Op, Shift, deep_diff, field_changes, join_words, match_ordered, member, moved, op_of, other_keys,
     quote, raw, same, strict_eq, text, union, value_changes, word_changes,
@@ -41,10 +42,10 @@ fn by_words(by: &str) -> Option<&'static str> {
     }
 }
 
-/// `BY_WORDS[String(v)] ?? String(v)`
-fn by_text(v: Option<&Value>) -> String {
+/// `BY_WORDS[String(v)] ?? String(v)`, and an actor of the flow's domain by its title (SPEC.md §5, Actors)
+fn by_text(v: Option<&Value>, actors: &Actors) -> String {
     let t = text(v);
-    by_words(&t).map_or(t, str::to_string)
+    by_words(&t).map(str::to_string).or_else(|| actors.title(&t).map(str::to_string)).unwrap_or(t)
 }
 
 /// `String(v ?? fallback)`
@@ -64,7 +65,7 @@ fn state_name(g: &Graph, id: &str) -> String {
     if g.flow().state(id).is_none() { id.to_string() } else { quote(&title_of(g.flow(), id)) }
 }
 
-fn step_kind(g: &Graph, id: &str) -> String {
+fn step_kind(g: &Graph, id: &str, actors: &Actors) -> String {
     let Some(st) = g.flow().state(id) else { return "a server step".to_string() };
     if st.is_final() {
         return format!("an ending: {}", exit_line(st));
@@ -73,7 +74,7 @@ fn step_kind(g: &Graph, id: &str) -> String {
         return "a goal".to_string();
     }
     if let Some(by) = st.0.get("by") {
-        return format!("done by {}", by_text(Some(by)));
+        return format!("done by {}", by_text(Some(by), actors));
     }
     match kind_of(g, id) {
         NodeKind::Screen => "a screen".to_string(),
@@ -82,7 +83,7 @@ fn step_kind(g: &Graph, id: &str) -> String {
     }
 }
 
-fn invoke_words(v: Option<&Value>) -> String {
+fn invoke_words(v: Option<&Value>, actors: &Actors) -> String {
     let inv = raw(v);
     if let Some(Value::String(a)) = inv.get("action") {
         return format!("the action {a}");
@@ -91,7 +92,8 @@ fn invoke_words(v: Option<&Value>) -> String {
         return format!("the flow {f}");
     }
     if let Some(Value::String(e)) = inv.get("external") {
-        return e.clone();
+        // an external that names an actor of the domain is said by its title (SPEC.md §2)
+        return actors.title(e).map_or_else(|| e.clone(), str::to_string);
     }
     "nothing".to_string()
 }
@@ -204,6 +206,9 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
     let flow_title =
         |f: &Value| either(f.get("title"), None).map_or_else(|| humanize(&text(f.get("id"))), js::to_js_string);
     let initial = |f: &Value| text(f.get("initial"));
+    // who takes a step, said by the title of an actor of the side's domain (SPEC.md §5, Actors)
+    let actors_b = Actors::of_doc(b.domain.as_ref().map(|d| &d.doc));
+    let actors_a = Actors::of_doc(a.domain.as_ref().map(|d| &d.doc));
 
     // the flow itself
     out.extend(field_changes(
@@ -482,7 +487,7 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
         let key = format!("state {id}");
         let (Some(xs), Some(ys)) = (x, y) else {
             if x.is_none() {
-                let say = format!("New step {} ({}).", state_name(&a.g, &id), step_kind(&a.g, &id));
+                let say = format!("New step {} ({}).", state_name(&a.g, &id), step_kind(&a.g, &id, &actors_a));
                 out.push(Change::new("steps", key, Op::Added, Some(say)));
             } else {
                 out.push(Change::new(
@@ -507,8 +512,8 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
                     "by" => match q {
                         None => format!("{name} no longer says who does it."),
                         Some(q) => {
-                            let was = p.map_or_else(String::new, |p| format!(" (was {})", by_text(Some(p))));
-                            format!("{name} is now done by {}{was}.", by_text(Some(q)))
+                            let was = p.map_or_else(String::new, |p| format!(" (was {})", by_text(Some(p), &actors_b)));
+                            format!("{name} is now done by {}{was}.", by_text(Some(q), &actors_a))
                         }
                     },
                     "goal" => {
@@ -522,7 +527,9 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
                         None => format!("{name} has no description any more."),
                         Some(q) => format!("{name} has a new description: {}.", quote(&js::to_js_string(q))),
                     },
-                    "invoke" => format!("{name} now calls {} (was {}).", invoke_words(q), invoke_words(p)),
+                    "invoke" => {
+                        format!("{name} now calls {} (was {}).", invoke_words(q, &actors_a), invoke_words(p, &actors_b))
+                    }
                     "response" => match q {
                         None => format!("{name} no longer says what it answers."),
                         Some(q) => {
@@ -593,7 +600,7 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
     // rules after it look rewritten; a pair that changed place relative to the other pairs is reported as moved.
     let mut ways: Vec<(String, String)> = Vec::new();
     let mut added: Vec<String> = Vec::new();
-    const TRANSITION_KNOWN: [&str; 6] = ["target", "guard", "effect", "say", "starts", "source"];
+    const TRANSITION_KNOWN: [&str; 7] = ["target", "guard", "effect", "say", "by", "starts", "source"];
     let k_guard = |t: &Value| Some(given(t, "guard").map_or_else(String::new, js::to_js_string));
     let k_say = |t: &Value| given(t, "say").map(js::to_js_string);
     // `t.target` as a Map key: undefined is a key of its own, null pairs nothing
@@ -660,6 +667,15 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
                         ),
                         "guard" => format!("{cap}: the condition changed."),
                         "effect" => format!("{cap}: what it records changed."),
+                        "by" => match q.get("by") {
+                            None => format!("{cap} no longer says who sends it."),
+                            Some(by) => {
+                                let was = p
+                                    .get("by")
+                                    .map_or_else(String::new, |w| format!(" (was {})", by_text(Some(w), &actors_b)));
+                                format!("{cap} is now sent by {}{was}.", by_text(Some(by), &actors_a))
+                            }
+                        },
                         "starts" => {
                             if q.get("starts").is_none() {
                                 format!("{cap} no longer starts {}.", text(member(p.get("starts"), "flow")))
@@ -1411,6 +1427,48 @@ mod tests {
         assert_eq!(now, ["List item “option” is now read-only on “Answering”."]);
         let no_longer = said(exam("ListItem", &read_only), exam("ListItem", &|u| u));
         assert_eq!(no_longer, ["List item “option” is no longer read-only on “Answering”."]);
+    }
+
+    // a step by an actor of the domain, a transition sent by one and an external that names one are said by the
+    // actor's title (SPEC.md §5, Actors)
+    #[test]
+    fn an_actor_is_said_by_its_title() {
+        let graph = |flow: &str| Graph {
+            dir: "f".into(),
+            flow: js::json_parse(flow).expect("JSON"),
+            ui: Value::Object(Object::new()),
+            catalog: Value::Object(Object::new()),
+            locale: None,
+        };
+        let domain = FlowDomain {
+            file: "domain.yaml".into(),
+            doc: js::json_parse(
+                r#"{"actors":{"wallet":{"kind":"system","title":"the person's wallet app"},"merchantBackend":{"kind":"system","title":"the merchant's backend"},"merchantWebhook":{"kind":"system","title":"the merchant's webhook receiver"}}}"#,
+            )
+            .expect("JSON"),
+        };
+        let b = FlowSide {
+            g: graph(
+                r#"{"initial":"waiting","states":{"waiting":{"title":"Wait","by":"human","on":{"POSTED":"telling","CANCEL":"done"}},"telling":{"title":"Tell","invoke":{"external":"hook"},"on":{"DONE":"done","FAIL":"done"}},"done":{"type":"final"}}}"#,
+            ),
+            domain: Some(domain.clone()),
+        };
+        let a = FlowSide {
+            g: graph(
+                r#"{"initial":"waiting","states":{"waiting":{"title":"Wait","by":"wallet","on":{"POSTED":"telling","CANCEL":{"target":"done","by":"merchantBackend"}}},"telling":{"title":"Tell","invoke":{"external":"merchantWebhook"},"on":{"DONE":"done","FAIL":"done"}},"done":{"type":"final"},"asked":{"title":"Ask","by":"merchantBackend","on":{"GO":"done"}}}}"#,
+            ),
+            domain: Some(domain),
+        };
+        let s = flow_structure(&b, &a).expect("compared");
+        let said: Vec<String> = s.changes.into_iter().filter_map(|c| c.say).collect();
+        for line in [
+            "New step “Ask” (done by the merchant's backend).",
+            "“Wait” is now done by the person's wallet app (was a person).",
+            "“Tell” now calls the merchant's webhook receiver (was hook).",
+        ] {
+            assert!(said.iter().any(|x| x == line), "{line} not in {said:?}");
+        }
+        assert!(said.iter().any(|x| x.ends_with("is now sent by the merchant's backend.")), "{said:?}");
     }
 
     // a repeat's sample rows are compared as their JSON, and said so (SPEC.md §4)
