@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.25.0 (unreleased)
+## 0.25.0 (2026-12-16)
 
 This release lets a graph name the programs outside the service that take its steps (SPEC.md §2, Events; §5, Actors): a merchant's backend, a person's wallet app, the receiver of a webhook. A domain names them under `actors`, a state's or a transition's `by` names one of them where it named only `human`, `ai`, `agent` or `ci`, and a domain that gives actors binds its policies' `actor` to them. Three new errors fail `--strict`, so it bumps the minor; a graph that gives no actors is judged as before.
 
