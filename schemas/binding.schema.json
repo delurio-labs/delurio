@@ -162,6 +162,22 @@
             "$comment": "a source is { json: <path> } or { dotenv: <path> }"
           }
         },
+        "vars": {
+          "type": "object",
+          "description": "Values for {placeholders} of every walk, given in the binding: a text, a number, true or false, or a map or a list of them ({pkce.challenge}). A scenario's vars come over them, by name.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][\\w-]*$"
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array"
+            ]
+          }
+        },
         "signIn": {
           "type": "array",
           "description": "How an account signs in: the actions, with the account's fields as {placeholders}. It signs in whoever acts, so no action carries `as`.",
@@ -392,7 +408,7 @@
               },
               "signIn": {
                 "type": "boolean",
-                "description": "false: the account is not signed in through signIn first."
+                "description": "false: the account is not signed in through signIn first. On a flow replayed over HTTP a walk signs in only where it is true, before its setup."
               },
               "open": {
                 "type": "string",
@@ -406,10 +422,13 @@
                 "additionalProperties": {
                   "type": [
                     "string",
-                    "number"
+                    "number",
+                    "boolean",
+                    "object",
+                    "array"
                   ]
                 },
-                "description": "Values for {placeholders} of this scenario's walks. A var is not named like a field of an account the scenario acts as."
+                "description": "Values for {placeholders} of this scenario's walks, over the binding's vars: a text, a number, true or false, or a map or a list of them ({pkce.challenge}). Filled where they are used, so a var may give a value its setup keeps. A var is not named like a field of an account the scenario acts as."
               },
               "samples": {
                 "type": "object",
@@ -475,18 +494,50 @@
                   }
                 }
               },
+              "walks": {
+                "type": "array",
+                "minItems": 1,
+                "description": "On a flow replayed over HTTP: the walks of this scenario, each the events it sends in order from the scenario's start; the steps the server takes on its own pass by themselves. A scenario that lists them is walked along them and no other way.",
+                "items": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "examples": [
+                  [
+                    [
+                      "SHOW",
+                      "SUBMIT"
+                    ],
+                    [
+                      "SUBMIT"
+                    ]
+                  ]
+                ]
+              },
+              "request": {
+                "$ref": "#/$defs/requestOver"
+              },
+              "skip": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Why no walk from this scenario's start can be made on the app: a walk planned from it is reported not bound, with this reason."
+              },
               "setup": {
                 "type": "array",
-                "description": "Commands run before the walk, such as seeding the database: run only.",
+                "description": "Done before the walk, such as seeding the database: commands, and on a flow with no screen requests too.",
                 "items": {
-                  "$ref": "#/$defs/runOnly"
+                  "$ref": "#/$defs/step"
                 }
               },
               "teardown": {
                 "type": "array",
-                "description": "Commands run after the walk: run only.",
+                "description": "Done after the walk: commands, and on a flow with no screen requests too.",
                 "items": {
-                  "$ref": "#/$defs/runOnly"
+                  "$ref": "#/$defs/step"
                 }
               },
               "javaScript": {
@@ -560,7 +611,34 @@
                 }
               }
             },
-            "description": "How a walk starts: where (`given`), as whom, on which page, after what setup."
+            "description": "How a walk starts: where (`given`), as whom, on which page, after what setup.",
+            "allOf": [
+              {
+                "$comment": "a scenario that is skipped is a start, and no walk",
+                "if": {
+                  "required": [
+                    "skip"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "as": false,
+                    "signIn": false,
+                    "open": false,
+                    "vars": false,
+                    "samples": false,
+                    "then": false,
+                    "walks": false,
+                    "request": false,
+                    "setup": false,
+                    "teardown": false,
+                    "javaScript": false,
+                    "viewport": false,
+                    "enter": false
+                  }
+                }
+              }
+            ]
           }
         },
         "events": {
@@ -2243,19 +2321,35 @@
             "url": {
               "type": "string",
               "minLength": 1,
-              "description": "The whole address, its app included.",
+              "description": "The whole address, its app included, or a path from / on the binding's first app.",
               "examples": [
-                "{api}/oauth/token"
+                "{api}/oauth/token",
+                "/oauth/token"
               ]
             },
             "query": {
               "type": "object",
-              "description": "The query's parameters, added to the address.",
+              "description": "The query's parameters, added to the address; a list sends the parameter once for each of its values.",
               "additionalProperties": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean"
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    "minItems": 1
+                  }
                 ]
               }
             },
@@ -2272,12 +2366,27 @@
             },
             "form": {
               "type": "object",
-              "description": "The body, sent as application/x-www-form-urlencoded.",
+              "description": "The body, sent as application/x-www-form-urlencoded; a list sends the parameter once for each of its values.",
               "additionalProperties": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean"
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    "minItems": 1
+                  }
                 ]
               }
             },
@@ -2291,21 +2400,6 @@
             "follow": {
               "type": "boolean",
               "description": "true: the redirects are followed, and the last answer is the one held to the state's response."
-            },
-            "keep": {
-              "type": "object",
-              "description": "Values of the answer kept for the walk's later requests, each a {placeholder} of its own from then on, by name.",
-              "propertyNames": {
-                "pattern": "^[A-Za-z_][\\w-]*$"
-              },
-              "additionalProperties": {
-                "type": "string",
-                "pattern": "^(status|location|location\\.query\\.[^.]+|header\\.[A-Za-z0-9-]+|body(\\.[^.]+)+)$",
-                "description": "status, location, location.query.<name>, header.<name> or body.<path>",
-                "examples": [
-                  "location.query.code"
-                ]
-              }
             }
           },
           "required": [
@@ -2345,6 +2439,69 @@
             "number"
           ],
           "description": "With run: what the command's output must contain."
+        },
+        "keep": {
+          "type": "object",
+          "description": "With request or run: values of the answer, or of the command's output, kept for the walk's later steps, each a {placeholder} of its own from then on, by name.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][\\w-]*$"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(status|location|location\\.query\\.[^.]+|header\\.[A-Za-z0-9-]+|cookie\\.[^\\s;=,]+|body(\\.[^.]+)+|stdout)$",
+                "description": "status, location, location.query.<name>, header.<name>, cookie.<name> or body.<path> of a request's answer; stdout, a run's output",
+                "examples": [
+                  "location.query.code",
+                  "cookie.__Host-session"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "An element of the answer's HTML: the first that the CSS selector finds, its attribute's value, or its text without attribute.",
+                "properties": {
+                  "css": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "A CSS selector.",
+                    "examples": [
+                      "form input[name=csrf_token]"
+                    ]
+                  },
+                  "attribute": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The attribute whose value is kept.",
+                    "examples": [
+                      "value"
+                    ]
+                  }
+                },
+                "required": [
+                  "css"
+                ]
+              }
+            ]
+          }
+        },
+        "repeat": {
+          "description": "With request or run: done this many times, a number from 1 or a {placeholder} that gives one.",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "pattern": "^\\{[^{}]+\\}$"
+            }
+          ],
+          "examples": [
+            3,
+            "{loginRateLimit}"
+          ]
         },
         "as": {
           "type": "string",
@@ -2691,6 +2848,73 @@
           }
         },
         {
+          "$comment": "keep and repeat go with request or run",
+          "if": {
+            "anyOf": [
+              {
+                "required": [
+                  "keep"
+                ]
+              },
+              {
+                "required": [
+                  "repeat"
+                ]
+              }
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "request"
+                ]
+              },
+              {
+                "required": [
+                  "run"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "$comment": "a command's output is all a run keeps",
+          "if": {
+            "required": [
+              "run"
+            ]
+          },
+          "then": {
+            "properties": {
+              "keep": {
+                "additionalProperties": {
+                  "const": "stdout"
+                }
+              }
+            }
+          }
+        },
+        {
+          "$comment": "stdout is a command's output: a request keeps its answer",
+          "if": {
+            "required": [
+              "request"
+            ]
+          },
+          "then": {
+            "properties": {
+              "keep": {
+                "additionalProperties": {
+                  "not": {
+                    "const": "stdout"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
           "$comment": "optional goes with click, fill or attach",
           "if": {
             "required": [
@@ -2738,6 +2962,116 @@
         "run"
       ],
       "$comment": "only commands run here: there is no page"
+    },
+    "step": {
+      "$ref": "#/$defs/action",
+      "anyOf": [
+        {
+          "required": [
+            "run"
+          ],
+          "$comment": "a setup runs commands, and on a flow with no screen sends requests: there is no page"
+        },
+        {
+          "required": [
+            "request"
+          ],
+          "$comment": "a setup runs commands, and on a flow with no screen sends requests: there is no page"
+        }
+      ]
+    },
+    "requestOver": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "On a flow replayed over HTTP: merged over every request its walks' events send (not its setup's). query, form, headers and json are merged key by key, any other key takes the event's place, and a key set to null is left out.",
+      "properties": {
+        "method": {
+          "type": "string",
+          "pattern": "^[A-Za-z]+$"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "query": {
+          "type": "object",
+          "description": "Over the query's parameters.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "minItems": 1
+              }
+            ]
+          }
+        },
+        "headers": {
+          "type": "object",
+          "description": "Over the headers.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "form": {
+          "type": "object",
+          "description": "Over the form's fields.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                },
+                "minItems": 1
+              }
+            ]
+          }
+        },
+        "json": {
+          "description": "Over the JSON body: a map is merged key by key."
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "follow": {
+          "type": "boolean"
+        }
+      }
     },
     "command": {
       "type": "array",
