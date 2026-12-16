@@ -36,6 +36,7 @@ use crate::story::steps_by_events;
 use crate::then::then_problems;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
 use crate::ui_check::{EVENT_UNHANDLED, check_events_walk, check_modal_focus_walk, check_ui};
+use crate::walks::{Chain, walk_problems};
 use crate::wireframe::render_screens;
 use crate::yaml::{key_at, parsing_once, read_yaml};
 
@@ -164,6 +165,7 @@ const RULES: &[Rule] = &[
     rule("duplicate-exit-response", "Two exits tell the outside world the same: the same status and code in their response, and the same cause in their name (SPEC.md §2)", E),
     rule("tutorial-mismatch", "A tutorial no longer matches its flow (SPEC.md §7)", E),
     rule("binding-then", "A scenario's then names an effect its flow does not have, a variable the effect's havoc does not list, or a value the variable does not have (SPEC.md §7)", E),
+    rule("binding-walks", "A scenario's walks send an event that no state of the flow takes or that the binding does not bind, or a request of its walks or of its setup uses a value the binding keeps before a step keeps it, with no var that gives it (SPEC.md §7)", E),
     rule("prose-placeholder", "A {name} in the flow's title, a state's title or a transition's say is neither a sample value nor a node, and a tutorial planned from the graph says it as the bare name (SPEC.md §7)", W),
     rule("evidence-unresolved", "A need's evidence names what is not there (SPEC.md §13)", E),
     rule("need-no-evidence", "A need that is not missing names no evidence outside the graph (SPEC.md §13)", E),
@@ -213,6 +215,25 @@ pub fn count(n: usize, word: &str) -> String {
 /// check reads it as empty)
 fn read_text(path: &str) -> Option<String> {
     std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+// The bindings a binding extends, nearest first, each read from the path its `extends` gives relative to it; false
+// where one of them cannot be read (it is not there, or it is not YAML), as what it gives is then not known.
+fn extended_bindings(file: &str, doc: &Value) -> (Vec<Value>, bool) {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let (mut at, mut next) = (file.to_string(), doc.get_str("extends").map(str::to_string));
+    while let Some(rel) = next {
+        let path = nodepath::normalize(&join2(&dirname(&at), &rel));
+        if !seen.insert(path.clone()) {
+            break;
+        }
+        let Some(d) = read_text(&path).and_then(|t| read_yaml(&t).ok()) else { return (out, false) };
+        next = d.get_str("extends").map(str::to_string);
+        out.push(d);
+        at = path;
+    }
+    (out, true)
 }
 
 fn exists(path: &str) -> bool {
@@ -942,6 +963,19 @@ fn check_flow_parts_walked(
                 let element = format!("{name}#/scenarios/{scenario}/then/{}", p.path.join("/"));
                 let message = format!("scenario {scenario}: {} (SPEC.md §7)", p.message);
                 out.push(result("binding-then", &file, key_at(&text, &path), message, &id, element));
+            }
+        }
+        // a scenario's walks send what the flow takes and the binding binds, and a value the binding keeps is kept
+        // before a request uses it, or a var gives it (SPEC.md §7)
+        let (extended, complete) = extended_bindings(&file, &doc);
+        let chain = Chain { docs: std::iter::once(&doc).chain(extended.iter()).collect(), complete };
+        for (scenario, sc) in doc.get_object("scenarios").into_iter().flat_map(|o| o.iter()) {
+            for p in walk_problems(g.flow(), &chain, sc) {
+                let mut path = vec!["scenarios".to_string(), scenario.to_string()];
+                path.extend(p.path.iter().cloned());
+                let element = format!("{name}#/scenarios/{scenario}/{}", p.path.join("/"));
+                let message = format!("scenario {scenario}: {} (SPEC.md §7)", p.message);
+                out.push(result("binding-walks", &file, key_at(&text, &path), message, &id, element));
             }
         }
     }

@@ -259,7 +259,10 @@ mask: [secret, credential, credential]
             r#"32:8 mask.0: must be "credential", "personal" or "internal""#,
             r#"32:7 mask: must NOT have duplicate items (items ## 1 and 2 are identical)"#,
             r#"31:13 pageErrors: must be "fail" or "report""#,
-            r#"8:13 scenarios.owner.setup.0: "run" is missing (only commands run here: there is no page)"#,
+            concat!(
+                r#"8:13 scenarios.owner.setup.0: "run" or "request" is missing (a setup runs commands, and on a flow "#,
+                "with no screen sends requests: there is no page)"
+            ),
             r#"10:41 scenarios.next.then.next: must be a list or an object"#,
             r#"13:33 events.NAVIGATE.0.click: is not allowed here (an action does one thing: give each its own item)"#,
             r#"14:7 events.NAVIGATE.1: "run" is missing (expect goes with run)"#,
@@ -370,7 +373,11 @@ scenarios:
     assert_eq!(
         found[1].1,
         [
-            r#"12:32 scenarios.s.setup.0: "run" is missing (only commands run here: there is no page)"#.to_string(),
+            concat!(
+                r#"12:32 scenarios.s.setup.0: "run" or "request" is missing (a setup runs commands, and on a flow "#,
+                "with no screen sends requests: there is no page)"
+            )
+            .to_string(),
             r#"5:39 events.PASSKEY.0.WebAuthn.addCredential.rpId: "https://id.example.test" does not match ^[^\s/:]+$"#.to_string(),
             r#"5:80 events.PASSKEY.0.WebAuthn.addCredential.credentialId: "ab+/==" does not match ^(?:[A-Za-z0-9_-]+|.*\{[^{}]+\}.*)$"#
                 .to_string(),
@@ -406,12 +413,14 @@ scenarios:
   known: { given: { client: known }, vars: { clientId: app } }
 events:
   AUTHORIZE:
-    - request: { url: "{api}/authorize", query: { client_id: "{clientId}", n: 2 }, keep: { code: location.query.code } }
+    - request: { url: "{api}/authorize", query: { client_id: "{clientId}", n: 2 } }
+      keep: { code: location.query.code }
   EXCHANGE:
     - request: { method: POST, url: "{api}/token", form: { code: "{code}" }, headers: { accept: application/json } }
     - { run: [node, check.mjs], expect: issued }
   REVOKE:
-    - request: { method: POST, url: "{api}/revoke", json: { token: "{t}", all: [1, 2] }, follow: true, keep: { t: body.a.b } }
+    - request: { method: POST, url: "{api}/revoke", json: { token: "{t}", all: [1, 2] }, follow: true }
+      keep: { t: body.a.b }
 states:
   issued: { response: { status: 200, headers: { x-reset: "/^\\d+$/" }, body: { access_token: "/^[A-Za-z0-9_-]+$/" } } }
   moved: { response: { status: 3xx, redirect: "{api}/ui/**" } }
@@ -424,7 +433,7 @@ events:
     - request: { url: "{api}/a", form: { a: b }, json: { a: b } }
     - { request: { url: "{api}/a" }, as: owner }
     - { request: { url: "{api}/a" }, goto: "{api}/b" }
-    - request: { url: "{api}/a", keep: { code: cookie.session, "1x": status }, follow: yes, method: "PO ST" }
+    - request: { url: "{api}/a", keep: { code: status }, follow: yes, method: "PO ST" }
 states:
   issued: { response: { status: 200, cookies: { a: b } } }
 "#;
@@ -440,14 +449,107 @@ states:
                 "account's browser: no as)"
             ),
             r#"8:18 events.AUTHORIZE.3.request: is not allowed here (an action does one thing: give each its own item)"#,
-            r#"9:101 events.AUTHORIZE.4.request.method: "PO ST" does not match ^[A-Za-z]+$"#,
-            r#"9:88 events.AUTHORIZE.4.request.follow: must be true or false"#,
-            r#"9:64 events.AUTHORIZE.4.request.keep: the name "1x" is not allowed"#,
-            concat!(
-                r#"9:48 events.AUTHORIZE.4.request.keep.code: "cookie.session" does not match "#,
-                r#"^(status|location|location\.query\.[^.]+|header\.[A-Za-z0-9-]+|body(\.[^.]+)+)$"#
-            ),
+            r#"9:34 events.AUTHORIZE.4.request: "keep" is not a key here"#,
+            r#"9:79 events.AUTHORIZE.4.request.method: "PO ST" does not match ^[A-Za-z]+$"#,
+            r#"9:66 events.AUTHORIZE.4.request.follow: must be true or false"#,
             r#"11:38 states.issued.response: "cookies" is not a key here"#,
+        ]
+    );
+}
+
+// What a replay over HTTP needs of a binding beside its events (SPEC.md §7): vars given in the binding, maps among them;
+// a setup that sends requests; a value kept beside the request or the command it is read from, from a cookie, from
+// the HTML by a CSS selector or from a command's output; a step done again; a query's parameter repeated; and a
+// scenario's walks, its request over the events', and a scenario skipped with why
+#[test]
+fn a_walk_over_http_sends_its_setup_its_walks_and_its_scenario_s_request() {
+    let good = r#"kind: binding
+flow: demo.signin
+vars:
+  password: throwaway
+  pkce: { verifier: v, challenge: c }
+scenarios:
+  resumes:
+    given: { gate: open }
+    walks: [[SHOW, SUBMIT, RESUME]]
+    as: verified
+    signIn: true
+    setup:
+      - request: { method: POST, url: /oauth/register, json: { redirect_uris: ["{client.redirectUri}"] } }
+        keep: { clientId: body.client_id }
+      - request: { url: /oauth/authorize, query: { client_id: "{clientId}", code_challenge: "{pkce.challenge}" } }
+        keep: { returnTo: location.query.return_to }
+      - { run: [node, --eval, "process.stdout.write('~')"], keep: { tildes: stdout } }
+      - request: { method: POST, url: /auth/login, form: {} }
+        repeat: "{loginRateLimit}"
+      - { run: [sleep, "1"], repeat: 2 }
+    vars: { resumePath: "{returnTo}", tries: 3, open: true, list: [a, b] }
+  forged:
+    given: { gate: csrfMismatch }
+    walks: [[SUBMIT], [SHOW], [SUBMIT]]
+    request: { form: { csrf_token: other }, headers: { Cookie: null }, query: { return_to: [/a, /b] }, json: null }
+  storeFailure:
+    given: { gate: open }
+    skip: the replay cannot make the store fail
+events:
+  SHOW:
+    - request: { url: /ui/login, query: { return_to: [/a, /b] } }
+      keep:
+        csrfToken: { css: 'form input[name="csrf_token"]', attribute: value }
+        heading: { css: h1 }
+        csrfCookie: cookie.__Host-qauth_login_csrf
+  SUBMIT:
+    - request: { method: POST, url: /ui/login, form: { csrf_token: "{csrfToken}", email: [a, b] } }
+"#;
+    let bad = r#"kind: binding
+flow: demo.signin
+vars: { "1x": a }
+scenarios:
+  a:
+    given: { gate: open }
+    walks: [[], SHOW]
+    request: { form: { a: { b: c } }, cookies: x }
+    setup:
+      - { goto: /a }
+      - { run: [x], keep: { a: body.a } }
+      - { request: { url: /a }, keep: { a: stdout, b: { css: "" }, c: { css: p, text: true } } }
+      - { request: { url: /a }, repeat: 0 }
+      - { request: { url: /a }, repeat: many }
+  b:
+    given: { gate: open }
+    skip: the store
+    setup: [ { run: [x] } ]
+    as: verified
+events:
+  SHOW:
+    - { click: { role: button }, keep: { a: status }, repeat: 2 }
+"#;
+    let found = findings_of("http", &[("binding.yaml", good), ("binding.bad.yaml", bad)]);
+    assert_eq!(found[0].1, Vec::<String>::new());
+    assert_eq!(
+        found[1].1,
+        [
+            r#"3:9 vars: the name "1x" is not allowed"#,
+            r#"7:13 scenarios.a.walks.0: needs at least 1 item"#,
+            r#"7:17 scenarios.a.walks.1: must be a list"#,
+            r#"8:39 scenarios.a.request: "cookies" is not a key here"#,
+            r#"8:27 scenarios.a.request.form.a: must be a string, a number, true or false, null or a list"#,
+            concat!(
+                r#"10:9 scenarios.a.setup.0: "run" or "request" is missing (a setup runs commands, and on a flow "#,
+                "with no screen sends requests: there is no page)"
+            ),
+            r#"11:32 scenarios.a.setup.1.keep.a: must be "stdout" (a command's output is all a run keeps)"#,
+            concat!(
+                r#"12:44 scenarios.a.setup.2.keep.a: must NOT be valid (stdout is a command's output: a request "#,
+                "keeps its answer)"
+            ),
+            r#"12:62 scenarios.a.setup.2.keep.b.css: must NOT have fewer than 1 characters"#,
+            r#"12:81 scenarios.a.setup.2.keep.c: "text" is not a key here"#,
+            r#"13:41 scenarios.a.setup.3.repeat: must be >= 1"#,
+            r#"14:41 scenarios.a.setup.4.repeat: "many" does not match ^\{[^{}]+\}$"#,
+            r#"19:9 scenarios.b.as: is not allowed here (a scenario that is skipped is a start, and no walk)"#,
+            r#"18:12 scenarios.b.setup: is not allowed here (a scenario that is skipped is a start, and no walk)"#,
+            r#"22:7 events.SHOW.0: "request" or "run" is missing (keep and repeat go with request or run)"#,
         ]
     );
 }
