@@ -2965,18 +2965,28 @@
     },
     "step": {
       "$ref": "#/$defs/action",
-      "anyOf": [
+      "allOf": [
         {
-          "required": [
-            "run"
-          ],
-          "$comment": "a setup runs commands, and on a flow with no screen sends requests: there is no page"
-        },
-        {
-          "required": [
-            "request"
-          ],
-          "$comment": "a setup runs commands, and on a flow with no screen sends requests: there is no page"
+          "$comment": "a setup runs commands, and on a flow with no screen sends requests: there is no page",
+          "if": {
+            "type": "object"
+          },
+          "then": {
+            "properties": {
+              "goto": false,
+              "reload": false,
+              "click": false,
+              "fill": false,
+              "attach": false,
+              "key": false,
+              "waitUrl": false,
+              "waitText": false,
+              "waitResponse": false,
+              "download": false,
+              "resize": false,
+              "WebAuthn.addCredential": false
+            }
+          }
         }
       ]
     },

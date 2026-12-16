@@ -260,7 +260,7 @@ mask: [secret, credential, credential]
             r#"32:7 mask: must NOT have duplicate items (items ## 1 and 2 are identical)"#,
             r#"31:13 pageErrors: must be "fail" or "report""#,
             concat!(
-                r#"8:13 scenarios.owner.setup.0: "run" or "request" is missing (a setup runs commands, and on a flow "#,
+                r#"8:22 scenarios.owner.setup.0.click: is not allowed here (a setup runs commands, and on a flow "#,
                 "with no screen sends requests: there is no page)"
             ),
             r#"10:41 scenarios.next.then.next: must be a list or an object"#,
@@ -374,8 +374,8 @@ scenarios:
         found[1].1,
         [
             concat!(
-                r#"12:32 scenarios.s.setup.0: "run" or "request" is missing (a setup runs commands, and on a flow "#,
-                "with no screen sends requests: there is no page)"
+                r#"12:58 scenarios.s.setup.0.WebAuthn.addCredential: is not allowed here (a setup runs commands, and "#,
+                "on a flow with no screen sends requests: there is no page)"
             )
             .to_string(),
             r#"5:39 events.PASSKEY.0.WebAuthn.addCredential.rpId: "https://id.example.test" does not match ^[^\s/:]+$"#.to_string(),
@@ -535,8 +535,8 @@ events:
             r#"8:39 scenarios.a.request: "cookies" is not a key here"#,
             r#"8:27 scenarios.a.request.form.a: must be a string, a number, true or false, null or a list"#,
             concat!(
-                r#"10:9 scenarios.a.setup.0: "run" or "request" is missing (a setup runs commands, and on a flow "#,
-                "with no screen sends requests: there is no page)"
+                r#"10:17 scenarios.a.setup.0.goto: is not allowed here (a setup runs commands, and on a flow with no "#,
+                "screen sends requests: there is no page)"
             ),
             r#"11:32 scenarios.a.setup.1.keep.a: must be "stdout" (a command's output is all a run keeps)"#,
             concat!(
