@@ -8,7 +8,7 @@ A binding of a flow with no screen says what its replay over HTTP needs (SPEC.md
 
 - `keep: { <name>: <where> }` beside a `request` or a `run`, in place of inside the request. A request keeps `cookie.<name>`, the cookie the walk holds once the answer is in, and `{ css, attribute }`, the first element of the answer's HTML that the selector finds, its attribute's value or its text, besides `status`, `location`, `location.query.<name>`, `header.<name>` and `body.<path>`; a run keeps `stdout`.
 - `repeat: <n | "{placeholder}">` beside a `request` or a `run`: done that many times, such as a rate limit used up before the walk.
-- A scenario's `setup` and `teardown` may send requests too, for a flow with no screen.
+- A scenario's `setup` and `teardown` may send requests too, for a flow with no screen. A step of a browser's in them (`goto`, `click`, …) is refused by its verb, and a step with no verb is told so as before.
 - `url` may be a path from `/`, on the binding's first app; a parameter of `query` or of `form` that is a list is sent once for each of its values.
 - `vars` in the binding, under a scenario's `vars`, name by name; a var is a text, a number, true or false, or a map or a list of them (`{pkce.challenge}`), filled where it is used, so it may name a value the setup keeps.
 - On a flow replayed over HTTP, `as` names the account whose fields the texts use, and a walk signs in, by the binding's `signIn` and with its own cookies, only where its scenario says `signIn: true`, before its setup.
