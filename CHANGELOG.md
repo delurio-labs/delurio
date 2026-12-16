@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.26.0 (unreleased)
+## 0.26.0 (2026-12-16)
 
 A binding of a flow with no screen says what its replay over HTTP needs (SPEC.md §7), as QAuth's bindings of its protocol flows ask it: a setup that sends requests, values read from an answer's HTML, its cookies or a command's output, a step done again, values given in the binding, and scenarios that list their walks, send their own request over the events' or are skipped with why. The binding schema takes more than it did, and one new error, `binding-walks`, fails `--strict`, so it bumps the minor. A binding that keeps a value beside its request, as 0.23.0 wrote it (`request: { .., keep }`), is now refused: `keep` stands beside the `request`.
 
