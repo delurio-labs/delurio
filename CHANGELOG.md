@@ -2,6 +2,21 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.26.0 (unreleased)
+
+A binding of a flow with no screen says what its replay over HTTP needs (SPEC.md §7), as QAuth's bindings of its protocol flows ask it: a setup that sends requests, values read from an answer's HTML, its cookies or a command's output, a step done again, values given in the binding, and scenarios that list their walks, send their own request over the events' or are skipped with why. The binding schema takes more than it did, and one new error, `binding-walks`, fails `--strict`, so it bumps the minor. A binding that keeps a value beside its request, as 0.23.0 wrote it (`request: { .., keep }`), is now refused: `keep` stands beside the `request`.
+
+- `keep: { <name>: <where> }` beside a `request` or a `run`, in place of inside the request. A request keeps `cookie.<name>`, the cookie the walk holds once the answer is in, and `{ css, attribute }`, the first element of the answer's HTML that the selector finds, its attribute's value or its text, besides `status`, `location`, `location.query.<name>`, `header.<name>` and `body.<path>`; a run keeps `stdout`.
+- `repeat: <n | "{placeholder}">` beside a `request` or a `run`: done that many times, such as a rate limit used up before the walk.
+- A scenario's `setup` and `teardown` may send requests too, for a flow with no screen.
+- `url` may be a path from `/`, on the binding's first app; a parameter of `query` or of `form` that is a list is sent once for each of its values.
+- `vars` in the binding, under a scenario's `vars`, name by name; a var is a text, a number, true or false, or a map or a list of them (`{pkce.challenge}`), filled where it is used, so it may name a value the setup keeps.
+- On a flow replayed over HTTP, `as` names the account whose fields the texts use, and a walk signs in, by the binding's `signIn` and with its own cookies, only where its scenario says `signIn: true`, before its setup.
+- A scenario's `request` is merged over every request its walks' events send: `query`, `form`, `headers` and `json` key by key, any other key in the event's place, a key set to `null` left out.
+- A scenario's `walks: [[<EVENT>, ..], ..]` are the walks it sends, each the events in order from its start; it is walked along them and no planned walk starts from it. `skip: <why>` keeps a scenario's start and says why no walk from it can be made; it has no other key but `given`.
+- `binding-walks`: a walk sends an event that no state of the flow takes or that the binding's `events` (its own, or those of a binding it extends) do not bind, or a request of a walk or of a setup uses a value the binding keeps elsewhere before a step keeps it, with no var that gives it. Where a binding it extends cannot be read, nothing that one could bind or give is reported missing.
+- The app a replay drives stays the project's to start, set up and seed; the binding names no server and no seed (SPEC.md §7).
+
 ## 0.25.0 (2026-12-16)
 
 This release lets a graph name the programs outside the service that take its steps (SPEC.md §2, Events; §5, Actors): a merchant's backend, a person's wallet app, the receiver of a webhook. A domain names them under `actors`, a state's or a transition's `by` names one of them where it named only `human`, `ai`, `agent` or `ci`, and a domain that gives actors binds its policies' `actor` to them. Three new errors fail `--strict`, so it bumps the minor; a graph that gives no actors is judged as before.
