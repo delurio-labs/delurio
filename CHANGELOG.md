@@ -2,6 +2,13 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.26.1 (unreleased)
+
+An editor needs one entry for a whole folder of graphs, and a `flow.yaml` is no longer held to another tool's schema when the editor is told nothing more. It judges nothing differently, so it bumps the patch.
+
+- `schemas/graph.schema.json` holds any YAML graph file to the schema of the kind its `kind` names: `flow`, `ui`, `nav` and `nav-extracted`, `domain`, `needs`, `gaps` and `binding`. It has no `$id`, so an editor reads each kind's schema from beside it, from the same release, on unpkg or in `node_modules`. One `yaml.schemas` entry, `graphs/**/*.yaml`, now covers every file of the folder, a domain split across files included.
+- README.md, Write a graph in an editor: told nothing, VS Code's YAML extension took a schema from SchemaStore by the file's name, and held every `flow.yaml` to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's. The settings it gives now name `graph.schema.json`.
+
 ## 0.26.0 (2026-12-16)
 
 A binding of a flow with no screen says what its replay over HTTP needs (SPEC.md §7), as QAuth's bindings of its protocol flows ask it: a setup that sends requests, values read from an answer's HTML, its cookies or a command's output, a step done again, values given in the binding, and scenarios that list their walks, send their own request over the events' or are skipped with why. The binding schema takes more than it did, and one new error, `binding-walks`, fails `--strict`, so it bumps the minor. A binding that keeps a value beside its request, as 0.23.0 wrote it (`request: { .., keep }`), is now refused: `keep` stands beside the `request`.
