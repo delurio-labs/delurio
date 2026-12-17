@@ -872,7 +872,7 @@ A graph with no `needs.yaml` is checked as before. Decided on 15 Nov 2026.
 
 ## 14. The project's file (`delurio.yaml`)
 
-*Proposed 17 Dec 2026, not decided.* A repository says which delurio its graphs are held to, and how they are checked,
+*Decided 18 Dec 2026 (d-1217-108, "onayla"), proposed 17 Dec 2026.* A repository says which delurio its graphs are held to, and how they are checked,
 in one file: `delurio.yaml`. It is the one place the version is written. The graph files do not say it, an editor's
 settings, a CI line or a package.json do not repeat it, and every tool reads it from there: the CLI, the editor
 (through `delurio init`), `delurio lsp` and the panel.
