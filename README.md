@@ -119,27 +119,22 @@ A file is a woff2, woff, ttf or otf file of at most 2 MiB, and a kit's files are
 
 ## Write a graph in an editor
 
-The npm package ships a JSON Schema (2020-12) for each kind of graph file in `schemas/`: `flow`, `ui`, `nav` (also `nav.extracted.yaml`), `domain`, `catalog`, `needs`, `gaps` (`needs.gaps.yaml`) and `binding` (`binding.yaml` and a shared `<name>.binding.yaml`). With them an editor completes keys, explains each one from SPEC.md on hover, and marks a typo, a value of the wrong kind, or a title cut short by a comma inside `{ }`. In VS Code, with the YAML extension, put this in `.vscode/settings.json`, with the version your project pins in
-place of 0.26.0 (a schema from an older release does not know the keys added since):
+The npm package ships a JSON Schema (2020-12) for each kind of graph file in `schemas/`: `flow`, `ui`, `nav` (also `nav.extracted.yaml`), `domain`, `catalog`, `needs`, `gaps` (`needs.gaps.yaml`) and `binding` (`binding.yaml` and a shared `<name>.binding.yaml`), and `graph.schema.json`, which holds any YAML graph file to the schema of the kind its `kind` names. With them an editor completes keys, explains each one from SPEC.md on hover, and marks a typo, a value of the wrong kind, or a title cut short by a comma inside `{ }`.
+
+The editor has to be told which files they are. Told nothing, VS Code's YAML extension takes a schema from SchemaStore by the file's name or its folder: every `flow.yaml` is then held to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's schema. A schema the workspace names in `yaml.schemas` wins over SchemaStore's. Put this in `.vscode/settings.json`, with the version your project pins in place of 0.26.1 (a schema from an older release does not know the keys added since):
 
 ```json
 {
   "yaml.schemas": {
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/flow.schema.json": "**/flow.yaml",
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/ui.schema.json": "**/ui.yaml",
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/nav.schema.json": ["**/nav.yaml", "**/nav.extracted.yaml"],
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/domain.schema.json": ["**/domain.yaml", "**/domain/*.yaml"],
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/needs.schema.json": "**/needs.yaml",
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/gaps.schema.json": "**/needs.gaps.yaml",
-    "https://unpkg.com/@delurio/cli@0.26.0/schemas/binding.schema.json": ["**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml"]
+    "https://unpkg.com/@delurio/cli@0.26.1/schemas/graph.schema.json": ["graphs/**/*.yaml", "**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml"]
   },
   "json.schemas": [
-    { "fileMatch": ["**/catalog/*.json"], "url": "https://unpkg.com/@delurio/cli@0.26.0/schemas/catalog.schema.json" }
+    { "fileMatch": ["**/catalog/*.json"], "url": "https://unpkg.com/@delurio/cli@0.26.1/schemas/catalog.schema.json" }
   ]
 }
 ```
 
-The binding schema is in 0.12.0 and later. A domain may be split across the files of its directory (SPEC.md §5); `**/domain/*.yaml` covers them in a directory named `domain`, and a file elsewhere names its schema on its first line: `# yaml-language-server: $schema=<the domain schema's URL>`. With the package installed, `./node_modules/@delurio/cli/schemas/<kind>.schema.json` works the same, offline. `check` reports the same as the editor, as errors of the rule `schema` that fail `--strict`, and finds what a schema cannot see, such as a state that does not exist or a catalog key that is missing.
+`graphs/**/*.yaml` is every file of a project whose graphs are in `graphs/`, whatever it is named: a domain split across files, or a binding kept beside its flow, is held to its kind's schema as well. The bindings' own names cover those kept elsewhere. With the package installed, `./node_modules/@delurio/cli/schemas/graph.schema.json` works the same, offline, and moves with the pin. A graph file outside these names its schema on its first line, `# yaml-language-server: $schema=<the schema's URL>`, which any editor on the YAML language server reads. `graph.schema.json` is in 0.26.1 and later; before it, name each kind's schema for its files' names, as the 0.26.0 README does. `check` reports the same as the editor, as errors of the rule `schema` that fail `--strict`, and finds what a schema cannot see, such as a state that does not exist or a catalog key that is missing.
 
 Next to the editor, keep the pages open and current:
 
