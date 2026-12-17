@@ -29,6 +29,7 @@ id: learning.enrollment
 | `needs` | `needs.yaml` | what must exist for a flow's users, each need with the evidence that it does or why it does not yet (§13) |
 | `gaps` | `needs.gaps.yaml` | every need of a product's flows that is missing (§13) |
 | (generated) | `anchors.lock.yaml`, `viz/`, `video/` | written by the tools; never by hand |
+| (settings) | `delurio.yaml`, at the repository's root | the release its graphs are held to and how they are checked; not a graph (§14) |
 
 A flow directory holds `flow.yaml`; a flow with screens also holds `ui.yaml` and the catalog that `ui.yaml` names. It may hold `domain.yaml`, `binding.yaml`, `tutorial.yaml` and `needs.yaml`; a product's `needs.gaps.yaml` sits at the root of its graphs (§13). A domain shared by several flows sits in its own directory and each flow names it by id (`domain: learning.api`). A directory holds one domain and a domain sits in one directory, in `domain.yaml` or split across several files (§5). A navigation graph is a directory with `nav.yaml` and its catalog.
 
@@ -868,3 +869,88 @@ So the gaps only shrink on their own. A need that is met leaves the list, or `ga
 A tool that walks a flow on the app leaves out what only missing needs are drawn as, rather than failing on it: the states and the nodes that a need with `missing` names as its evidence, and that no met need names. A replay (§7) takes no step into such a state: a walk that would ends before it, and `--cover` keeps no path to it. It does not look for such a node, and it lists what it left out with the needs' ids. A tutorial (§7) whose steps show such a state or node is not made into a video until those needs are met. `check` replays a tutorial on the flow itself, where the planned parts are drawn, and holds it as before. `planned` in `@delurio/cli/needs` gives the planned states and nodes of a flow, each with the needs it waits on.
 
 A graph with no `needs.yaml` is checked as before. Decided on 15 Nov 2026.
+
+## 14. The project's file (`delurio.yaml`)
+
+*Proposed 17 Dec 2026, not decided.* A repository says which delurio its graphs are held to, and how they are checked,
+in one file: `delurio.yaml`. It is the one place the version is written. The graph files do not say it, an editor's
+settings, a CI line or a package.json do not repeat it, and every tool reads it from there: the CLI, the editor
+(through `delurio init`), `delurio lsp` and the panel.
+
+```yaml
+# delurio.yaml
+delurio: 0.27.0          # the exact release this repository's graphs are held to
+graphs: [graphs]         # the graphs folders, from this file's folder
+check:
+  strict: true
+  baseline: graphs/delurio.baseline.sarif
+  app: .                 # where the code is (§10), from this file's folder; false: --no-app
+page:
+  kit: kits/acme
+  locale: en
+```
+
+**The file.** YAML as a graph file is (§1: no anchors, aliases, tags or complex keys), held to
+`schemas/config.schema.json` of the release it pins. It is read as data and nothing in it runs: a tool reads it without
+running any of the repository's code. It is not a graph: `check` does not load it, though it sits in a graphs folder.
+
+**Where it is.** A command looks for it from the folder it is given (the first graphs folder, or else the working
+directory) upward, the nearest one winning, up to the folder that holds `.git` (a folder or a file) or the file
+system's root. A repository has one, at its root; a monorepo whose products are held to different releases has one at
+each product's root, and each holds for the folders under it. No file is found: the commands run as without it, with
+their flags and their defaults, and nothing is pinned.
+
+**Its keys.** Only `delurio` is required.
+
+| Key | Value | Without it |
+|---|---|---|
+| `delurio` | the release, exact: `x.y.z`, with a pre-release after it if any (`1.0.0-rc.1`); no range, no tag, no path | (required) |
+| `graphs` | a folder or a list of folders, from the file's folder | `graphs` |
+| `check.strict` | `true` or `false`, as `--strict` | `false` |
+| `check.baseline` | a SARIF file, from the file's folder, as `--baseline` | `<folder>/delurio.baseline.sarif` where it exists |
+| `check.app` | a folder, from the file's folder, as `--app`; `false` as `--no-app` | the file's folder |
+| `page.kit`, `page.locale` | as `page --kit`, `page --locale` | as the flags' |
+
+A flag given to a command wins over the file's key for that run, and folders given to it win over `graphs`. A key the
+pinned release does not know is an error of the rule `config` at its line, as a mistyped key in a graph is; a file that
+does not parse, or a `delurio` that is not one exact version, is a `load` error at its line, and no command runs on it.
+
+**The version that runs.** Every release from this one on reads `delurio` before it does anything else. Where it names
+another release, the command runs that release instead, with the same arguments, and its exit code is the command's:
+
+- from the user's cache, `$XDG_CACHE_HOME/delurio/cli/<version>/` (`~/Library/Caches/delurio` on macOS,
+  `%LOCALAPPDATA%\delurio` on Windows; `DELURIO_CACHE` moves it), and once a release is there no network is needed;
+- or else it fetches it once from the GitHub release `v<version>` of delurio-labs/delurio over HTTPS: the binary of
+  the platform, which every release since 0.11.0 carries, checked against that release's `SHA256SUMS` before it is
+  kept or run. `DELURIO_RELEASES` names a mirror with the same layout: a mirror belongs to a machine or an
+  organisation, not to a project, so it is not a key of the file;
+- a release that cannot be had (no network, no such release, none built for this platform, a checksum that does not
+  match) runs nothing, never another version: exit 1, naming the file, its line, the release and why;
+- a pinned release older than this one does not read the file: it is given the file's settings as flags.
+
+Nothing of the repository runs: only a release's own binary, never a folder's `node_modules`. `--no-switch` runs the
+delurio at hand instead, and says on stderr that it is not the pinned one:
+
+```
+delurio 0.28.0 runs here (--no-switch), but delurio.yaml:1 pins 0.27.0: its graphs are held to 0.27.0's rules
+```
+
+**How it is installed.** Once, in any way: the npm package `@delurio/cli` (`npx @delurio/cli check`, or a global
+install), `cargo install`, a release's binary, or the container image. Whichever version that is, it runs the one the
+repository pins, so a CI needs no version of its own and a repository needs no devDependency to check its graphs. A
+package.json that still names `@delurio/cli` (a product that uses its JavaScript API) is not the pin; where it names an
+exact version other than the file's, `check` says so in a note, since that product's API and its graphs' checker are
+then two releases.
+
+**The editor.** `delurio init [<graphs folder>...]` writes `delurio.yaml` where there is none: its own version, the
+folders, `check.strict: true` and the baseline where the folder holds one. It never moves a pin that is written. It
+writes the pinned release's schemas into `.delurio/schemas/`, adds `.delurio/` to `.gitignore`, and points VS Code's
+`.vscode/settings.json` at them (`./.delurio/schemas/graph.schema.json`, `catalog.schema.json` and `config.schema.json`
+for `delurio.yaml`), keeping its other settings. The settings name no version. In a repository where `.delurio/` exists,
+every command keeps `.delurio/schemas/` the pinned release's, so the editor moves when the pin moves, offline once the
+release is in the cache. `delurio lsp` reads the same file and puts its diagnostic on the `delurio` line when it does not
+serve the pinned release.
+
+**The panel.** The panel reads the file through the host's API, at the commit whose graphs it reads, nearest to the
+project's graphs folder: it checks with the release `delurio` names and the baseline `check.baseline` names, and runs
+nothing of the repository. A repository with no file is checked with the panel's own release, and the panel says so.
