@@ -2,7 +2,7 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.26.1 (unreleased)
+## 0.26.1 (2026-12-17)
 
 The version of delurio a project uses is written in one place, its package.json, and the editor and the commands read it from there. An editor is pointed at a whole folder of graphs with one entry, and a `flow.yaml` is no longer held to another tool's schema when the editor is told nothing more. It judges nothing differently, so it bumps the patch.
 
