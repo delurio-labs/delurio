@@ -740,6 +740,7 @@ There is no other machine format: no JSON of delurio's own, and nothing that onl
 - Quote a YAML list item that contains `: `, or YAML reads it as a map. Quote a value inside `{ }` that contains `, ` too, or YAML cuts it there and reads the rest as a key: `{ type: final, title: "Paid, and sent" }`.
 - Say every rule that must hold as an assertion; do not leave it implied by the drawing.
 - In capture mode, describe what the code does today: no new feature, no fix. An invariant the code breaks is modelled as the code has it and reported, not written as an assertion that fails.
+- The graph files do not say which release of delurio holds them: the project pins `@delurio/cli` in one place, its package.json (README.md, Install), and the editor (`delurio init`) and every command read it from there. `schema: delurio-graph/0` names the format, not a release.
 - One process, one flow. A process that runs beside another starts it (`starts:`) or waits for it (`invoke: { flow }`).
 
 ## 12. The standards it builds on

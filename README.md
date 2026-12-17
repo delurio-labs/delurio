@@ -10,7 +10,7 @@ The open checker and page of **delurio-graph/0**, a format for writing a product
 already installs its tools:
 
 ```sh
-npm install --save-dev --save-exact @delurio/cli   # then: npx delurio check graphs --strict
+npm install --save-dev --save-exact @delurio/cli   # then: npx delurio init; npx delurio check graphs --strict
 cargo install --locked --git https://github.com/delurio-labs/delurio --tag v<x.y.z> delurio   # then: delurio check graphs --strict
 ```
 
@@ -21,6 +21,11 @@ run the container image, pinned by its digest (the binary alone, `FROM scratch`)
 ```sh
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/delurio-labs/delurio@sha256:<digest> check graphs --strict
 ```
+
+The version is written in one place: the project's package.json, as `@delurio/cli` exact, or the pnpm catalog entry it
+names with `catalog:`. The graph files do not say it, and the editor's settings do not repeat it: `npx delurio init`
+points the editor at the schemas that release installs (Write a graph in an editor), and every command says, on
+stderr, when the delurio that runs is not the one the project pins, whose rules its graphs are held to.
 
 The npm package installs a prebuilt addon of your platform (one of the `@delurio/cli-<platform>` packages, chosen by
 npm, with no install script) and needs Node 26 or later. Running it once without installing works too:
@@ -121,20 +126,20 @@ A file is a woff2, woff, ttf or otf file of at most 2 MiB, and a kit's files are
 
 The npm package ships a JSON Schema (2020-12) for each kind of graph file in `schemas/`: `flow`, `ui`, `nav` (also `nav.extracted.yaml`), `domain`, `catalog`, `needs`, `gaps` (`needs.gaps.yaml`) and `binding` (`binding.yaml` and a shared `<name>.binding.yaml`), and `graph.schema.json`, which holds any YAML graph file to the schema of the kind its `kind` names. With them an editor completes keys, explains each one from SPEC.md on hover, and marks a typo, a value of the wrong kind, or a title cut short by a comma inside `{ }`.
 
-The editor has to be told which files they are. Told nothing, VS Code's YAML extension takes a schema from SchemaStore by the file's name or its folder: every `flow.yaml` is then held to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's schema. A schema the workspace names in `yaml.schemas` wins over SchemaStore's. Put this in `.vscode/settings.json`, with the version your project pins in place of 0.26.1 (a schema from an older release does not know the keys added since):
+The editor has to be told which files they are. Told nothing, VS Code's YAML extension takes a schema from SchemaStore by the file's name or its folder: every `flow.yaml` is then held to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's schema. A schema the workspace names in `yaml.schemas` wins over SchemaStore's. Run `npx delurio init` at the root of the project, with `@delurio/cli` 0.26.1 or later pinned in its package.json (Install): it writes these keys into `.vscode/settings.json`, keeping its other settings, and replaces any other `@delurio/cli` schema named there:
 
 ```json
 {
   "yaml.schemas": {
-    "https://unpkg.com/@delurio/cli@0.26.1/schemas/graph.schema.json": ["graphs/**/*.yaml", "**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml"]
+    "./node_modules/@delurio/cli/schemas/graph.schema.json": ["graphs/**/*.yaml", "**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml"]
   },
   "json.schemas": [
-    { "fileMatch": ["**/catalog/*.json"], "url": "https://unpkg.com/@delurio/cli@0.26.1/schemas/catalog.schema.json" }
+    { "fileMatch": ["graphs/**/catalog/*.json"], "url": "./node_modules/@delurio/cli/schemas/catalog.schema.json" }
   ]
 }
 ```
 
-`graphs/**/*.yaml` is every file of a project whose graphs are in `graphs/`, whatever it is named: a domain split across files, or a binding kept beside its flow, is held to its kind's schema as well. The bindings' own names cover those kept elsewhere. With the package installed, `./node_modules/@delurio/cli/schemas/graph.schema.json` works the same, offline, and moves with the pin. A graph file outside these names its schema on its first line, `# yaml-language-server: $schema=<the schema's URL>`, which any editor on the YAML language server reads. `graph.schema.json` is in 0.26.1 and later; before it, name each kind's schema for its files' names, as the 0.26.0 README does. `check` reports the same as the editor, as errors of the rule `schema` that fail `--strict`, and finds what a schema cannot see, such as a state that does not exist or a catalog key that is missing.
+The settings name no version: the editor reads the schemas the pinned release installs, so it holds a graph to the rules `check` holds it to, offline, and moves when the pin moves. `graphs/**/*.yaml` is every file of the folder, whatever it is named, a domain split across files and a binding beside its flow included; the bindings' own names cover those kept elsewhere. Graphs in other folders are named to it: `npx delurio init graphs apps/web/test`. A settings file with comments or a trailing comma, which VS Code takes, is not rewritten: init prints the keys to put in it. `check` reports the same as the editor, as errors of the rule `schema` that fail `--strict`, and finds what a schema cannot see, such as a state that does not exist or a catalog key that is missing.
 
 Next to the editor, keep the pages open and current:
 

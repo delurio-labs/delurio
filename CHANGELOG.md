@@ -4,10 +4,13 @@ While the version is 0.x, a release that can judge the same graphs differently (
 
 ## 0.26.1 (unreleased)
 
-An editor needs one entry for a whole folder of graphs, and a `flow.yaml` is no longer held to another tool's schema when the editor is told nothing more. It judges nothing differently, so it bumps the patch.
+The version of delurio a project uses is written in one place, its package.json, and the editor and the commands read it from there. An editor is pointed at a whole folder of graphs with one entry, and a `flow.yaml` is no longer held to another tool's schema when the editor is told nothing more. It judges nothing differently, so it bumps the patch.
 
-- `schemas/graph.schema.json` holds any YAML graph file to the schema of the kind its `kind` names: `flow`, `ui`, `nav` and `nav-extracted`, `domain`, `needs`, `gaps` and `binding`. It has no `$id`, so an editor reads each kind's schema from beside it, from the same release, on unpkg or in `node_modules`. One `yaml.schemas` entry, `graphs/**/*.yaml`, now covers every file of the folder, a domain split across files included.
-- README.md, Write a graph in an editor: told nothing, VS Code's YAML extension took a schema from SchemaStore by the file's name, and held every `flow.yaml` to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's. The settings it gives now name `graph.schema.json`.
+- `delurio init [<graphs folder>...]` writes `.vscode/settings.json` (its other settings kept, any other `@delurio/cli` schema replaced): every YAML file under the folders (default `graphs`) and every binding is held to `schemas/graph.schema.json` of the pinned release, every catalog to `catalog.schema.json`, read from `node_modules`. The settings name no version, so the editor follows the pin. It refuses, and says why, where no package.json names `@delurio/cli`, where it gives a range, where the pin is older than 0.26.1, and where the settings are not plain JSON (it prints the keys to put in them).
+- The pin is `@delurio/cli` of the nearest package.json at or above the working directory, up to the repository's root, exact, or the entry of the pnpm catalog it names (`catalog:`, `catalog:<name>`).
+- Every command says, on stderr, when the delurio that runs is not the release the project pins: its graphs are held to the pinned one's rules. What it writes on stdout, and its exit code, do not change.
+- `schemas/graph.schema.json` holds any YAML graph file to the schema of the kind its `kind` names: `flow`, `ui`, `nav` and `nav-extracted`, `domain`, `needs`, `gaps` and `binding`. It has no `$id`, so an editor reads each kind's schema from beside it, from the same release.
+- README.md, Install and Write a graph in an editor: where the version is written, what `init` writes, and why the editor needs it: told nothing, VS Code's YAML extension took a schema from SchemaStore by the file's name, and held every `flow.yaml` to Estuary Flow's catalog ("Property states is not allowed").
 
 ## 0.26.0 (2026-12-16)
 
