@@ -6,8 +6,8 @@ While the version is 0.x, a release that can judge the same graphs differently (
 
 An editor needs one entry for a whole folder of graphs, and a `flow.yaml` is no longer held to another tool's schema when the editor is told nothing more. It judges nothing differently, so it bumps the patch.
 
-- `schemas/graph.schema.json` holds any YAML graph file to the schema of the kind its `kind` names: `flow`, `ui`, `nav` and `nav-extracted`, `domain`, `needs`, `gaps` and `binding`. It has no `$id`, so an editor reads each kind's schema from beside it, from the same release, on unpkg or in `node_modules`. One `yaml.schemas` entry, `graphs/**/*.yaml`, now covers every file of the folder, a domain split across files included.
-- README.md, Write a graph in an editor: told nothing, VS Code's YAML extension took a schema from SchemaStore by the file's name, and held every `flow.yaml` to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's. The settings it gives now name `graph.schema.json`.
+- `schemas/graph.schema.json` holds any YAML graph file to the schema of the kind its `kind` names: `flow`, `ui`, `nav` and `nav-extracted`, `domain`, `needs`, `gaps` and `binding`. It has no `$id`, so an editor reads each kind's schema from beside it, from the same release, in `node_modules`. One `yaml.schemas` entry, `graphs/**/*.yaml`, now covers every file of the folder, a domain split across files included.
+- README.md, Write a graph in an editor: told nothing, VS Code's YAML extension took a schema from SchemaStore by the file's name, and held every `flow.yaml` to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's. The settings it gives now name `graph.schema.json`, read from `node_modules`, with no version: the editor follows the project's pin.
 
 ## 0.26.0 (2026-12-16)
 
