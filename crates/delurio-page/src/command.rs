@@ -19,6 +19,7 @@ use delurio_core::diff::DIFF_USAGE;
 use delurio_core::error::Error;
 use delurio_core::graph::Graph;
 use delurio_core::graph::{given, humanize, load, read_error};
+use delurio_core::init::INIT_USAGE;
 use delurio_core::js;
 use delurio_core::kit::Kit;
 use delurio_core::kit::{KIT_FONT, resolve_kit};
@@ -49,7 +50,19 @@ pub const PAGE_USAGE: &str = "  delurio page <graph dir | graphs folder> [--out 
 
 /// the usage of the whole command line, as cli.ts writes it
 pub fn usage() -> String {
-    ["usage:", CHECK_USAGE, PAGE_USAGE, DIFF_USAGE, AFFECTED_USAGE, COVERAGE_USAGE, OPENAPI_USAGE].join("\n")
+    [
+        "usage:",
+        CHECK_USAGE,
+        PAGE_USAGE,
+        DIFF_USAGE,
+        AFFECTED_USAGE,
+        COVERAGE_USAGE,
+        OPENAPI_USAGE,
+        INIT_USAGE,
+        "  every command runs the release delurio.yaml pins (SPEC.md §14), fetched once into the user's cache;
+    --no-switch runs this one",
+    ]
+    .join("\n")
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

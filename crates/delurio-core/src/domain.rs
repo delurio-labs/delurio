@@ -77,7 +77,7 @@ pub(crate) fn serialize_object<S: serde::Serializer>(o: &Object, s: S) -> Result
 }
 
 /// the files whose name says another kind (SPEC.md §1); only the others are read to see whether they are a domain
-pub const OTHER_KINDS: [&str; 10] = [
+pub const OTHER_KINDS: [&str; 11] = [
     "flow.yaml",
     "ui.yaml",
     "nav.yaml",
@@ -88,6 +88,7 @@ pub const OTHER_KINDS: [&str; 10] = [
     "needs.yaml",
     "needs.gaps.yaml",
     "anchors.lock.yaml",
+    "delurio.yaml",
 ];
 const OWN: [&str; 3] = ["schema", "kind", "id"];
 const JOINED: [&str; 2] = ["policies", "invariants"];

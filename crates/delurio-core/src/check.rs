@@ -131,6 +131,7 @@ const RULES: &[Rule] = &[
     rule("load", "The graph cannot be loaded", E),
     rule("format-newer", "The graph is written for a newer format than this checker reads", E),
     rule("schema", "A graph file does not follow its kind's schema (SPEC.md)", E),
+    rule("config", "The project's file, delurio.yaml, does not follow the schema of the release it pins (SPEC.md §14)", E),
     rule("domain-twice", "A value of a domain is given in two of its files (SPEC.md §5)", E),
     rule("domain-place", "A domain file is not with the rest of its domain (SPEC.md §1)", E),
     rule("server-fn-http", "A server function is given a route, a query or an operationId, which only an HTTP operation has (SPEC.md §5)", E),
@@ -1282,6 +1283,16 @@ fn load_place(dir: &str, file: &str, err: &Error) -> (String, At) {
 
 /// SHA-256 of a text's UTF-8 bytes (FIPS 180-4), as `createHash('sha256').update(text)` digests it
 fn sha256(text: &str) -> [u8; 32] {
+    sha256_bytes(text.as_bytes())
+}
+
+/// SHA-256 of bytes, in lowercase hex, as `sha256sum` writes it: a release's binary against its SHA256SUMS
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    sha256_bytes(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// SHA-256 of bytes (FIPS 180-4)
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
         0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
@@ -1294,7 +1305,7 @@ fn sha256(text: &str) -> [u8; 32] {
     ];
     let mut h: [u32; 8] =
         [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let mut msg = text.as_bytes().to_vec();
+    let mut msg = bytes.to_vec();
     let bits = (msg.len() as u64).wrapping_mul(8);
     msg.push(0x80);
     while msg.len() % 64 != 56 {
@@ -1607,6 +1618,15 @@ fn check_run(args: &[String]) -> i32 {
         for f in validate_file(file) {
             let graph = f.graph.unwrap_or_else(|| rel(file));
             results.push(result("schema", file, At { line: f.line, column: f.column }, f.message, &graph, f.element));
+        }
+    }
+    // the project's file, held to config.schema.json: a key this release does not know, or a value it does not take,
+    // is an error at its line, as a graph file's is (SPEC.md §14)
+    if let Some(file) = roots.first().and_then(|r| crate::config::find(r))
+        && let Ok(config) = crate::config::read(&file)
+    {
+        for (at, said, element) in &config.problems {
+            results.push(result("config", &config.file, *at, said.clone(), &rel(&config.file), element.clone()));
         }
     }
     results.extend(check_domains(&files));

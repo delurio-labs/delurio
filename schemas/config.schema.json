@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "delurio.yaml, the project's file",
+  "description": "The release of delurio a repository's graphs are held to, and how they are checked (SPEC.md §14). Not a graph: `check` does not load it. Every release from 0.27.0 on reads `delurio` first and runs the release it names.",
+  "type": "object",
+  "required": ["delurio"],
+  "additionalProperties": false,
+  "properties": {
+    "delurio": {
+      "description": "The exact release this repository's graphs are held to: `x.y.z`, with a pre-release after it if any (`1.0.0-rc.1`). No range, no tag, no path. Every delurio runs this release, from the user's cache or the GitHub release (checked against its SHA256SUMS), and never another (SPEC.md §14).",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"
+    },
+    "graphs": {
+      "description": "The graphs folders, from this file's folder: what `check` and `page` read when they are given no folder. A folder given to a command wins for that run. Default: graphs.",
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+      ]
+    },
+    "check": {
+      "description": "How `delurio check` checks the graphs; a flag given to it wins for that run.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strict": {
+          "description": "As --strict: an error fails the check (exit 2). Default: false.",
+          "type": "boolean"
+        },
+        "baseline": {
+          "description": "As --baseline: a SARIF file of an earlier run, from this file's folder; only what is new since it fails --strict. Default: delurio.baseline.sarif beside this file, where it exists.",
+          "type": "string",
+          "minLength": 1
+        },
+        "app": {
+          "description": "As --app: the folder of the application's code, from this file's folder, where source anchors and evidence are looked for (SPEC.md §10); false as --no-app. Default: this file's folder.",
+          "anyOf": [{ "type": "string", "minLength": 1 }, { "const": false }]
+        }
+      }
+    },
+    "page": {
+      "description": "How `delurio page` draws the pages; a flag given to it wins for that run.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kit": { "description": "As --kit: the kit the screens are drawn with.", "type": "string", "minLength": 1 },
+        "locale": { "description": "As --locale: the catalog's locale the pages are written in.", "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
