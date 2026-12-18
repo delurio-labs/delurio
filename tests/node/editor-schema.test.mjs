@@ -28,7 +28,8 @@ test('graph.schema.json reads each schema from beside it', () => {
 });
 
 test('graph.schema.json chooses a schema for every kind, the one that takes it', () => {
-  const yamlSchemas = readdirSync(schemas).filter((f) => f.endsWith('.schema.json') && !['graph.schema.json', 'catalog.schema.json'].includes(f));
+  // config.schema.json holds delurio.yaml, the project's file, which is no graph and has no kind (SPEC.md §14)
+  const yamlSchemas = readdirSync(schemas).filter((f) => f.endsWith('.schema.json') && !['graph.schema.json', 'catalog.schema.json', 'config.schema.json'].includes(f));
   const taken = new Set(yamlSchemas.flatMap((f) => [...kindsOf(read(f))]));
   assert.deepEqual(new Set(branches.map(([kind]) => kind)), taken);
   assert.equal(new Set(branches.map(([kind]) => kind)).size, branches.length, 'one branch for each kind');

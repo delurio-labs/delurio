@@ -215,7 +215,7 @@ pub fn read(file: &str) -> Result<Config, LoadError> {
         locale: string(page.and_then(|p| p.get("locale"))),
         problems: {
             let mut found = validate_config(&text);
-            found.sort_by(|a, b| a.0.cmp(&b.0));
+            found.sort_by_key(|a| a.0);
             found
         },
     })
