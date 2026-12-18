@@ -271,13 +271,33 @@ pub fn run_pinned(config: &Config, command: &str, rest: &[String]) -> i32 {
     let reads_file = numbers(version).is_some_and(|n| n >= READS_FILE_SINCE);
     let mut args: Vec<String> = vec![command.to_string()];
     args.extend(if reads_file { rest.to_vec() } else { with_settings(command, rest, config) });
-    match Command::new(&binary).args(&args).env(PINNED_RUN, version).status() {
+    let run = Command::new(&binary)
+        .args(&args)
+        .env(PINNED_RUN, version)
+        .stdin(this_process(std::io::stdin()))
+        .stdout(this_process(std::io::stdout()))
+        .stderr(this_process(std::io::stderr()))
+        .status();
+    match run {
         Ok(status) => exit_code(status),
         Err(e) => {
             eprintln!("{place} pins delurio {version}, and {binary} cannot be run: {e}");
             1
         }
     }
+}
+
+/// One of this process's standard streams, for the pinned release: a copy of it, which the child is given as its own
+/// fd 0, 1 or 2. Inherited as they are, they would be closed in the child where they are close-on-exec, as Node leaves
+/// them for the npm package's addon: the release would run with no stdin, stdout or stderr.
+#[cfg(unix)]
+fn this_process(stream: impl std::os::fd::AsFd) -> std::process::Stdio {
+    stream.as_fd().try_clone_to_owned().map_or_else(|_| std::process::Stdio::inherit(), std::process::Stdio::from)
+}
+
+#[cfg(windows)]
+fn this_process(stream: impl std::os::windows::io::AsHandle) -> std::process::Stdio {
+    stream.as_handle().try_clone_to_owned().map_or_else(|_| std::process::Stdio::inherit(), std::process::Stdio::from)
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {

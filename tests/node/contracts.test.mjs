@@ -3,7 +3,7 @@
 // graph handed back, the shapes of what the model gives, the entry points as Node resolves them, and the bin.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -373,6 +373,20 @@ test('every entry point resolves for require and import, beside package.json and
     if (entry !== './package.json') await import(file);
   }
   assert.ok(readFileSync(join(pkgRoot, 'SPEC.md'), 'utf8').length > 1000);
+});
+
+// Node leaves its stdin, stdout and stderr close-on-exec: the release the bin runs for a project's pin is given copies of
+// them, or it would run with none (SPEC.md §14). The pinned release here is a script, kept in the cache it is read from.
+test('the bin runs the release delurio.yaml pins, with its stdin, stdout and stderr', { skip: process.platform === 'win32' }, () => {
+  const bin = join(pkgRoot, 'js/cli.js');
+  const repo = mkdtempSync(join(tmpdir(), 'delurio-pin-'));
+  mkdirSync(join(repo, '.git')); // the repository's root
+  writeFileSync(join(repo, 'delurio.yaml'), 'delurio: 9.9.9\n');
+  const kept = join(repo, 'cache', 'cli', '9.9.9');
+  mkdirSync(kept, { recursive: true });
+  writeFileSync(join(kept, 'delurio'), '#!/bin/sh\nread line\necho "out: $line $*"\necho "err: $DELURIO_PINNED_RUN" >&2\nexit 7\n', { mode: 0o755 });
+  const r = spawnSync(process.execPath, [bin, 'check', 'graphs'], { cwd: repo, input: 'hello\n', encoding: 'utf8', env: { ...process.env, DELURIO_CACHE: join(repo, 'cache') } });
+  assert.deepEqual([r.status, r.stdout, r.stderr], [7, 'out: hello check graphs\n', 'err: 9.9.9\n']);
 });
 
 test('the bin is a JavaScript file node runs, under the permission model with --allow-addons', () => {
