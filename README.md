@@ -2,16 +2,17 @@
 
 The open checker and page of **delurio-graph/0**, a format for writing a product's flows, screens and API as one graph that people review in words, that is checked against the code, replayed on the real app and turned into tutorials. The format is [SPEC.md](SPEC.md).
 
-`delurio` is the part a project's own CI runs. It reads graph files and nothing else: there is no network, no account and no model. It is written in Rust and ships as a binary, a container image and an npm package, all built from the same tag. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
+`delurio` is the part a project's own CI runs. It reads graph files and nothing else: there is no account and no model, and no network but to fetch, once, the release a project pins. It is written in Rust and ships as a binary, a container image and an npm package, all built from the same tag. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
 ## Install
 
-`delurio` is one program with no runtime of its own to install. Pin an exact version in a project, in whichever way it
-already installs its tools:
+`delurio` is one program with no runtime of its own to install. Install it once, in any way, and run `delurio init` at
+the root of a repository: the repository then pins the release its graphs are held to in one place, `delurio.yaml` (The
+project's file, below), and whichever delurio runs there runs that release.
 
 ```sh
-npm install --save-dev --save-exact @delurio/cli   # then: npx delurio check graphs --strict
-cargo install --locked --git https://github.com/delurio-labs/delurio --tag v<x.y.z> delurio   # then: delurio check graphs --strict
+npx @delurio/cli init      # once: delurio.yaml and the editor's schemas; then: npx @delurio/cli check
+cargo install --locked --git https://github.com/delurio-labs/delurio --tag v<x.y.z> delurio   # then: delurio init, delurio check
 ```
 
 or download the binary of your platform from the [releases](https://github.com/delurio-labs/delurio/releases) (Linux
@@ -23,8 +24,8 @@ docker run --rm -v "$PWD:/work" -w /work ghcr.io/delurio-labs/delurio@sha256:<di
 ```
 
 The npm package installs a prebuilt addon of your platform (one of the `@delurio/cli-<platform>` packages, chosen by
-npm, with no install script) and needs Node 26 or later. Running it once without installing works too:
-`npx @delurio/cli@<x.y.z> check graphs --strict`.
+npm, with no install script) and needs Node 26 or later. A project needs no devDependency to check its graphs: `npx
+@delurio/cli check` runs the release `delurio.yaml` pins, whichever version npx starts.
 
 Each of them can be checked against the release that built it:
 
@@ -39,10 +40,52 @@ Each of them can be checked against the release that built it:
     --certificate-identity-regexp '^https://github.com/delurio-labs/delurio/\.github/workflows/(release|image-sign)\.yml@'
   ```
 
+## The project's file
+
+`delurio.yaml`, at the repository's root, is the one place the release is written, with how the graphs are checked
+(SPEC.md §14). The graph files do not say the release, and an editor's settings, a CI line or a package.json do not
+repeat it. `delurio init` writes it where there is none:
+
+```yaml
+delurio: 0.27.0          # the exact release this repository's graphs are held to
+graphs: [graphs]         # what check and page read when they are given no folder
+check:
+  strict: true           # as --strict
+  baseline: graphs/delurio.baseline.sarif   # as --baseline; default: delurio.baseline.sarif beside the file
+  app: .                 # as --app, the application's code; false: --no-app
+page:
+  kit: kits/acme         # as --kit
+  locale: en             # as --locale
+```
+
+Only `delurio` is required, and a flag given to a command wins over its key. A key the release does not know is an
+error of the rule `config` at its line, which fails `--strict`; a file that is not YAML as a graph file is (SPEC.md §1),
+or a `delurio` that is not one exact release, stops every command.
+
+Every delurio from 0.27.0 on reads the file first, the nearest one from the folder it is given up to the repository's
+root. Where it pins another release, the command runs that release with the same arguments and gives its exit code:
+
+- from the user's cache, `~/.cache/delurio/cli/<version>/` (`$XDG_CACHE_HOME`; `~/Library/Caches/delurio` on macOS,
+  `%LOCALAPPDATA%\delurio` on Windows; `DELURIO_CACHE` moves it), with no network once it is there;
+- or else it fetches the binary of the platform once from the release's GitHub release, with `curl` over HTTPS, and
+  keeps it only once it matches the release's `SHA256SUMS`. `DELURIO_RELEASES` names a mirror with the same layout,
+  `<mirror>/v<version>/<asset>`, an HTTPS address or a folder.
+
+A release that cannot be had (no network, no such release, none for this platform, a checksum that does not match) runs
+nothing in its place: the command exits 1, naming the file, its line, the release and why. `--no-switch` runs the
+delurio at hand instead, and says on stderr that it is not the pinned one. A release older than 0.27.0 does not read the
+file, and is given its settings as flags. The container image holds the binary alone, with no `curl`: run the image of
+the release the file pins.
+
+So a CI needs no version of its own, and the pin moves in one place. A package.json that still names `@delurio/cli`, for
+its JavaScript API (As a library), is not the pin; where it names another release than the file, `check` says so in a
+note.
+
 ## Check every graph
 
 ```sh
-npx @delurio/cli check graphs --strict
+npx @delurio/cli check                  # the folders and the settings of delurio.yaml
+npx @delurio/cli check graphs --strict  # or the folders and flags given
 ```
 
 Several folders may be given (`check graphs examples`); a graph under two of them is checked once.
@@ -121,20 +164,21 @@ A file is a woff2, woff, ttf or otf file of at most 2 MiB, and a kit's files are
 
 The npm package ships a JSON Schema (2020-12) for each kind of graph file in `schemas/`: `flow`, `ui`, `nav` (also `nav.extracted.yaml`), `domain`, `catalog`, `needs`, `gaps` (`needs.gaps.yaml`) and `binding` (`binding.yaml` and a shared `<name>.binding.yaml`), and `graph.schema.json`, which holds any YAML graph file to the schema of the kind its `kind` names. With them an editor completes keys, explains each one from SPEC.md on hover, and marks a typo, a value of the wrong kind, or a title cut short by a comma inside `{ }`.
 
-The editor has to be told which files they are. Told nothing, VS Code's YAML extension takes a schema from SchemaStore by the file's name or its folder: every `flow.yaml` is then held to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's schema. A schema the workspace names in `yaml.schemas` wins over SchemaStore's. With `@delurio/cli` 0.26.1 or later pinned in the project (Install), put this in `.vscode/settings.json`:
+The editor has to be told which files they are. Told nothing, VS Code's YAML extension takes a schema from SchemaStore by the file's name or its folder: every `flow.yaml` is then held to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's schema. A schema the workspace names in `yaml.schemas` wins over SchemaStore's. `delurio init` tells it: it writes the schemas of the release `delurio.yaml` pins into `.delurio/schemas/`, adds `.delurio/` to `.gitignore`, and writes these keys into `.vscode/settings.json`, keeping its other settings and replacing any other delurio schema named there:
 
 ```json
 {
   "yaml.schemas": {
-    "./node_modules/@delurio/cli/schemas/graph.schema.json": ["graphs/**/*.yaml", "**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml"]
+    "./.delurio/schemas/graph.schema.json": ["graphs/**/*.yaml", "**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml"],
+    "./.delurio/schemas/config.schema.json": ["**/delurio.yaml"]
   },
   "json.schemas": [
-    { "fileMatch": ["graphs/**/catalog/*.json"], "url": "./node_modules/@delurio/cli/schemas/catalog.schema.json" }
+    { "fileMatch": ["graphs/**/catalog/*.json"], "url": "./.delurio/schemas/catalog.schema.json" }
   ]
 }
 ```
 
-The settings name no version: the editor reads the schemas the pinned release installs, so it holds a graph to the rules `check` holds it to, offline, and moves when the pin moves. `graphs/**/*.yaml` is every file of a project whose graphs are in `graphs/`, whatever it is named: a domain split across files, or a binding kept beside its flow, is held to its kind's schema as well. The bindings' own names cover those kept elsewhere. A graph file outside these names its schema on its first line, `# yaml-language-server: $schema=<the schema's path>`, which any editor on the YAML language server reads. Before 0.26.1, name each kind's schema for its files' names, as the 0.26.0 README does. `check` reports the same as the editor, as errors of the rule `schema` that fail `--strict`, and finds what a schema cannot see, such as a state that does not exist or a catalog key that is missing.
+The settings name no version. Every command keeps `.delurio/schemas/` the pinned release's, so the editor holds a graph to the rules `check` holds it to, offline, and moves when the pin moves; after a clone, `delurio init` writes them once more (it never moves a pin that is written). `graphs/**/*.yaml` is every file of the folder, whatever it is named, a domain split across files and a binding beside its flow included; the bindings' own names cover those kept elsewhere. Graphs in other folders are named to it, or in `graphs` of `delurio.yaml`: `npx @delurio/cli init graphs apps/web/test`. A settings file with comments or a trailing comma, which VS Code takes, is not rewritten: init prints the keys to put in it. A graph file outside these names its schema on its first line, `# yaml-language-server: $schema=<the schema's path>`, which any editor on the YAML language server reads. `check` reports the same as the editor, as errors of the rule `schema` that fail `--strict`, and finds what a schema cannot see, such as a state that does not exist or a catalog key that is missing.
 
 Next to the editor, keep the pages open and current:
 

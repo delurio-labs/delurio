@@ -630,12 +630,21 @@ pub fn validate_file(file: &str) -> Vec<SchemaFinding> {
         }
     }
 
-    let v = validator(kind);
-    let errors = v.validate(&data);
-    if errors.is_empty() {
-        return Vec::new();
-    }
     let mut out: Vec<SchemaFinding> = Vec::new();
+    for (place, said, pointer) in worded(doc, &data, validator(kind), root(kind)) {
+        let finding = failure(&mut graph, at(place), said, &pointer);
+        if !out.iter().any(|x| x.line == finding.line && x.column == finding.column && x.message == finding.message) {
+            out.push(finding);
+        }
+    }
+    out
+}
+
+/// Each place where `data`, the value of `doc`, does not follow the schema `v` compiles from `root`: the offset of the
+/// node at fault, the words for it, and the JSON pointer of what failed
+fn worded(doc: &Document, data: &Value, v: &Validator, root: &'static Value) -> Vec<(Option<usize>, String, String)> {
+    let errors = v.validate(data);
+    let mut out = Vec::new();
     for f in simplify(&errors, v) {
         let e = f.e;
         let name = match e.params {
@@ -644,7 +653,7 @@ pub fn validate_file(file: &str) -> Vec<SchemaFinding> {
         };
         let place = place(doc, &e.instance_path, name);
         let path = steps(&e.instance_path).join(".");
-        let mut said = format!("{}: {}", if path.is_empty() { "the file" } else { &path }, message(&f, root(kind), v));
+        let mut said = format!("{}: {}", if path.is_empty() { "the file" } else { &path }, message(&f, root, v));
         let because = f
             .because
             .or_else(|| if e.keyword == "false schema" { None } else { v.schema_value(e.node).get_str("$comment") });
@@ -665,13 +674,48 @@ pub fn validate_file(file: &str) -> Vec<SchemaFinding> {
             (None, true) => format!("{}/{}", e.instance_path, escape(&f.missing.join("|"))),
             (None, false) => e.instance_path.clone(),
         };
-        let finding = failure(&mut graph, at(place.at.map(|n| n.range()[0])), said, &pointer);
-        if !out.iter().any(|x| x.line == finding.line && x.column == finding.column && x.message == finding.message) {
-            out.push(finding);
+        out.push((place.at.map(|n| n.range()[0]), said, pointer));
+    }
+    out
+}
+
+static CONFIG_ROOT: LazyLock<Value> = LazyLock::new(|| {
+    js::json_parse(include_str!("../../../../schemas/config.schema.json"))
+        .unwrap_or_else(|e| panic!("config.schema.json: {e}"))
+});
+
+static CONFIG_VALIDATOR: LazyLock<Validator> =
+    LazyLock::new(|| Validator::new(&CONFIG_ROOT).unwrap_or_else(|e| panic!("config.schema.json: {e}")));
+
+/// Every place where a project's file (`delurio.yaml`, SPEC.md §14), already read as YAML, does not follow
+/// schemas/config.schema.json: each its line and column, and its words, as a graph file's are worded
+pub fn validate_config(text: &str) -> Vec<(At, String, String)> {
+    let parsed = yaml::parse_document(text);
+    let data = parsed.doc.to_js();
+    let mut out: Vec<(At, String, String)> = Vec::new();
+    for (offset, said, pointer) in worded(&parsed.doc, &data, &CONFIG_VALIDATOR, &CONFIG_ROOT) {
+        let at = parsed.line_pos(offset.unwrap_or(0));
+        if !out.iter().any(|(a, s, _)| *a == at && *s == said) {
+            out.push((at, said, format!("delurio.yaml#{pointer}")));
         }
     }
     out
 }
+
+/// The schemas a release writes into a project's `.delurio/schemas/` for its editor (SPEC.md §14): every file of
+/// schemas/, by its name
+pub const EDITOR_SCHEMAS: [(&str, &str); 10] = [
+    ("graph.schema.json", include_str!("../../../../schemas/graph.schema.json")),
+    ("flow.schema.json", TEXTS[0]),
+    ("ui.schema.json", TEXTS[1]),
+    ("domain.schema.json", TEXTS[2]),
+    ("nav.schema.json", TEXTS[3]),
+    ("catalog.schema.json", TEXTS[4]),
+    ("needs.schema.json", TEXTS[5]),
+    ("gaps.schema.json", TEXTS[6]),
+    ("binding.schema.json", TEXTS[7]),
+    ("config.schema.json", include_str!("../../../../schemas/config.schema.json")),
+];
 
 #[cfg(test)]
 mod tests;

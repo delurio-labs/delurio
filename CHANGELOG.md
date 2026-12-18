@@ -2,6 +2,17 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.27.0 (2026-12-18)
+
+A repository writes the release its graphs are held to, and how they are checked, in one file: `delurio.yaml` (SPEC.md §14). Every delurio from this one on runs the release that file pins, however it was installed, so npm is one way to install delurio among others and no longer the pin. A key the file's release does not know is a new error, `config`, which fails `--strict`, so it bumps the minor.
+
+- `delurio.yaml`: `delurio: <x.y.z>`, the exact release, required; `graphs`, `check.strict`, `check.baseline`, `check.app` and `page.kit`, `page.locale` as the flags, which win where they are given. A command finds the nearest one from the folder it is given up to the repository's root. `schemas/config.schema.json` holds it; a key or a value the release does not take is an error of the rule `config` at its line, and a file that is not YAML as a graph file is, or a `delurio` that is not one exact release, stops every command (exit 1).
+- Every command runs the release the file pins where it is not the one at hand, with the same arguments and its exit code: from the user's cache (`~/.cache/delurio/cli/<version>/`, `DELURIO_CACHE`), or else its binary is fetched once from the GitHub release with `curl` over HTTPS and kept only once it matches the release's `SHA256SUMS` (`DELURIO_RELEASES` names a mirror, an HTTPS address or a folder). A release that cannot be had runs nothing in its place. `--no-switch` runs the one at hand, and says that it is not the pinned one. A release older than 0.27.0 is given the file's settings as flags.
+- `check` with no folder checks the file's `graphs`; without `check.baseline` it reads `delurio.baseline.sarif` beside the file where it exists; without `check.app` the application's code is the file's folder.
+- `delurio init [<graphs folder>...]` writes `delurio.yaml` where there is none (this release, the folders, `check.strict: true`, the baseline it finds), writes the pinned release's schemas into `.delurio/schemas/` and adds `.delurio/` to `.gitignore`, and points VS Code's `.vscode/settings.json` at them (its other settings kept, any other delurio schema replaced): the settings name no version. It never moves a pin that is written. Every command keeps `.delurio/schemas/` the pinned release's where it exists, so the editor follows the pin.
+- A package.json that names `@delurio/cli` exactly, for the JavaScript API, is not the pin: where it names another release than the file, `check` says so in a note.
+- README.md: Install, The project's file, and Write a graph in an editor say it; the editor's settings read `.delurio/schemas/`, no longer `node_modules`.
+
 ## 0.26.1 (2026-12-17)
 
 An editor needs one entry for a whole folder of graphs, and a `flow.yaml` is no longer held to another tool's schema when the editor is told nothing more. It judges nothing differently, so it bumps the patch.
