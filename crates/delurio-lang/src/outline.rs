@@ -38,7 +38,7 @@ pub fn outline(t0: &mut T0, snap: &Snapshot, path: &str) -> Vec<Outline> {
     let mut given: Vec<Symbol> = t0
         .symbols(snap, &path)
         .into_iter()
-        .filter(|s| s.role == Role::Definition && !matches!(s.kind, Kind::Flow | Kind::Domain))
+        .filter(|s| s.role == Role::Definition && !matches!(s.kind, Kind::Flow | Kind::Domain | Kind::Nav))
         .collect();
     if given.is_empty() {
         return Vec::new();
@@ -186,7 +186,7 @@ fn detail(v: &Value, kind: Kind, name: &str, state: Option<&str>) -> Option<Stri
             p.get("route").and_then(one_line).or_else(|| p.get("title").and_then(one_line))
         }
         Kind::Frame => at(&["frames", name, "title"]).and_then(one_line),
-        Kind::Flow | Kind::Domain | Kind::Name => None,
+        Kind::Flow | Kind::Domain | Kind::Nav | Kind::Name => None,
     }
     .map(|w| if w.chars().count() > 80 { format!("{}…", w.chars().take(79).collect::<String>()) } else { w })
 }

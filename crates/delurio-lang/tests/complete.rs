@@ -240,6 +240,20 @@ fn a_name_named_is_offered_from_the_names_given_in_its_namespace() {
 }
 
 #[test]
+fn a_binding_is_offered_the_names_of_the_flow_it_binds() {
+    let binding = |rest: &str| format!("{}{rest}", BINDING.replace("flow: .", "flow: demo.edit"));
+    // its states, wherever the binding is; its nodes
+    let (states, _) = offered("edit/binding.yaml", &binding("states:\n  s‸: {}\n"));
+    assert_eq!(states, ["saving", "saved"]);
+    let beside_save = binding("").replace("Kaydet }\n", "Kaydet }\n  ‸: {}\n");
+    let (nodes, _) = offered("edit/binding.yaml", &beside_save);
+    assert!(!nodes.contains(&"save".to_string()) && nodes.contains(&"body".to_string()), "{nodes:?}");
+    // `effects` is by effect, or by the action a state invokes: both, the domain's actions from the flow's domain
+    let (effects, _) = offered("edit/binding.yaml", &binding("effects:\n  ‸: []\n"));
+    assert_eq!(effects, ["open", "saveNote", "dropNote"]);
+}
+
+#[test]
 fn a_name_given_is_offered_from_the_names_named_that_nothing_gives_yet() {
     // a transition goes to `reviewing`, which no state gives: a new key of `states` offers it, and none it has
     let flow = edit(FLOW, "OPEN: [{ target: düzenliyor,", "OPEN: [{ target: reviewing,");

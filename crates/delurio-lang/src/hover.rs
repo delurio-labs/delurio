@@ -73,7 +73,7 @@ pub fn hover(index: &Index, t0: &mut T0, snap: &Snapshot, path: &str, offset: us
         Kind::Invariant => invariant(&values, name),
         Kind::Page => page(&values, name),
         Kind::Frame => titled(&merged(&values, &["frames", name])),
-        Kind::Flow | Kind::Domain => graph(&values),
+        Kind::Flow | Kind::Domain | Kind::Nav => graph(&values),
         Kind::Name => String::new(),
     };
     if !body.is_empty() {
@@ -128,6 +128,7 @@ fn owner(index: &Index, t0: &mut T0, snap: &Snapshot, (path, s): Located) -> Opt
     match (&s.scope, s.kind) {
         (Scope::Workspace, _) => None,
         (Scope::DomainIn(_) | Scope::DomainOf(_), _) => id_of(t0, path).map(|id| format!("domain `{id}`")),
+        (Scope::Bound(_), _) => None,
         (Scope::Folder(dir), Kind::Page | Kind::Frame) => {
             id_of(t0, &nodepath::join2(dir, "nav.yaml")).map(|id| format!("nav `{id}`"))
         }
