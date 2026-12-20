@@ -13,6 +13,8 @@
 
 use std::ops::Range as Span;
 
+use serde::Serialize;
+
 use delurio_core::graph::{self, Flow, alternatives};
 use delurio_core::nodepath;
 use delurio_core::wireframe::{self, Screen};
@@ -27,7 +29,7 @@ use crate::workspace::{Snapshot, key};
 pub const MODEL_VERSION: u32 = 1;
 
 /// a flow as the graph view draws it
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FlowModel {
     pub version: u32,
     pub id: Option<String>,
@@ -43,7 +45,7 @@ pub struct FlowModel {
     pub at: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StateModel {
     pub id: String,
     /// its `title`, else its id in words (`graph::title_of`)
@@ -59,7 +61,7 @@ pub struct StateModel {
     pub place: Option<Location>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TransitionModel {
     pub from: String,
     /// None for one of `always`
@@ -73,7 +75,7 @@ pub struct TransitionModel {
 }
 
 /// the screens of a flow as the design view shows them
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Screens {
     pub version: u32,
     pub id: Option<String>,

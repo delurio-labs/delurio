@@ -9,6 +9,8 @@ repository.workspace = true
 
 [dependencies]
 delurio-core = { path = "../delurio-core" }
+# the views' answers as JSON (`delurio/model`, `delurio/screens`), as delurio-core's screens are
+serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
 # examples/k5.rs reads the thread's own CPU time (clock_gettime); the same libc the lockfile holds already
