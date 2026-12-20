@@ -298,6 +298,37 @@ impl T0 {
         Loaded { dir, finding }
     }
 
+    /// the file's value in the snapshot, as delurio-core reads it (hover reads a name's from it): the one T0 holds of
+    /// its text, else its parts' when T0 read the text in parts, else the text parsed once; kept with the text until
+    /// it changes. None when the file is not there or is no YAML
+    pub fn value(&mut self, snap: &Snapshot, path: &str) -> Option<Arc<Value>> {
+        let path = key(path);
+        let text = snap.text(&path)?;
+        let same =
+            self.files.get(&path).and_then(|k| k.text.as_ref()).is_some_and(|k| Arc::ptr_eq(k, &text) || *k == text);
+        if same {
+            if let Some(v) = self.files.get(&path).and_then(|k| k.value.clone()) {
+                return Some(v);
+            }
+            if let Some(v) = value_of_parts(self, &path) {
+                let v = Arc::new(v);
+                self.files.entry(path).or_default().value = Some(v.clone());
+                return Some(v);
+            }
+        }
+        let read = Arc::new(snap.reading(|| yaml::read_yaml(&text)).ok()?);
+        let known = self.files.entry(path).or_default();
+        if !same {
+            // the value is of this text; its findings are not read yet (as `load` keeps a value it read)
+            known.text = Some(text);
+            known.found = None;
+            known.in_parts = false;
+            known.broken = None;
+        }
+        known.value = Some(read.clone());
+        Some(read)
+    }
+
     /// how T0 read the file the last time it read it (`Found::read`); None when it holds nothing of it
     pub fn last_read(&self, path: &str) -> Option<Read> {
         self.files.get(&key(path))?.found.as_ref().map(|f| f.read.clone())
