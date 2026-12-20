@@ -1047,37 +1047,92 @@ pub fn render_check_screens(g: &Graph, kit: Option<&Kit>, warn: &mut dyn FnMut(&
             esc(state),
             render_wireframe(g, state, &items, warn, true, kit, None)
         ));
-        // how many elements each node has drawn so far
-        let mut drawn: HashMap<String, usize> = HashMap::new();
-        let mut expect = |it: &Item<'_>, row: Option<&Object>, first: bool, warn: Warn| {
-            let n = it.node;
-            if n.component() == Some("Page") {
-                return; // the screen itself: nothing is drawn for it
-            }
-            let at = drawn.entry(it.id.to_string()).or_default();
-            if n.component() == Some("ListItem") {
-                let mut t = texts(g, n, row, warn);
-                if first {
-                    t.truncate(1);
-                }
-                for line in t {
-                    expected.push(expectation(g, state, it, *at, Some(line), row, warn));
-                    *at += 1;
-                }
-                return;
-            }
-            expected.push(expectation(g, state, it, *at, None, row, warn));
-            *at += 1;
-        };
-        for piece in layout(g, &items) {
-            match piece {
-                Piece::Node { at, row } => expect(&items[at], row, false, warn),
-                Piece::Header { cells } => cells.iter().for_each(|&m| expect(&items[m], None, true, warn)),
-                Piece::Row { members, row, .. } => members.iter().for_each(|&m| expect(&items[m], row, true, warn)),
-            }
-        }
+        expected.extend(expectations(g, state, &items, warn));
     }
     CheckScreens { html: html.join("\n"), expected }
+}
+
+/// what each node of a state's screen must expose: one expectation for each element drawn for it, in the order they
+/// are drawn (a repeat node's for each row)
+fn expectations(g: &Graph, state: &str, items: &[Item<'_>], warn: Warn) -> Vec<Expectation> {
+    let mut expected: Vec<Expectation> = Vec::new();
+    // how many elements each node has drawn so far
+    let mut drawn: HashMap<String, usize> = HashMap::new();
+    let mut expect = |it: &Item<'_>, row: Option<&Object>, first: bool, warn: Warn| {
+        let n = it.node;
+        if n.component() == Some("Page") {
+            return; // the screen itself: nothing is drawn for it
+        }
+        let at = drawn.entry(it.id.to_string()).or_default();
+        if n.component() == Some("ListItem") {
+            let mut t = texts(g, n, row, warn);
+            if first {
+                t.truncate(1);
+            }
+            for line in t {
+                expected.push(expectation(g, state, it, *at, Some(line), row, warn));
+                *at += 1;
+            }
+            return;
+        }
+        expected.push(expectation(g, state, it, *at, None, row, warn));
+        *at += 1;
+    };
+    for piece in layout(g, items) {
+        match piece {
+            Piece::Node { at, row } => expect(&items[at], row, false, warn),
+            Piece::Header { cells } => cells.iter().for_each(|&m| expect(&items[m], None, true, warn)),
+            Piece::Row { members, row, .. } => members.iter().for_each(|&m| expect(&items[m], row, true, warn)),
+        }
+    }
+    expected
+}
+
+/// one screen of a flow, as an editor's design view shows it (the desktop editor's plan, §7.1): its state, its title
+/// and words, whether the flow ends there, its wireframe as the flow's page draws it, and what each node must expose
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Screen {
+    pub state: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// a final state: the flow ends here, its page shown
+    pub ends: bool,
+    /// the wireframe's HTML, as `render_screens` draws it for the page
+    pub wireframe: String,
+    pub expected: Vec<Expectation>,
+}
+
+/// The screens of a flow for an editor: each state that shows a node, in the order of the flow's states, as the page
+/// draws it (`render_screens`), with what each node must expose (`render_check_screens`).
+pub fn screens(g: &Graph, kit: Option<&Kit>, warn: &mut dyn FnMut(&str)) -> Vec<Screen> {
+    let mut out = Vec::new();
+    for (state, st) in g.flow().states() {
+        let shown = shown(g, state);
+        if shown.is_empty() {
+            continue;
+        }
+        let focus_targets: Vec<&str> = shown.iter().filter_map(|(_, n)| n.initial_focus()).collect();
+        let items: Vec<Item<'_>> = shown
+            .iter()
+            .map(|&(id, node)| Item {
+                id,
+                node,
+                disabled: disabled_in(node, state),
+                focus: focus_targets.contains(&id),
+            })
+            .collect();
+        let wireframe = render_wireframe(g, state, &items, warn, false, kit, None);
+        out.push(Screen {
+            state: state.to_string(),
+            title: title_of(g.flow(), state),
+            description: st.description().map(str::to_string),
+            ends: st.is_final(),
+            wireframe,
+            expected: expectations(g, state, &items, warn),
+        });
+    }
+    out
 }
 
 /// the visible words of a node, for narration: a node with several texts gives several entries, and a repeat node
