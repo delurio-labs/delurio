@@ -292,9 +292,9 @@ fn graph_dirs_into(root: &str, out: &mut Vec<String>) {
     }
 }
 
-// every file under root that a schema covers (flow, ui, nav, nav.extracted, domain, catalog, needs, gaps, binding), in
-// path order
-pub(crate) fn graph_files(root: &str, out: &mut Vec<String>) {
+/// every file under root that a schema covers (flow, ui, nav, nav.extracted, domain, catalog, needs, gaps, binding), in
+/// path order, read through the current sources; an editor's symbol index reads the same files (delurio-lang)
+pub fn graph_files(root: &str, out: &mut Vec<String>) {
     for name in sorted_names(root) {
         if SKIP.contains(&name.as_str()) || name.starts_with('.') {
             continue;

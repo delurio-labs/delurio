@@ -9,17 +9,20 @@
 //! - `t0`: the tier that runs on every key: what a file says of itself, read again only where it changed.
 //! - `diag`: findings placed on ranges, with the tier that gave them and their age.
 //! - `index`: the symbol index, every id a graph gives or names, read with T0.
+//! - `find`: where a name is given, and every place that names it, across the workspace's files.
 
 // delurio-core's error, which carries its place, is returned as it is there, not boxed
 #![allow(clippy::result_large_err)]
 
 pub mod diag;
+pub mod find;
 pub mod index;
 pub mod pos;
 pub mod t0;
 pub mod workspace;
 
 pub use diag::{Age, Diagnostic, Tier, Tokens};
+pub use find::Location;
 pub use index::{Index, Kind, Role, Scope, Symbol};
 pub use pos::{Encoding, LineIndex, Place, Position, Range};
 pub use t0::T0;
