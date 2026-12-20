@@ -14,6 +14,7 @@ use crate::model::{Config, Model, Step, explore, transitions_of};
 use crate::needs::{planned, read_needs};
 use crate::nodepath::{join2, resolve1};
 use crate::screen_only::screen_only;
+use crate::sources;
 
 /// what a report's first key says it is
 pub const COVERAGE_SCHEMA: &str = "delurio-coverage/0";
@@ -112,7 +113,7 @@ pub fn expected(dir: &str) -> Result<Expected> {
     let planned = planned(needs.as_ref()).states;
     let mut reached = Reached::default();
     if planned.is_empty() {
-        let tutorial = std::fs::read_to_string(join2(dir, "tutorial.yaml")).ok();
+        let tutorial = sources::read_to_string(&join2(dir, "tutorial.yaml")).ok();
         let folded = screen_only(&g, &m, tutorial.as_deref());
         let lz = Lazy::walk(&m, &folded)?;
         let names = m.flow().state_names();
@@ -170,9 +171,7 @@ pub fn judge(dirs: &[&str], files: &[&str]) -> std::result::Result<Vec<Judged>, 
     // every report, read whole before any flow is judged
     let mut got: IndexMap<String, Reached> = IndexMap::new();
     for file in files {
-        let text = std::fs::read(file)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .map_err(|e| format!("{file}: the coverage report cannot be read: {e}"))?;
+        let text = sources::read_text(file).map_err(|e| format!("{file}: the coverage report cannot be read: {e}"))?;
         let flows =
             read_report(&text).map_err(|why| format!("{file}: not a coverage report ({COVERAGE_SCHEMA}): {why}"))?;
         for (id, r) in flows {
@@ -184,7 +183,7 @@ pub fn judge(dirs: &[&str], files: &[&str]) -> std::result::Result<Vec<Judged>, 
     let mut flow_dirs: IndexSet<String> = IndexSet::new();
     for d in dirs {
         for g in graph_dirs(&resolve1(d)) {
-            if std::path::Path::new(&join2(&g, "flow.yaml")).exists() {
+            if sources::exists(&join2(&g, "flow.yaml")) {
                 flow_dirs.insert(g);
             }
         }
@@ -273,7 +272,7 @@ fn coverage_run(args: &[String]) -> i32 {
         eprintln!("usage:\n{COVERAGE_USAGE}");
         return 1;
     }
-    if let Some(d) = dirs.iter().find(|d| !std::path::Path::new(d).is_dir()) {
+    if let Some(d) = dirs.iter().find(|d| !sources::is_dir(d)) {
         eprintln!("{d} is not a folder\nusage:\n{COVERAGE_USAGE}");
         return 1;
     }

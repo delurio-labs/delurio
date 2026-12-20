@@ -38,6 +38,7 @@ pub mod openapi_export;
 pub mod pin;
 pub mod schemas;
 pub mod screen_only;
+pub mod sources;
 pub mod starts;
 pub mod story;
 pub mod then;

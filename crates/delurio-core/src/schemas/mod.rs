@@ -11,7 +11,6 @@ mod ajv;
 mod regexp;
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -24,6 +23,7 @@ use crate::domain::{is_domain_text, may_be_domain};
 use crate::error::At;
 use crate::js::{self, Value};
 use crate::nodepath;
+use crate::sources;
 use crate::yaml::{self, Document, Node, YamlMap, read_yaml, unsupported};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -141,9 +141,7 @@ pub fn schema_kind_of(file: &str) -> Option<SchemaKind> {
     if name.ends_with(".json") && nodepath::basename(&nodepath::dirname(file)) == "catalog" {
         return Some(SchemaKind::Catalog);
     }
-    if may_be_domain(&name)
-        && std::path::Path::new(file).exists()
-        && std::fs::read(file).is_ok_and(|bytes| is_domain_text(&String::from_utf8_lossy(&bytes)))
+    if may_be_domain(&name) && sources::exists(file) && sources::read_text(file).is_ok_and(|text| is_domain_text(&text))
     {
         return Some(SchemaKind::Domain);
     }
@@ -543,12 +541,12 @@ fn simplify<'e, 'a>(errors: &'e [AjvError<'a>], v: &Validator) -> Vec<Failure<'e
 fn graph_id_beside(dir: &str) -> Option<String> {
     for name in ["flow.yaml", "nav.yaml", "ui.yaml"] {
         let file = nodepath::join2(dir, name);
-        if !Path::new(&file).exists() {
+        if !sources::exists(&file) {
             continue;
         }
         // a graph file that does not parse names no graph; its own check says why
-        let Ok(bytes) = std::fs::read(&file) else { continue };
-        if let Ok(value) = read_yaml(&String::from_utf8_lossy(&bytes))
+        let Ok(text) = sources::read_text(&file) else { continue };
+        if let Ok(value) = read_yaml(&text)
             && let Some(id) = value.get_str("id")
         {
             return Some(id.to_string());
@@ -561,8 +559,7 @@ fn graph_id_beside(dir: &str) -> Option<String> {
 /// format check. (A file that cannot be read gives none here; the TypeScript checker threw.)
 pub fn validate_file(file: &str) -> Vec<SchemaFinding> {
     let Some(kind) = schema_kind_of(file) else { return Vec::new() };
-    let Ok(bytes) = std::fs::read(file) else { return Vec::new() };
-    let text = String::from_utf8_lossy(&bytes);
+    let Ok(text) = sources::read_text(file) else { return Vec::new() };
     let refused = if kind == SchemaKind::Catalog { None } else { unsupported(&text) };
     let parsed = yaml::parse_document(&text);
     let doc = &parsed.doc;

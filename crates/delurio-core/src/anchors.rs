@@ -17,6 +17,7 @@ use crate::domain::pointer;
 use crate::js::{self, Object, Value};
 use crate::nodepath;
 use crate::schemas::{SchemaKind, anchors_in, schema_kind_of};
+use crate::sources::{self, Kind};
 use crate::yaml::{key_at, read_yaml};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -125,7 +126,7 @@ impl AppFiles {
         if let Some(k) = self.kinds.borrow().get(&abs) {
             return *k;
         }
-        let k = std::fs::metadata(&abs).ok().map(|m| if m.is_file() { AppKind::File } else { AppKind::Folder });
+        let k = sources::kind(&abs).map(|k| if k == Kind::File { AppKind::File } else { AppKind::Folder });
         self.kinds.borrow_mut().insert(abs, k);
         k
     }
@@ -136,7 +137,7 @@ impl AppFiles {
         if let Some(n) = self.lines.borrow().get(&abs) {
             return *n;
         }
-        let n = line_count(&std::fs::read(&abs).unwrap_or_default());
+        let n = line_count(&sources::read(&abs).unwrap_or_default());
         self.lines.borrow_mut().insert(abs, n);
         n
     }
@@ -226,10 +227,10 @@ fn nav_app(file: &str, doc: &Object) -> Option<String> {
         return Some(own.to_string());
     }
     let beside = nodepath::join2(&nodepath::dirname(file), "nav.yaml");
-    if nodepath::basename(file) == "nav.yaml" || !std::path::Path::new(&beside).exists() {
+    if nodepath::basename(file) == "nav.yaml" || !sources::exists(&beside) {
         return None;
     }
-    let text = String::from_utf8_lossy(&std::fs::read(&beside).ok()?).into_owned();
+    let text = sources::read_text(&beside).ok()?;
     read_yaml(&text).ok()?.get("source")?.get_str("app").map(str::to_string)
 }
 
@@ -244,8 +245,7 @@ pub fn check_anchors(files: &[String], app: Option<&str>) -> AnchorsCheck {
             continue;
         }
         // the schema rule, or the graph's load, says why a file cannot be read
-        let Ok(bytes) = std::fs::read(file) else { continue };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let Ok(text) = sources::read_text(file) else { continue };
         let Ok(doc) = read_yaml(&text) else { continue };
         let Value::Object(own) = &doc else { continue };
         if own.get("schema").and_then(Value::as_str).is_some_and(|s| s != FORMAT) {

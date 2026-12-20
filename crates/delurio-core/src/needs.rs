@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::graph::read_error;
 use crate::js::{self, Object, Value};
 use crate::nodepath;
+use crate::sources;
 use crate::yaml::{key_at, read_yaml};
 
 pub const NEEDS_FILE: &str = "needs.yaml";
@@ -213,12 +214,12 @@ fn is_missing(n: &Object) -> bool {
 }
 
 fn exists(path: &str) -> bool {
-    std::path::Path::new(path).exists()
+    sources::exists(path)
 }
 
 /// a file's text as `readFileSync(file, 'utf8')` gives it; None when it cannot be read
 fn read_text(file: &str) -> Option<String> {
-    std::fs::read(file).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    sources::read_text(file).ok()
 }
 
 /// a graph file read: its text and its value, a map
@@ -243,8 +244,8 @@ pub fn read_needs(dir: &str) -> Result<Option<Needs>> {
     if !exists(&file) {
         return Ok(None);
     }
-    let bytes = std::fs::read(&file).map_err(|e| Error::graph(read_error(&e, &file), None))?;
-    let doc = read_yaml(&String::from_utf8_lossy(&bytes))?;
+    let text = sources::read_text(&file).map_err(|e| Error::graph(read_error(&e, &file), None))?;
+    let doc = read_yaml(&text)?;
     Ok(if doc.get_array("needs").is_some() { Some(Needs(doc)) } else { None })
 }
 
@@ -364,7 +365,7 @@ struct Context<'a> {
 
 fn file_at(ctx: &Context<'_>, path: &str) -> Option<String> {
     let abs = if path.starts_with('/') { path.to_string() } else { nodepath::join2(&ctx.app, path) };
-    std::fs::metadata(&abs).is_ok_and(|m| m.is_file()).then_some(abs)
+    sources::is_file(&abs).then_some(abs)
 }
 
 /// a binding's scenarios, those of the bindings it extends included (each named relative to the one that extends it)

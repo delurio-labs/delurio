@@ -31,6 +31,7 @@ use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
 use crate::openapi::check_openapi;
 use crate::schemas::{SchemaKind, is_binding_name, schema_kind_of, validate_file};
 use crate::screen_only::{screen_only, screen_only_groups};
+use crate::sources;
 use crate::starts::check_starts_walk;
 use crate::story::steps_by_events;
 use crate::then::then_problems;
@@ -215,7 +216,7 @@ pub fn count(n: usize, word: &str) -> String {
 /// a file's text as `readFileSync(path, 'utf8')` reads it; None when it cannot be read (where the TS crashed, the
 /// check reads it as empty)
 fn read_text(path: &str) -> Option<String> {
-    std::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+    sources::read_text(path).ok()
 }
 
 // The bindings a binding extends, nearest first, each read from the path its `extends` gives relative to it; false
@@ -238,11 +239,11 @@ fn extended_bindings(file: &str, doc: &Value) -> (Vec<Value>, bool) {
 }
 
 fn exists(path: &str) -> bool {
-    std::path::Path::new(path).exists()
+    sources::exists(path)
 }
 
 fn is_dir(path: &str) -> bool {
-    std::path::Path::new(path).is_dir()
+    sources::is_dir(path)
 }
 
 // the 1-based line and column of the first occurrence of `needle`, else the file's start
@@ -263,9 +264,7 @@ fn place_of(abs: &str, needle: Option<&str>) -> At {
 
 /// the names in a folder, as `readdirSync(dir).sort()` gives them
 fn sorted_names(dir: &str) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default();
+    let mut names = sources::names(dir).unwrap_or_default();
     js::sort_utf16(&mut names);
     names
 }
@@ -310,8 +309,8 @@ fn graph_files(root: &str, out: &mut Vec<String>) {
 
 // the format the file says it is written in: None when it is this one
 fn newer_format(abs: &str) -> Result<Option<String>> {
-    let bytes = std::fs::read(abs).map_err(|e| Error::graph(read_error(&e, abs), None))?;
-    let doc = read_yaml(&String::from_utf8_lossy(&bytes))?;
+    let text = sources::read_text(abs).map_err(|e| Error::graph(read_error(&e, abs), None))?;
+    let doc = read_yaml(&text)?;
     let s = doc.get_str("schema").unwrap_or(FORMAT);
     Ok(if s == FORMAT { None } else { Some(s.to_string()) })
 }
@@ -449,9 +448,9 @@ fn check_locales(g: &mut Graph, dir: &str) -> Vec<CheckResult> {
         if abs == named {
             continue;
         }
-        let parsed = match std::fs::read(&abs) {
+        let parsed = match sources::read_text(&abs) {
             Err(e) => Err(read_error(&e, &abs)),
-            Ok(bytes) => js::json_parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.message),
+            Ok(text) => js::json_parse(&text).map_err(|e| e.message),
         };
         let catalog = match parsed {
             Ok(c) => c,
@@ -1359,8 +1358,8 @@ fn fingerprint(r: &CheckResult) -> String {
 /// the fingerprints of a SARIF run (a fingerprint that is no string matches no finding); Err with what keeps the file
 /// from being read (where the TS crashed)
 fn baseline_prints(file: &str) -> std::result::Result<IndexSet<String>, String> {
-    let text = std::fs::read(file).map_err(|e| read_error(&e, file))?;
-    let doc = js::json_parse(&String::from_utf8_lossy(&text)).map_err(|e| e.message)?;
+    let text = sources::read_text(file).map_err(|e| read_error(&e, file))?;
+    let doc = js::json_parse(&text).map_err(|e| e.message)?;
     let mut out = IndexSet::new();
     for run in doc.get_array("runs").into_iter().flatten() {
         for r in run.get_array("results").into_iter().flatten() {
@@ -1487,20 +1486,24 @@ fn each_checked(dirs: &[String]) -> Vec<Checked> {
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done: std::sync::Mutex<Vec<Option<Checked>>> = std::sync::Mutex::new((0..dirs.len()).map(|_| None).collect());
+    // each thread reads what this one reads (an editor's buffers, if it has laid them)
+    let read_from = sources::current();
     std::thread::scope(|s| {
         for _ in 0..jobs {
-            let (next, done) = (&next, &done);
+            let (next, done, read_from) = (&next, &done, read_from.clone());
             let spawned = std::thread::Builder::new().stack_size(CHECK_STACK).spawn_scoped(s, move || {
-                // the domains found, for every flow on this thread that names one
-                let mut domains: DomainsSeen = IndexMap::new();
-                loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let Some(d) = dirs.get(i) else { break };
-                    let checked = check_one(d, &mut domains);
-                    if let Ok(mut done) = done.lock() {
-                        done[i] = Some(checked);
+                read_from.reading(|| {
+                    // the domains found, for every flow on this thread that names one
+                    let mut domains: DomainsSeen = IndexMap::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let Some(d) = dirs.get(i) else { break };
+                        let checked = check_one(d, &mut domains);
+                        if let Ok(mut done) = done.lock() {
+                            done[i] = Some(checked);
+                        }
                     }
-                }
+                })
             });
             if spawned.is_err() {
                 break;

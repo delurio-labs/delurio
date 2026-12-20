@@ -13,6 +13,7 @@ use crate::error::At;
 use crate::js::{self, Object, Value};
 use crate::nodepath::{dirname, join2};
 use crate::schemas::{SchemaKind, schema_kind_of};
+use crate::sources::{self, Kind};
 use crate::yaml::{key_at, read_yaml};
 
 /// the rules of this module, each one line of the check's rules
@@ -499,7 +500,7 @@ pub fn check_openapi(files: &[String], app: Option<&str>) -> OpenapiCheck {
     for (dir, list) in &by_dir {
         let parts: Vec<DomainPart> = in_reading_order(list)
             .into_iter()
-            .map(|file| DomainPart { text: std::fs::read_to_string(&file).unwrap_or_default(), file })
+            .map(|file| DomainPart { text: sources::read_to_string(&file).unwrap_or_default(), file })
             .collect();
         let merged = merge_domain(&parts);
         let Some(named) = merged.doc.get("openapi").and_then(Value::as_object) else { continue };
@@ -562,10 +563,10 @@ impl Held<'_> {
         for (name, path) in named.iter() {
             let Some(path) = path.as_str() else { continue };
             let abs = if path.starts_with('/') { path.to_string() } else { join2(app, path) };
-            let why = match std::fs::metadata(&abs) {
-                Err(_) => Err("is not there".to_string()),
-                Ok(m) if !m.is_file() => Err("is a folder".to_string()),
-                Ok(_) => match std::fs::read_to_string(&abs) {
+            let why = match sources::kind(&abs) {
+                None => Err("is not there".to_string()),
+                Some(k) if k != Kind::File => Err("is a folder".to_string()),
+                Some(_) => match sources::read_to_string(&abs) {
                     Err(_) => Err("cannot be read as text".to_string()),
                     Ok(text) => read_document(&text, path),
                 },

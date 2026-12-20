@@ -14,6 +14,7 @@ use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain,
 use crate::graph::{Graph, given};
 use crate::js::{self, Object, Value};
 use crate::nodepath;
+use crate::sources;
 
 /// an action of a domain, read through: its keys as the domain gives them
 #[derive(Debug, Clone, Copy)]
@@ -106,19 +107,17 @@ fn is_id(merged: Option<&str>, id: &Value) -> bool {
 }
 
 fn is_file(path: &str) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+    sources::is_file(path)
 }
 
 fn is_dir(path: &str) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_dir())
+    sources::is_dir(path)
 }
 
 /// `readdirSync(dir)`: the names in a folder, in the order Node gives them on Linux (libuv sorts them by their bytes);
 /// a folder that cannot be read has none (the TypeScript checker threw there)
 fn read_dir(dir: &str) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut names: Vec<String> =
-        entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let Ok(mut names) = sources::names(dir) else { return Vec::new() };
     names.sort();
     names
 }
@@ -131,7 +130,7 @@ fn domain_under(root: &str, id: &Value, depth: usize) -> Option<Domain> {
         .into_iter()
         .filter_map(|name| {
             let file = nodepath::join2(root, &name);
-            let text = String::from_utf8_lossy(&std::fs::read(&file).ok()?).into_owned();
+            let text = sources::read_text(&file).ok()?;
             Some(DomainPart { file, text })
         })
         .filter(|p| is_domain_text(&p.text))
@@ -283,7 +282,7 @@ pub fn check_changes(g: &Graph, domain_of: impl FnOnce() -> Option<Domain>) -> O
         for locale in locales {
             let file = nodepath::join(&[&g.dir, &nodepath::dirname(catalog_file), &format!("{locale}.json")]);
             // a catalog that cannot be read, or is not JSON, is none here (the TypeScript checker threw there)
-            let catalog = std::fs::read(&file).ok().and_then(|b| js::json_parse(&String::from_utf8_lossy(&b)).ok());
+            let catalog = sources::read_text(&file).ok().and_then(|t| js::json_parse(&t).ok());
             let note = catalog.as_ref().and_then(|c| c.get(key));
             if !note.and_then(Value::as_str).is_some_and(|n| !js::trim(n).is_empty()) {
                 problems.push(format!("the changes note {key} is not in the {locale} catalog"));

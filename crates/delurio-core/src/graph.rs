@@ -12,6 +12,7 @@ use crate::error::{Error, ErrorKind, ErrorPlace, Result};
 use crate::expr::{identifiers, parse_expr};
 use crate::js::{self, Object, Value};
 use crate::nodepath;
+use crate::sources;
 use crate::yaml::{line_and_column, read_yaml};
 
 /// a flow, its screens and their words
@@ -956,19 +957,18 @@ pub fn read_error(err: &std::io::Error, path: &str) -> String {
     format!("{code}: {words}, open '{path}'")
 }
 
-/// a graph folder's file, read from the disk as `readFileSync(join(dir, file), 'utf8')` reads it
+/// a graph folder's file, read from its sources (`crate::sources`) as `readFileSync(join(dir, file), 'utf8')` reads it
 pub fn read_file(dir: &str, file: &str) -> Result<String> {
     let path = nodepath::join2(dir, file);
-    let bytes = std::fs::read(&path).map_err(|e| Error::graph(read_error(&e, &path), None))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    sources::read_text(&path).map_err(|e| Error::graph(read_error(&e, &path), None))
 }
 
 /// `existsSync(join(dir, file))`
 pub fn file_exists(dir: &str, file: &str) -> bool {
-    std::path::Path::new(&nodepath::join2(dir, file)).exists()
+    sources::exists(&nodepath::join2(dir, file))
 }
 
-/// `load(dir)`: the graph in a folder, read from the disk
+/// `load(dir)`: the graph in a folder, read from its sources (`crate::sources`)
 pub fn load(dir: &str) -> Result<Graph> {
     load_with(dir, &|file| read_file(dir, file), &|file| file_exists(dir, file))
 }
