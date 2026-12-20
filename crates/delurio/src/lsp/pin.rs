@@ -71,7 +71,7 @@ impl Pin {
                 e.at,
                 "load",
                 Level::Error,
-                format!("{}: its pin cannot be read, so no version checks this folder", e.message),
+                format!("{}: its pin cannot be read, so no version checks this folder", words(&e.message)),
             ),
             Pin::Own(_) | Pin::None => return None,
         };
@@ -89,14 +89,23 @@ impl Pin {
         })
     }
 
-    /// the `window/showMessage` a folder pinned to another version gets once (F(lsp.serve) `refusing`)
-    pub fn message(&self) -> Option<String> {
+    /// the `window/showMessage` a folder pinned to another version gets once (F(lsp.serve) `refusing`); a project's
+    /// file that cannot be read is named from the workspace folder `folder`
+    pub fn message(&self, folder: &str) -> Option<String> {
         match self {
             Pin::Other(c) => Some(other_words(c)),
-            Pin::Broken(e) => Some(format!("delurio lsp {VERSION}: {}: {}", config::shown("/", &e.file), e.message)),
+            Pin::Broken(e) => {
+                Some(format!("delurio lsp {VERSION}: {}: {}", config::shown(folder, &e.file), words(&e.message)))
+            }
             Pin::Own(_) | Pin::None => None,
         }
     }
+}
+
+/// a load error's words, to be followed by more: without the colon a YAML parser's message ends on (where its own
+/// excerpt of the text would follow)
+fn words(message: &str) -> &str {
+    message.trim_end_matches(':')
 }
 
 fn other_words(c: &Config) -> String {

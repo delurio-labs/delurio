@@ -377,7 +377,7 @@ impl<'c> Server<'c> {
         self.findings = Findings::new(cwd());
         self.findings.published = published;
         self.served = pin.served(&self.folder);
-        let message = pin.message();
+        let message = pin.message(&self.folder);
         let refusal = pin.refusal();
         match self.served.clone() {
             Some((root, _)) => {
