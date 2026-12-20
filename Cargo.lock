@@ -73,10 +73,22 @@ checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
 name = "delurio"
 version = "0.27.0"
 dependencies = [
+ "delurio-check",
  "delurio-core",
  "delurio-page",
  "libmimalloc-sys2",
  "mimalloc-safe",
+ "serde_json",
+]
+
+[[package]]
+name = "delurio-check"
+version = "0.27.0"
+dependencies = [
+ "delurio-core",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
