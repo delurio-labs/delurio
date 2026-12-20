@@ -1,0 +1,427 @@
+{
+  "title": "A folder pinned to this version whose pin a pull changes on the disk: to another version (served nothing), to a file that cannot be read (its error, and no version judges the folder), then deleted (no pin: served with this version, the unsaved text kept)",
+  "reaches": {
+    "states": [
+      "readingPin",
+      "refusing",
+      "serving",
+      "starting",
+      "stopped"
+    ],
+    "transitions": [
+      "starting|INITIALIZE|0",
+      "readingPin|always|0",
+      "serving|PIN_CHANGED|0",
+      "readingPin|always|1",
+      "refusing|PIN_CHANGED|0",
+      "readingPin|always|2",
+      "serving|SHUTDOWN|0"
+    ]
+  },
+  "project": "delurio: $VERSION\ngraphs: [g]\n",
+  "exchange": [
+    {
+      "editor": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {
+            "general": {
+              "positionEncodings": [
+                "utf-16"
+              ]
+            },
+            "workspace": {
+              "didChangeWatchedFiles": {
+                "dynamicRegistration": true
+              }
+            }
+          },
+          "initializationOptions": {
+            "check": {
+              "pauseMs": 600000
+            }
+          },
+          "processId": null,
+          "rootUri": "file://$ROOT"
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "completionProvider": {
+              "resolveProvider": true,
+              "triggerCharacters": [
+                ":",
+                " ",
+                "."
+              ]
+            },
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            "experimental": {
+              "delurio": {
+                "modelVersion": 1
+              }
+            },
+            "hoverProvider": true,
+            "positionEncoding": "utf-16",
+            "referencesProvider": true,
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "textDocumentSync": {
+              "change": 2,
+              "openClose": true,
+              "save": {
+                "includeText": false
+              }
+            }
+          },
+          "serverInfo": {
+            "name": "delurio",
+            "version": "$VERSION"
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+      }
+    },
+    {
+      "server": {
+        "id": "delurio-1",
+        "jsonrpc": "2.0",
+        "method": "client/registerCapability",
+        "params": {
+          "registrations": [
+            {
+              "id": "delurio-files",
+              "method": "workspace/didChangeWatchedFiles",
+              "registerOptions": {
+                "watchers": [
+                  {
+                    "globPattern": "**/*"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": "delurio-1",
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.edit\ndomain: demo.api\ntitle: Düzenle 日本語\ncontext:\n  opened: { values: [false, true], initial: false }\nguards:\n  canSave: \"opened\"\neffects:\n  open: { set: { opened: true } }\ninitial: editing\nstates:\n  editing:\n    title: Düzenle ğ ş ı İ\n    on:\n      OPEN: { say: \"Aç 日本\", target: editing, effect: [open] }\n      SAVE: { say: \"日本語 ğ\", target: saving, guard: canSave }\n  saving:\n    title: Kaydediyor\n    invoke: { action: saveNote }\n    on: { DONE: saved, FAIL: editing }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: editing }\n  extra日本:\n    title: Yeni\n  saved:\n    type: final\n    title: Kaydedildi\nassertions:\n  - { id: saved-was-open, never: \"state == 'saved' and opened == false\", say: \"Açılmadan kaydedilmez 日本\" }\n",
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "schema",
+              "data": {
+                "generation": 1,
+                "stale": false,
+                "tier": "T0",
+                "version": "$VERSION"
+              },
+              "message": "states: the name \"extra日本\" is not allowed: The id of a state: English camelCase, or for an exit (type: final) what the outside world is told, in snake_case, optionally followed by its cause: `signed_out`, `invalid_token.dpop_bound` (SPEC.md §1, Text)",
+              "range": {
+                "end": {
+                  "character": 9,
+                  "line": 26
+                },
+                "start": {
+                  "character": 2,
+                  "line": 26
+                }
+              },
+              "severity": 1,
+              "source": "delurio T0"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 1
+        }
+      }
+    },
+    {
+      "text": "delurio: 0.26.0\ngraphs: [g]\n",
+      "write": "delurio.yaml"
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "workspace/didChangeWatchedFiles",
+        "params": {
+          "changes": [
+            {
+              "type": 2,
+              "uri": "file://$ROOT/delurio.yaml"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "window/logMessage",
+        "params": {
+          "message": "pin $VERSION → 0.26.0",
+          "type": 3
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "window/showMessage",
+        "params": {
+          "message": "this folder pins 0.26.0; this server is $VERSION: start the pinned version's server (delurio 0.26.0 lsp)",
+          "type": 2
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "pin",
+              "data": {
+                "generation": 2,
+                "stale": false,
+                "tier": "T0",
+                "version": "$VERSION"
+              },
+              "message": "this folder pins 0.26.0; this server is $VERSION: start the pinned version's server (delurio 0.26.0 lsp)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 0
+                },
+                "start": {
+                  "character": 0,
+                  "line": 0
+                }
+              },
+              "severity": 2,
+              "source": "delurio"
+            }
+          ],
+          "uri": "file://$ROOT/delurio.yaml"
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 1
+        }
+      }
+    },
+    {
+      "text": "delurio: [\n",
+      "write": "delurio.yaml"
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "workspace/didChangeWatchedFiles",
+        "params": {
+          "changes": [
+            {
+              "type": 2,
+              "uri": "file://$ROOT/delurio.yaml"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "window/logMessage",
+        "params": {
+          "message": "pin 0.26.0 → unreadable",
+          "type": 3
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "window/showMessage",
+        "params": {
+          "message": "delurio lsp $VERSION: delurio.yaml: not YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1",
+          "type": 2
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "load",
+              "data": {
+                "generation": 3,
+                "stale": false,
+                "tier": "T0",
+                "version": "$VERSION"
+              },
+              "message": "not YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1: its pin cannot be read, so no version checks this folder",
+              "range": {
+                "end": {
+                  "character": 0,
+                  "line": 1
+                },
+                "start": {
+                  "character": 0,
+                  "line": 1
+                }
+              },
+              "severity": 1,
+              "source": "delurio"
+            }
+          ],
+          "uri": "file://$ROOT/delurio.yaml"
+        }
+      }
+    },
+    {
+      "remove": "delurio.yaml"
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "workspace/didChangeWatchedFiles",
+        "params": {
+          "changes": [
+            {
+              "type": 3,
+              "uri": "file://$ROOT/delurio.yaml"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "window/logMessage",
+        "params": {
+          "message": "pin unreadable → none",
+          "type": 3
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [],
+          "uri": "file://$ROOT/delurio.yaml"
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "schema",
+              "data": {
+                "generation": 1,
+                "stale": false,
+                "tier": "T0",
+                "version": "$VERSION"
+              },
+              "message": "states: the name \"extra日本\" is not allowed: The id of a state: English camelCase, or for an exit (type: final) what the outside world is told, in snake_case, optionally followed by its cause: `signed_out`, `invalid_token.dpop_bound` (SPEC.md §1, Text)",
+              "range": {
+                "end": {
+                  "character": 9,
+                  "line": 26
+                },
+                "start": {
+                  "character": 2,
+                  "line": 26
+                }
+              },
+              "severity": 1,
+              "source": "delurio $VERSION, no pin T0"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 1
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "shutdown",
+        "params": null
+      }
+    },
+    {
+      "server": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+      }
+    },
+    {
+      "exit": 0
+    }
+  ]
+}

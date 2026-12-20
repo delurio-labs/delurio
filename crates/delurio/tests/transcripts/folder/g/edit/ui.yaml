@@ -1,0 +1,15 @@
+schema: delurio-graph/0
+kind: ui
+id: demo.edit
+flow: demo.edit
+catalog: catalog/tr.json
+locales: [tr, ja]
+changes: { key: Edit.changes }
+nodes:
+  page: { type: page, component: Page, role: main, name: { key: Edit.title }, in: [editing, saving, saved, alone] }
+  body: { type: text, component: Text, role: paragraph, text: { key: Edit.body }, in: [editing] }
+  open: { type: action, component: Button, role: button, name: { key: Edit.open }, emits: OPEN, in: [editing] }
+  save: { type: action, component: Button, role: button, name: { key: Edit.save }, emits: SAVE, in: [editing] }
+  working: { type: status, component: Status, role: status, text: { key: Edit.working }, in: [saving] }
+  done: { type: status, component: Status, role: status, text: { key: Edit.saved }, in: [saved] }
+  back: { type: action, component: Button, role: button, name: { key: Edit.back }, emits: BACK, in: [alone] }

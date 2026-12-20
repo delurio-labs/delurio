@@ -1,0 +1,31 @@
+schema: delurio-graph/0
+kind: flow
+id: demo.edit
+domain: demo.api
+title: Düzenle 日本語
+context:
+  opened: { values: [false, true], initial: false }
+guards:
+  canSave: "opened"
+effects:
+  open: { set: { opened: true } }
+initial: editing
+states:
+  editing:
+    title: Düzenle ğ ş ı İ
+    on:
+      OPEN: { say: "Aç 日本", target: editing, effect: [open] }
+      SAVE: { say: "日本語 ğ", target: saving, guard: canSave }
+  saving:
+    title: Kaydediyor
+    invoke: { action: saveNote }
+    on: { DONE: saved, FAIL: editing }
+  alone:
+    title: Yalnız 日本語
+    on:
+      BACK: { target: editing }
+  saved:
+    type: final
+    title: Kaydedildi
+assertions:
+  - { id: saved-was-open, never: "state == 'saved' and opened == false", say: "Açılmadan kaydedilmez 日本" }

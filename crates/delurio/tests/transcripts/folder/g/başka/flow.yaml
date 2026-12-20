@@ -1,0 +1,10 @@
+schema: delurio-graph/0
+kind: flow
+id: demo.other
+title: Başka 日本
+initial: opening
+states:
+  opening:
+    invoke: { flow: demo.edit }
+    on: { DONE: done }
+  done: { type: final, title: Bitti }

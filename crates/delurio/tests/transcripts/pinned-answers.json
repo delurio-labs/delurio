@@ -1,0 +1,1875 @@
+{
+  "title": "A folder pinned to this version: the editor asks for definitions (a state, a guard, a domain action, a catalog key, an event, a flow by id), references, hovers, the outline, completion and the views' model and screens",
+  "reaches": {
+    "states": [
+      "readingPin",
+      "serving",
+      "starting",
+      "stopped"
+    ],
+    "transitions": [
+      "starting|INITIALIZE|0",
+      "readingPin|always|0",
+      "serving|ASK|0",
+      "serving|SHUTDOWN|0"
+    ]
+  },
+  "project": "delurio: $VERSION\ngraphs: [g]\n",
+  "exchange": [
+    {
+      "editor": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {
+            "general": {
+              "positionEncodings": [
+                "utf-16"
+              ]
+            }
+          },
+          "initializationOptions": {
+            "check": {
+              "pauseMs": 600000
+            }
+          },
+          "processId": null,
+          "rootUri": "file://$ROOT"
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "completionProvider": {
+              "resolveProvider": true,
+              "triggerCharacters": [
+                ":",
+                " ",
+                "."
+              ]
+            },
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            "experimental": {
+              "delurio": {
+                "modelVersion": 1
+              }
+            },
+            "hoverProvider": true,
+            "positionEncoding": "utf-16",
+            "referencesProvider": true,
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "textDocumentSync": {
+              "change": 2,
+              "openClose": true,
+              "save": {
+                "includeText": false
+              }
+            }
+          },
+          "serverInfo": {
+            "name": "delurio",
+            "version": "$VERSION"
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.edit\ndomain: demo.api\ntitle: Düzenle 日本語\ncontext:\n  opened: { values: [false, true], initial: false }\nguards:\n  canSave: \"opened\"\neffects:\n  open: { set: { opened: true } }\ninitial: editing\nstates:\n  editing:\n    title: Düzenle ğ ş ı İ\n    on:\n      OPEN: { say: \"Aç 日本\", target: editing, effect: [open] }\n      SAVE: { say: \"日本語 ğ\", target: saving, guard: canSave }\n  saving:\n    title: Kaydediyor\n    invoke: { action: saveNote }\n    on: { DONE: saved, FAIL: editing }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: editing }\n  saved:\n    type: final\n    title: Kaydedildi\nassertions:\n  - { id: saved-was-open, never: \"state == 'saved' and opened == false\", say: \"Açılmadan kaydedilmez 日本\" }\n",
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: ui\nid: demo.edit\nflow: demo.edit\ncatalog: catalog/tr.json\nlocales: [tr, ja]\nchanges: { key: Edit.changes }\nnodes:\n  page: { type: page, component: Page, role: main, name: { key: Edit.title }, in: [editing, saving, saved, alone] }\n  body: { type: text, component: Text, role: paragraph, text: { key: Edit.body }, in: [editing] }\n  open: { type: action, component: Button, role: button, name: { key: Edit.open }, emits: OPEN, in: [editing] }\n  save: { type: action, component: Button, role: button, name: { key: Edit.save }, emits: SAVE, in: [editing] }\n  working: { type: status, component: Status, role: status, text: { key: Edit.working }, in: [saving] }\n  done: { type: status, component: Status, role: status, text: { key: Edit.saved }, in: [saved] }\n  back: { type: action, component: Button, role: button, name: { key: Edit.back }, emits: BACK, in: [alone] }\n",
+            "uri": "file://$ROOT/g/edit/ui.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.other\ntitle: Başka 日本\ninitial: opening\nstates:\n  opening:\n    invoke: { flow: demo.edit }\n    on: { DONE: done }\n  done: { type: final, title: Bitti }\n",
+            "uri": "file://$ROOT/g/ba%C5%9Fka/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "textDocument/definition",
+        "params": {
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 8,
+                "line": 18
+              },
+              "start": {
+                "character": 2,
+                "line": 18
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "method": "textDocument/definition",
+        "params": {
+          "position": {
+            "character": 54,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 9,
+                "line": 8
+              },
+              "start": {
+                "character": 2,
+                "line": 8
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "method": "textDocument/definition",
+        "params": {
+          "position": {
+            "character": 23,
+            "line": 20
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 10,
+                "line": 13
+              },
+              "start": {
+                "character": 2,
+                "line": 13
+              }
+            },
+            "uri": "file://$ROOT/g/api/domain.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "method": "textDocument/definition",
+        "params": {
+          "position": {
+            "character": 75,
+            "line": 11
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 12,
+                "line": 5
+              },
+              "start": {
+                "character": 3,
+                "line": 5
+              }
+            },
+            "uri": "file://$ROOT/g/edit/catalog/ja.json"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 12,
+                "line": 5
+              },
+              "start": {
+                "character": 3,
+                "line": 5
+              }
+            },
+            "uri": "file://$ROOT/g/edit/catalog/tr.json"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "method": "textDocument/definition",
+        "params": {
+          "position": {
+            "character": 91,
+            "line": 11
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 10,
+                "line": 17
+              },
+              "start": {
+                "character": 6,
+                "line": 17
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "method": "textDocument/definition",
+        "params": {
+          "position": {
+            "character": 25,
+            "line": 7
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/ba%C5%9Fka/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 13,
+                "line": 2
+              },
+              "start": {
+                "character": 4,
+                "line": 2
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 8,
+        "jsonrpc": "2.0",
+        "method": "textDocument/references",
+        "params": {
+          "context": {
+            "includeDeclaration": true
+          },
+          "position": {
+            "character": 3,
+            "line": 13
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 8,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "range": {
+              "end": {
+                "character": 16,
+                "line": 11
+              },
+              "start": {
+                "character": 9,
+                "line": 11
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 9,
+                "line": 13
+              },
+              "start": {
+                "character": 2,
+                "line": 13
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 43,
+                "line": 16
+              },
+              "start": {
+                "character": 36,
+                "line": 16
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 36,
+                "line": 21
+              },
+              "start": {
+                "character": 29,
+                "line": 21
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 29,
+                "line": 25
+              },
+              "start": {
+                "character": 22,
+                "line": 25
+              }
+            },
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 90,
+                "line": 8
+              },
+              "start": {
+                "character": 83,
+                "line": 8
+              }
+            },
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 94,
+                "line": 9
+              },
+              "start": {
+                "character": 87,
+                "line": 9
+              }
+            },
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 108,
+                "line": 10
+              },
+              "start": {
+                "character": 101,
+                "line": 10
+              }
+            },
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          },
+          {
+            "range": {
+              "end": {
+                "character": 108,
+                "line": 11
+              },
+              "start": {
+                "character": 101,
+                "line": 11
+              }
+            },
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 9,
+        "jsonrpc": "2.0",
+        "method": "textDocument/hover",
+        "params": {
+          "position": {
+            "character": 23,
+            "line": 20
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 9,
+        "jsonrpc": "2.0",
+        "result": {
+          "contents": {
+            "kind": "markdown",
+            "value": "**action** `saveNote` · domain `demo.api`\n\n`PUT /notlar/{id}` · returns `Note`\n\n**Who may**\n- `owner`, where the note is their own\n\n**Refusals**\n- `CONFLICT` `409`\n\nGiven in `api/domain.yaml`.\n"
+          },
+          "range": {
+            "end": {
+              "character": 30,
+              "line": 20
+            },
+            "start": {
+              "character": 22,
+              "line": 20
+            }
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 10,
+        "jsonrpc": "2.0",
+        "method": "textDocument/hover",
+        "params": {
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 10,
+        "jsonrpc": "2.0",
+        "result": {
+          "contents": {
+            "kind": "markdown",
+            "value": "**state** `saving` · flow `demo.edit`\n\nKaydediyor\n\nruns action `saveNote`\n\nHandles `DONE`, `FAIL`.\n"
+          },
+          "range": {
+            "end": {
+              "character": 42,
+              "line": 17
+            },
+            "start": {
+              "character": 36,
+              "line": 17
+            }
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 11,
+        "jsonrpc": "2.0",
+        "method": "textDocument/documentSymbol",
+        "params": {
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 11,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "detail": "false, true",
+            "kind": 13,
+            "name": "opened",
+            "range": {
+              "end": {
+                "character": 51,
+                "line": 6
+              },
+              "start": {
+                "character": 2,
+                "line": 6
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 8,
+                "line": 6
+              },
+              "start": {
+                "character": 2,
+                "line": 6
+              }
+            }
+          },
+          {
+            "detail": "opened",
+            "kind": 12,
+            "name": "canSave",
+            "range": {
+              "end": {
+                "character": 19,
+                "line": 8
+              },
+              "start": {
+                "character": 2,
+                "line": 8
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 9,
+                "line": 8
+              },
+              "start": {
+                "character": 2,
+                "line": 8
+              }
+            }
+          },
+          {
+            "kind": 6,
+            "name": "open",
+            "range": {
+              "end": {
+                "character": 33,
+                "line": 10
+              },
+              "start": {
+                "character": 2,
+                "line": 10
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 10
+              },
+              "start": {
+                "character": 2,
+                "line": 10
+              }
+            }
+          },
+          {
+            "children": [
+              {
+                "detail": "→ editing",
+                "kind": 24,
+                "name": "OPEN",
+                "range": {
+                  "end": {
+                    "character": 61,
+                    "line": 16
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 16
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "character": 10,
+                    "line": 16
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 16
+                  }
+                }
+              },
+              {
+                "detail": "→ saving",
+                "kind": 24,
+                "name": "SAVE",
+                "range": {
+                  "end": {
+                    "character": 60,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 17
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "character": 10,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 17
+                  }
+                }
+              }
+            ],
+            "detail": "Düzenle ğ ş ı İ",
+            "kind": 5,
+            "name": "editing",
+            "range": {
+              "end": {
+                "character": 60,
+                "line": 17
+              },
+              "start": {
+                "character": 2,
+                "line": 13
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 9,
+                "line": 13
+              },
+              "start": {
+                "character": 2,
+                "line": 13
+              }
+            }
+          },
+          {
+            "children": [
+              {
+                "detail": "→ saved",
+                "kind": 24,
+                "name": "DONE",
+                "range": {
+                  "end": {
+                    "character": 14,
+                    "line": 21
+                  },
+                  "start": {
+                    "character": 10,
+                    "line": 21
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "character": 14,
+                    "line": 21
+                  },
+                  "start": {
+                    "character": 10,
+                    "line": 21
+                  }
+                }
+              },
+              {
+                "detail": "→ editing",
+                "kind": 24,
+                "name": "FAIL",
+                "range": {
+                  "end": {
+                    "character": 27,
+                    "line": 21
+                  },
+                  "start": {
+                    "character": 23,
+                    "line": 21
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "character": 27,
+                    "line": 21
+                  },
+                  "start": {
+                    "character": 23,
+                    "line": 21
+                  }
+                }
+              }
+            ],
+            "detail": "Kaydediyor",
+            "kind": 5,
+            "name": "saving",
+            "range": {
+              "end": {
+                "character": 38,
+                "line": 21
+              },
+              "start": {
+                "character": 2,
+                "line": 18
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 8,
+                "line": 18
+              },
+              "start": {
+                "character": 2,
+                "line": 18
+              }
+            }
+          },
+          {
+            "children": [
+              {
+                "detail": "→ editing",
+                "kind": 24,
+                "name": "BACK",
+                "range": {
+                  "end": {
+                    "character": 31,
+                    "line": 25
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 25
+                  }
+                },
+                "selectionRange": {
+                  "end": {
+                    "character": 10,
+                    "line": 25
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 25
+                  }
+                }
+              }
+            ],
+            "detail": "Yalnız 日本語",
+            "kind": 5,
+            "name": "alone",
+            "range": {
+              "end": {
+                "character": 31,
+                "line": 25
+              },
+              "start": {
+                "character": 2,
+                "line": 22
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 7,
+                "line": 22
+              },
+              "start": {
+                "character": 2,
+                "line": 22
+              }
+            }
+          },
+          {
+            "detail": "Kaydedildi",
+            "kind": 5,
+            "name": "saved",
+            "range": {
+              "end": {
+                "character": 21,
+                "line": 28
+              },
+              "start": {
+                "character": 2,
+                "line": 26
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 7,
+                "line": 26
+              },
+              "start": {
+                "character": 2,
+                "line": 26
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 12,
+        "jsonrpc": "2.0",
+        "method": "textDocument/documentSymbol",
+        "params": {
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 12,
+        "jsonrpc": "2.0",
+        "result": [
+          {
+            "detail": "page · main",
+            "kind": 19,
+            "name": "page",
+            "range": {
+              "end": {
+                "character": 115,
+                "line": 8
+              },
+              "start": {
+                "character": 2,
+                "line": 8
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 8
+              },
+              "start": {
+                "character": 2,
+                "line": 8
+              }
+            }
+          },
+          {
+            "detail": "text · paragraph",
+            "kind": 19,
+            "name": "body",
+            "range": {
+              "end": {
+                "character": 97,
+                "line": 9
+              },
+              "start": {
+                "character": 2,
+                "line": 9
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 9
+              },
+              "start": {
+                "character": 2,
+                "line": 9
+              }
+            }
+          },
+          {
+            "detail": "action · button",
+            "kind": 19,
+            "name": "open",
+            "range": {
+              "end": {
+                "character": 111,
+                "line": 10
+              },
+              "start": {
+                "character": 2,
+                "line": 10
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 10
+              },
+              "start": {
+                "character": 2,
+                "line": 10
+              }
+            }
+          },
+          {
+            "detail": "action · button",
+            "kind": 19,
+            "name": "save",
+            "range": {
+              "end": {
+                "character": 111,
+                "line": 11
+              },
+              "start": {
+                "character": 2,
+                "line": 11
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 11
+              },
+              "start": {
+                "character": 2,
+                "line": 11
+              }
+            }
+          },
+          {
+            "detail": "status · status",
+            "kind": 19,
+            "name": "working",
+            "range": {
+              "end": {
+                "character": 103,
+                "line": 12
+              },
+              "start": {
+                "character": 2,
+                "line": 12
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 9,
+                "line": 12
+              },
+              "start": {
+                "character": 2,
+                "line": 12
+              }
+            }
+          },
+          {
+            "detail": "status · status",
+            "kind": 19,
+            "name": "done",
+            "range": {
+              "end": {
+                "character": 97,
+                "line": 13
+              },
+              "start": {
+                "character": 2,
+                "line": 13
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 13
+              },
+              "start": {
+                "character": 2,
+                "line": 13
+              }
+            }
+          },
+          {
+            "detail": "action · button",
+            "kind": 19,
+            "name": "back",
+            "range": {
+              "end": {
+                "character": 109,
+                "line": 14
+              },
+              "start": {
+                "character": 2,
+                "line": 14
+              }
+            },
+            "selectionRange": {
+              "end": {
+                "character": 6,
+                "line": 14
+              },
+              "start": {
+                "character": 2,
+                "line": 14
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "editor": {
+        "id": 13,
+        "jsonrpc": "2.0",
+        "method": "textDocument/completion",
+        "params": {
+          "position": {
+            "character": 36,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 13,
+        "jsonrpc": "2.0",
+        "result": {
+          "isIncomplete": false,
+          "items": [
+            {
+              "data": {
+                "given": {
+                  "end": 258,
+                  "path": "$ROOT/g/edit/flow.yaml",
+                  "start": 251
+                }
+              },
+              "detail": "state",
+              "filterText": "editing",
+              "kind": 7,
+              "label": "editing",
+              "sortText": "000000",
+              "textEdit": {
+                "newText": "editing",
+                "range": {
+                  "end": {
+                    "character": 42,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 36,
+                    "line": 17
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 443,
+                  "path": "$ROOT/g/edit/flow.yaml",
+                  "start": 437
+                }
+              },
+              "detail": "state",
+              "filterText": "saving",
+              "kind": 7,
+              "label": "saving",
+              "sortText": "000001",
+              "textEdit": {
+                "newText": "saving",
+                "range": {
+                  "end": {
+                    "character": 42,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 36,
+                    "line": 17
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 546,
+                  "path": "$ROOT/g/edit/flow.yaml",
+                  "start": 541
+                }
+              },
+              "detail": "state",
+              "filterText": "alone",
+              "kind": 7,
+              "label": "alone",
+              "sortText": "000002",
+              "textEdit": {
+                "newText": "alone",
+                "range": {
+                  "end": {
+                    "character": 42,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 36,
+                    "line": 17
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 624,
+                  "path": "$ROOT/g/edit/flow.yaml",
+                  "start": 619
+                }
+              },
+              "detail": "state",
+              "filterText": "saved",
+              "kind": 7,
+              "label": "saved",
+              "sortText": "000003",
+              "textEdit": {
+                "newText": "saved",
+                "range": {
+                  "end": {
+                    "character": 42,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 36,
+                    "line": 17
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 14,
+        "jsonrpc": "2.0",
+        "method": "textDocument/completion",
+        "params": {
+          "position": {
+            "character": 70,
+            "line": 11
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/ui.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 14,
+        "jsonrpc": "2.0",
+        "result": {
+          "isIncomplete": false,
+          "items": [
+            {
+              "data": {
+                "given": {
+                  "end": 14,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 5
+                }
+              },
+              "detail": "catalog key · tr: Geri ğ",
+              "filterText": "Edit.back",
+              "kind": 1,
+              "label": "Edit.back",
+              "sortText": "000000",
+              "textEdit": {
+                "newText": "Edit.back",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 39,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 30
+                }
+              },
+              "detail": "catalog key · tr: Metin ş",
+              "filterText": "Edit.body",
+              "kind": 1,
+              "label": "Edit.body",
+              "sortText": "000001",
+              "textEdit": {
+                "newText": "Edit.body",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 67,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 55
+                }
+              },
+              "detail": "catalog key · tr: Not kaydedilir ı",
+              "filterText": "Edit.changes",
+              "kind": 1,
+              "label": "Edit.changes",
+              "sortText": "000002",
+              "textEdit": {
+                "newText": "Edit.changes",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 104,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 95
+                }
+              },
+              "detail": "catalog key · tr: Aç ı",
+              "filterText": "Edit.open",
+              "kind": 1,
+              "label": "Edit.open",
+              "sortText": "000003",
+              "textEdit": {
+                "newText": "Edit.open",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 129,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 120
+                }
+              },
+              "detail": "catalog key · tr: Kaydet İ",
+              "filterText": "Edit.save",
+              "kind": 1,
+              "label": "Edit.save",
+              "sortText": "000004",
+              "textEdit": {
+                "newText": "Edit.save",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 155,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 145
+                }
+              },
+              "detail": "catalog key · tr: Kaydedildi",
+              "filterText": "Edit.saved",
+              "kind": 1,
+              "label": "Edit.saved",
+              "sortText": "000005",
+              "textEdit": {
+                "newText": "Edit.saved",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 187,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 177
+                }
+              },
+              "detail": "catalog key · tr: Düzenle",
+              "filterText": "Edit.title",
+              "kind": 1,
+              "label": "Edit.title",
+              "sortText": "000006",
+              "textEdit": {
+                "newText": "Edit.title",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            },
+            {
+              "data": {
+                "given": {
+                  "end": 215,
+                  "path": "$ROOT/g/edit/catalog/ja.json",
+                  "start": 203
+                }
+              },
+              "detail": "catalog key · tr: Kaydediliyor",
+              "filterText": "Edit.working",
+              "kind": 1,
+              "label": "Edit.working",
+              "sortText": "000007",
+              "textEdit": {
+                "newText": "Edit.working",
+                "range": {
+                  "end": {
+                    "character": 79,
+                    "line": 11
+                  },
+                  "start": {
+                    "character": 70,
+                    "line": 11
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 15,
+        "jsonrpc": "2.0",
+        "method": "delurio/model",
+        "params": {
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 15,
+        "jsonrpc": "2.0",
+        "result": {
+          "at": "saving",
+          "file": "$ROOT/g/edit/flow.yaml",
+          "id": "demo.edit",
+          "initial": "editing",
+          "states": [
+            {
+              "by": null,
+              "description": null,
+              "ends": false,
+              "goal": false,
+              "id": "editing",
+              "invokes": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 9,
+                    "line": 13
+                  },
+                  "start": {
+                    "character": 2,
+                    "line": 13
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "title": "Düzenle ğ ş ı İ"
+            },
+            {
+              "by": null,
+              "description": null,
+              "ends": false,
+              "goal": false,
+              "id": "saving",
+              "invokes": "action saveNote",
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 8,
+                    "line": 18
+                  },
+                  "start": {
+                    "character": 2,
+                    "line": 18
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "title": "Kaydediyor"
+            },
+            {
+              "by": null,
+              "description": null,
+              "ends": false,
+              "goal": false,
+              "id": "alone",
+              "invokes": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 7,
+                    "line": 22
+                  },
+                  "start": {
+                    "character": 2,
+                    "line": 22
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "title": "Yalnız 日本語"
+            },
+            {
+              "by": null,
+              "description": null,
+              "ends": true,
+              "goal": false,
+              "id": "saved",
+              "invokes": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 7,
+                    "line": 26
+                  },
+                  "start": {
+                    "character": 2,
+                    "line": 26
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "title": "Kaydedildi"
+            }
+          ],
+          "title": "Düzenle 日本語",
+          "transitions": [
+            {
+              "effects": [
+                "open"
+              ],
+              "event": "OPEN",
+              "from": "editing",
+              "guard": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 10,
+                    "line": 16
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 16
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "say": "Aç 日本",
+              "target": "editing"
+            },
+            {
+              "effects": [],
+              "event": "SAVE",
+              "from": "editing",
+              "guard": "canSave",
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 10,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 17
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "say": "日本語 ğ",
+              "target": "saving"
+            },
+            {
+              "effects": [],
+              "event": "DONE",
+              "from": "saving",
+              "guard": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 14,
+                    "line": 21
+                  },
+                  "start": {
+                    "character": 10,
+                    "line": 21
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "say": null,
+              "target": "saved"
+            },
+            {
+              "effects": [],
+              "event": "FAIL",
+              "from": "saving",
+              "guard": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 27,
+                    "line": 21
+                  },
+                  "start": {
+                    "character": 23,
+                    "line": 21
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "say": null,
+              "target": "editing"
+            },
+            {
+              "effects": [],
+              "event": "BACK",
+              "from": "alone",
+              "guard": null,
+              "place": {
+                "range": {
+                  "end": {
+                    "character": 10,
+                    "line": 25
+                  },
+                  "start": {
+                    "character": 6,
+                    "line": 25
+                  }
+                },
+                "uri": "file://$ROOT/g/edit/flow.yaml"
+              },
+              "say": null,
+              "target": "editing"
+            }
+          ],
+          "version": 1
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 16,
+        "jsonrpc": "2.0",
+        "method": "delurio/screens",
+        "params": {
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 16,
+        "jsonrpc": "2.0",
+        "result": {
+          "at": "saving",
+          "file": "$ROOT/g/edit/flow.yaml",
+          "id": "demo.edit",
+          "screens": [
+            {
+              "ends": false,
+              "expected": [
+                {
+                  "disabled": false,
+                  "id": "body",
+                  "index": 0,
+                  "role": "paragraph",
+                  "roleGiven": true,
+                  "state": "editing"
+                },
+                {
+                  "disabled": false,
+                  "id": "open",
+                  "index": 0,
+                  "name": "Aç ı",
+                  "role": "button",
+                  "roleGiven": true,
+                  "state": "editing"
+                },
+                {
+                  "disabled": false,
+                  "id": "save",
+                  "index": 0,
+                  "name": "Kaydet İ",
+                  "role": "button",
+                  "roleGiven": true,
+                  "state": "editing"
+                }
+              ],
+              "state": "editing",
+              "title": "Düzenle ğ ş ı İ",
+              "wireframe": "<div class=\"wf-item\" data-node=\"body\"><p class=\"wf-t\">Metin ş</p><span class=\"chip\">paragraph</span></div>\n<div class=\"wf-row\">\n<div class=\"wf-item\" data-node=\"open\"><button type=\"button\" class=\"wf-btn wf-secondary\"></button><span class=\"chip\">button · emits OPEN</span></div>\n<div class=\"wf-item\" data-node=\"save\"><button type=\"button\" class=\"wf-btn wf-secondary\"></button><span class=\"chip\">button · emits SAVE</span></div>\n</div>"
+            },
+            {
+              "ends": false,
+              "expected": [
+                {
+                  "disabled": false,
+                  "id": "working",
+                  "index": 0,
+                  "name": "Kaydediliyor",
+                  "role": "status",
+                  "roleGiven": true,
+                  "state": "saving"
+                }
+              ],
+              "state": "saving",
+              "title": "Kaydediyor",
+              "wireframe": "<div class=\"wf-item\" data-node=\"working\"><div class=\"wf-status\" role=\"status\">Kaydediliyor</div><span class=\"chip\">status</span></div>"
+            },
+            {
+              "ends": false,
+              "expected": [
+                {
+                  "disabled": false,
+                  "id": "back",
+                  "index": 0,
+                  "name": "Geri ğ",
+                  "role": "button",
+                  "roleGiven": true,
+                  "state": "alone"
+                }
+              ],
+              "state": "alone",
+              "title": "Yalnız 日本語",
+              "wireframe": "<div class=\"wf-row\">\n<div class=\"wf-item\" data-node=\"back\"><button type=\"button\" class=\"wf-btn wf-secondary\"></button><span class=\"chip\">button · emits BACK</span></div>\n</div>"
+            },
+            {
+              "ends": true,
+              "expected": [
+                {
+                  "disabled": false,
+                  "id": "done",
+                  "index": 0,
+                  "name": "Kaydedildi",
+                  "role": "status",
+                  "roleGiven": true,
+                  "state": "saved"
+                }
+              ],
+              "state": "saved",
+              "title": "Kaydedildi",
+              "wireframe": "<div class=\"wf-item\" data-node=\"done\"><div class=\"wf-status\" role=\"status\">Kaydedildi</div><span class=\"chip\">status</span></div>"
+            }
+          ],
+          "version": 1,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 17,
+        "jsonrpc": "2.0",
+        "method": "delurio/nothing",
+        "params": {}
+      }
+    },
+    {
+      "server": {
+        "error": {
+          "code": -32601,
+          "message": "delurio/nothing is not a request of delurio lsp"
+        },
+        "id": 17,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "editor": {
+        "id": 18,
+        "jsonrpc": "2.0",
+        "method": "shutdown",
+        "params": null
+      }
+    },
+    {
+      "server": {
+        "id": 18,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+      }
+    },
+    {
+      "exit": 0
+    }
+  ]
+}

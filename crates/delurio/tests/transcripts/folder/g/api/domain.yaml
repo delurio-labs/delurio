@@ -1,0 +1,18 @@
+schema: delurio-graph/0
+kind: domain
+id: demo.api
+title: Notlar 日本
+entities:
+  Note:
+    required: [id, body]
+    fields:
+      id: { type: string }
+      body: { type: string }
+policies:
+  - { actor: owner, where: "the note is their own", write: [Note], do: [saveNote] }
+actions:
+  saveNote:
+    route: PUT /notlar/{id}
+    result: { returns: Note }
+    refusals:
+      CONFLICT: { status: 409 }
