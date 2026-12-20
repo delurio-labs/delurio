@@ -34,6 +34,7 @@ use delurio_check::cache::{Cache, Key};
 use delurio_check::checks::{Checks, Done, Finished, SaveOnly, Started, Why};
 use delurio_check::child::{
     FOLDER_MEMORY_SETTING, FOLDER_THREADS_SETTING, Limits, Outcome, Program, SAVE_ONLY_SETTING, UNIT_MEMORY_SETTING,
+    thousands,
 };
 use delurio_check::plan::{Part, Plan};
 use delurio_check::request::{Buffers, Request as CheckRequest, Settings};
@@ -58,6 +59,9 @@ pub const LSP_USAGE: &str = "  delurio lsp [--stdio]
 pub const PAUSE_SETTING: &str = "check.pauseMs";
 /// how long typing must pause before the unit's check runs, unless the setting says otherwise
 const PAUSE: Duration = Duration::from_millis(500);
+/// the least memory a check child is given: under it the child cannot even be started (the kernel ends an `execve`
+/// that cannot map the binary with SIGSEGV), so a setting below it is not taken
+pub const MIN_MEMORY_MB: u64 = 256;
 /// the positions the server speaks: LSP's default (F(lsp.serve) `starting`)
 const ENC: Encoding = Encoding::Utf16;
 
@@ -145,6 +149,8 @@ struct Init {
     watch: bool,
     limits: Limits,
     pause: Duration,
+    /// what the server says of the settings it did not take, once it has started
+    said: Vec<String>,
 }
 
 impl Init {
@@ -169,12 +175,21 @@ impl Init {
                 .and_then(Value::as_u64)
         };
         let mut limits = Limits::default();
-        if let Some(mb) = setting(UNIT_MEMORY_SETTING) {
-            limits.unit_memory_mb = mb;
-        }
-        if let Some(mb) = setting(FOLDER_MEMORY_SETTING) {
-            limits.folder_memory_mb = mb;
-        }
+        let mut said = Vec::new();
+        // a memory too small for any check to start in is not taken (an editor's setting left unset may come as 0)
+        let mut memory = |name: &str, default: u64| match setting(name) {
+            Some(mb) if mb < MIN_MEMORY_MB => {
+                said.push(format!(
+                    "{name} {mb} is under {MIN_MEMORY_MB} MB, where no check can start: {} MB holds",
+                    thousands(default)
+                ));
+                default
+            }
+            Some(mb) => mb,
+            None => default,
+        };
+        limits.unit_memory_mb = memory(UNIT_MEMORY_SETTING, limits.unit_memory_mb);
+        limits.folder_memory_mb = memory(FOLDER_MEMORY_SETTING, limits.folder_memory_mb);
         if let Some(threads) = setting(FOLDER_THREADS_SETTING).and_then(|t| u32::try_from(t).ok()) {
             limits.folder_threads = threads.max(1);
         }
@@ -182,7 +197,7 @@ impl Init {
             limits.save_only_after = Duration::from_millis(ms);
         }
         let pause = setting(PAUSE_SETTING).map_or(PAUSE, Duration::from_millis);
-        Init { folder, watch, limits, pause }
+        Init { folder, watch, limits, pause, said }
     }
 }
 
@@ -229,6 +244,8 @@ struct Server<'c> {
     findings: Findings,
     /// the parts already told to run on save only, and why
     said_save_only: HashMap<Part, SaveOnly>,
+    /// the settings not taken, said once the server has started
+    not_taken: Vec<String>,
     next_request: u64,
 }
 
@@ -256,6 +273,7 @@ impl<'c> Server<'c> {
             pause: None,
             findings: Findings::new(cwd()),
             said_save_only: HashMap::new(),
+            not_taken: init.said,
             next_request: 0,
         }
     }
@@ -279,6 +297,10 @@ impl<'c> Server<'c> {
             }] });
             let id = RequestId::from(format!("delurio-{}", self.next_request));
             self.send(Request::new(id, "client/registerCapability".to_string(), registration).into());
+        }
+        for line in std::mem::take(&mut self.not_taken) {
+            // a warning in the editor's log of the server
+            self.notify("window/logMessage", json!({ "type": 2, "message": line }));
         }
         self.read_pin();
     }

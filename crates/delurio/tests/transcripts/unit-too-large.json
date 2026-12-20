@@ -1,5 +1,5 @@
 {
-  "title": "A unit whose check outgrows its child's memory: one finding says so (CHECK_TOO_LARGE) and names the setting, the next pause says the unit is checked on save only, and the server answers on",
+  "title": "A unit whose check outgrows its child's memory: one finding says so (CHECK_TOO_LARGE) and names the setting, the next pause says the unit is checked on save only, and the server answers on; a memory setting no check can start in (0, as an editor may send a setting left unset) is not taken, and the log says so",
   "reaches": {
     "states": [
       "checkingUnit",
@@ -36,6 +36,7 @@
           },
           "initializationOptions": {
             "check": {
+              "folderMemoryMb": 0,
               "pauseMs": 50,
               "unitMemoryMb": 1024
             }
@@ -92,6 +93,16 @@
         "jsonrpc": "2.0",
         "method": "initialized",
         "params": {}
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "window/logMessage",
+        "params": {
+          "message": "check.folderMemoryMb 0 is under 256 MB, where no check can start: 4,096 MB holds",
+          "type": 2
+        }
       }
     },
     {
