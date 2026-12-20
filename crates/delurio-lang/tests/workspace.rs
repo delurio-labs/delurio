@@ -1,6 +1,9 @@
 // The workspace: buffers over a folder on the disk, read by delurio-core through the snapshot's sources, and a
 // snapshot that a later change does not reach, taken to another thread.
 
+// a load here returns delurio-core's error as it is, not boxed, as the crate does
+#![allow(clippy::result_large_err)]
+
 use std::sync::Arc;
 
 use delurio_core::graph::load;

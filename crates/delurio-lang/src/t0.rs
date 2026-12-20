@@ -361,7 +361,7 @@ fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside
             known.value = None;
             let mut found: Vec<CheckResult> =
                 schemas::validate_file(path).into_iter().map(|f| schema_result(path, f)).collect();
-            found.sort_by(|a, b| (a.line, a.column).cmp(&(b.line, b.column)));
+            found.sort_by_key(|f| (f.line, f.column));
             done(found, Read::Whole(why))
         }
     }
@@ -830,7 +830,7 @@ fn in_parts(
             let at = At { line, column };
             out.push(result("schema", path, at, said, &graph, &format!("{own_file}#{pointer}")));
         }
-        out.sort_by(|a, b| (a.line, a.column).cmp(&(b.line, b.column)));
+        out.sort_by_key(|f| (f.line, f.column));
     }
     Ok((out, read, false))
 }

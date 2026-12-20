@@ -8,6 +8,9 @@
 //! - `workspace`: the folder, its open buffers, and the `Send` snapshot a background task reads.
 //! - `t0`: the tier that runs on every key: what a file says of itself, read again only where it changed.
 
+// delurio-core's error, which carries its place, is returned as it is there, not boxed
+#![allow(clippy::result_large_err)]
+
 pub mod pos;
 pub mod t0;
 pub mod workspace;
