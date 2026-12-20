@@ -1,0 +1,62 @@
+# AGENTS.md
+
+How a change is made in this repository, for the people and the coding agents who make one. [SPEC.md](SPEC.md) is the
+format; [README.md](README.md) is what the commands do.
+
+## Where things are
+
+- `crates/delurio-core`: the checker, every rule of SPEC.md; it reads a folder through `sources` (the disk, or the disk
+  with an editor's unsaved buffers over it), and checks a folder whole or in parts (`units`: each graph folder alone,
+  and the files of none together).
+- `crates/delurio-page`: a graph's page (the ELK layout in QuickJS, the watcher).
+- `crates/delurio`: the `delurio` binary. `crates/delurio-node`: the npm package's addon.
+- `crates/delurio-lang` (new with the desktop editor): the language engine behind `delurio lsp`; it does no I/O of its
+  own and reads what it is given through `sources`.
+- `desktop/` (to come): the desktop editor, a Cargo workspace of its own (below).
+- `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
+  npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
+
+## The bar a change passes
+
+What `.github/workflows/ci.yml` runs, and so what a change runs before it is pushed. Read each one's whole output, not
+its last lines.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --locked -p delurio
+node tests/supply-chain/crates-age.mjs     # every crate Cargo.lock pins is a week old or more
+node tests/supply-chain/npm-age.mjs        # and every npm package
+npm run build && node --test tests/node/   # the addon and the module's API
+```
+
+A pull request says what it was verified on: the commands, and the systems.
+
+## Commits
+
+One change a commit, its subject `<area>: <what it does now>`, in words a reader of the history understands without the
+diff (`delurio.yaml: the pinned release gets copies of the process's stdin, stdout and stderr`). A pull request is
+merged by rebase. A release is its own pull request (the version and CHANGELOG.md), then a signed tag `v<version>`.
+
+## The desktop editor
+
+Proposed 20 Dec 2026, with the editor's first pull request; not approved.
+
+- **Its toolchain is its own.** The CLI's workspace (`members = ["crates/*"]`) stays on `rust-toolchain.toml`'s Rust
+  and its small lockfile, and builds static binaries for six platforms. `desktop/` is outside `crates/`, with its own
+  `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml` (GPUI needs the latest stable Rust), and reaches
+  `delurio-core`, `delurio-page` and `delurio-lang` by path. GPUI and the desktop's crates never enter the root
+  workspace: every CLI change would build them, and its lockfile and supply-chain checks would carry them.
+- **One cargo build at a time on a machine.** A cold build of the desktop peaks near 6 GB with 12 jobs, and two builds
+  at once outgrow a laptop; `desktop/.cargo/config.toml` limits its jobs and its debug info.
+- **Its place in the bar.** A change to `desktop/` passes, on its own workflow (path-filtered to `desktop/` and the
+  crates it uses): `cargo fmt --check`, clippy with warnings denied, `cargo test` with the headless UI tests, `cargo
+  deny`, the editor corpus (`tests/editor-corpus/`, which the panel's tests run too), the feature check (a published
+  build has neither `driver` nor `test-support`), the desktop's graphs checked, and a build on Linux, macOS and Windows.
+  A change to a crate the desktop uses passes both bars. The CLI's `ci.yml` and `release.yml` are not changed for it;
+  the desktop's releases are tagged `desktop-v<version>`.
+- **Citing the graphs.** Code cites a graph by name, never by line, so a line added to a graph moves no citation:
+  `` F(<flow>) `<name>` `` a flow, and a state, event, guard or assertion of it (`` F(lsp.serve) `pinOther` ``);
+  `N:desktop/<page>` a page of the desktop's navigation graph, `delurio.desktop` (`N:desktop/trustFolder`); a
+  `source:` anchor in a graph names a file alone, with the function in a comment beside it.
