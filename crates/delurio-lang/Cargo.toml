@@ -1,0 +1,11 @@
+[package]
+name = "delurio-lang"
+description = "The language engine of delurio-graph/0: what an editor asks of a folder of graphs, answered through its unsaved buffers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+delurio-core = { path = "../delurio-core" }
