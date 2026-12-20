@@ -9,11 +9,14 @@
 //!
 //! `plan` splits a folder into its parts and says what each reads; `request` is what a child is asked, the buffers
 //! its check reads laid over the disk, and the child's own side (`delurio __check`); `child` starts one, held to its
-//! memory, and says how it ended; `checks` coalesces them. It lives beside `delurio-lang` rather than in it, as it
+//! memory, and says how it ended; `checks` coalesces them; `cache` keeps a result by the texts its check read, and
+//! `sarif` reads a child's findings back for an editor to place. It lives beside `delurio-lang` rather than in it, as it
 //! starts processes, and `delurio-lang` does no I/O of its own; the desktop app takes it by path, with its own binary
 //! answering `__check` through `request::child_main`.
 
+pub mod cache;
 pub mod checks;
 pub mod child;
 pub mod plan;
 pub mod request;
+pub mod sarif;

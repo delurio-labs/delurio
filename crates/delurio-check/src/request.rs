@@ -23,7 +23,7 @@ pub const VERSION: u32 = 1;
 pub type Buffers = BTreeMap<String, Option<Arc<str>>>;
 
 /// which check a child runs
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Run {
     /// `delurio check <folder>`: a unit's (T1), or the whole folder's (T2, and T1 where it is checked whole)
