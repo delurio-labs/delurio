@@ -1,0 +1,14 @@
+//! The language engine of delurio-graph/0 (the desktop editor's plan, §5.1): what an editor asks of a folder of
+//! graphs, answered through the buffers it has not saved. It has no GUI and does no I/O of its own: it is given a
+//! `Workspace` (a folder, read through delurio-core's `Sources`, with the open buffers over it) and answers with plain
+//! data, in the positions the editor speaks (`pos`). `delurio lsp` serves it over stdio; the desktop app calls it in
+//! its own process.
+//!
+//! - `pos`: delurio-core's places (1-based line, UTF-16 column), byte offsets and LSP positions, converted at one place.
+//! - `workspace`: the folder, its open buffers, and the `Send` snapshot a background task reads.
+
+pub mod pos;
+pub mod workspace;
+
+pub use pos::{Encoding, LineIndex, Place, Position, Range};
+pub use workspace::{Change, Document, Snapshot, Workspace};

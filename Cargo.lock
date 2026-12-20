@@ -94,6 +94,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "delurio-lang"
+version = "0.27.0"
+dependencies = [
+ "delurio-core",
+]
+
+[[package]]
 name = "delurio-node"
 version = "0.27.0"
 dependencies = [
