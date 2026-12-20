@@ -1,0 +1,83 @@
+{
+  "name": "delurio-dev",
+  "displayName": "delurio (dev)",
+  "description": "delurio lsp in VS Code: the findings, definitions, references, outline, completion and rename of a folder's graphs, from the delurio release the repository pins. A dev extension: run from this folder, never published.",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "publisher": "delurio-labs",
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "main": "extension.js",
+  "activationEvents": [
+    "workspaceContains:**/delurio.yaml",
+    "workspaceContains:**/flow.yaml"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In a folder VS Code does not trust, only the release the folder pins runs, from the user cache of releases; the folder's own @delurio/cli waits for the trust."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "delurio.restart",
+        "title": "Restart the language server",
+        "category": "delurio"
+      },
+      {
+        "command": "delurio.showOutput",
+        "title": "Show what runs",
+        "category": "delurio"
+      }
+    ],
+    "configuration": {
+      "title": "delurio",
+      "properties": {
+        "delurio.server.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The `delurio` binary to start, in place of the release the folder pins: a build of the CLI. A user's setting only; empty, the pinned release runs."
+        },
+        "delurio.check.pauseMs": {
+          "type": "number",
+          "minimum": 0,
+          "markdownDescription": "How long typing pauses before the unit being edited is checked (T1), in ms. Unset: 500."
+        },
+        "delurio.check.unitMemoryMb": {
+          "type": "number",
+          "minimum": 256,
+          "markdownDescription": "The memory of a unit's check (T1), in MB. Unset: 2,048."
+        },
+        "delurio.check.folderMemoryMb": {
+          "type": "number",
+          "minimum": 256,
+          "markdownDescription": "The memory of the folder's check on save (T2), in MB. Unset: 4,096."
+        },
+        "delurio.check.folderThreads": {
+          "type": "number",
+          "minimum": 1,
+          "markdownDescription": "The threads of the folder's check on save (T2). Unset: 2."
+        },
+        "delurio.check.saveOnlyAfterMs": {
+          "type": "number",
+          "minimum": 0,
+          "markdownDescription": "A unit whose last check took longer, in ms, is checked on save only. Unset: 2,000."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test test/server.test.js",
+    "test:headless": "node headless/run.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "3.1.0"
+  }
+}
