@@ -7,14 +7,17 @@
 //! - `pos`: delurio-core's places (1-based line, UTF-16 column), byte offsets and LSP positions, converted at one place.
 //! - `workspace`: the folder, its open buffers, and the `Send` snapshot a background task reads.
 //! - `t0`: the tier that runs on every key: what a file says of itself, read again only where it changed.
+//! - `diag`: findings placed on ranges, with the tier that gave them and their age.
 
 // delurio-core's error, which carries its place, is returned as it is there, not boxed
 #![allow(clippy::result_large_err)]
 
+pub mod diag;
 pub mod pos;
 pub mod t0;
 pub mod workspace;
 
+pub use diag::{Age, Diagnostic, Tier, Tokens};
 pub use pos::{Encoding, LineIndex, Place, Position, Range};
 pub use t0::T0;
 pub use workspace::{Change, Document, Snapshot, Workspace};
