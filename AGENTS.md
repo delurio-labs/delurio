@@ -41,7 +41,7 @@ merged by rebase. A release is its own pull request (the version and CHANGELOG.m
 
 ## The desktop editor
 
-Proposed 20 Dec 2026, with the editor's first pull request; not approved.
+Proposed 20 Dec 2026, with the editor's first pull request, and approved 21 Dec 2026 ("ekle", d-1220-76).
 
 - **Its toolchain is its own.** The CLI's workspace (`members = ["crates/*"]`) stays on `rust-toolchain.toml`'s Rust
   and its small lockfile, and builds static binaries for six platforms. `desktop/` is outside `crates/`, with its own
