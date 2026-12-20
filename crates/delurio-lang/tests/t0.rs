@@ -41,6 +41,12 @@ fn of_t0(t0: &mut T0, snap: &Snapshot, path: &str) -> (Vec<Said>, Read) {
 fn holds(t0: &mut T0, snap: &Snapshot, path: &str, what: &str) -> Read {
     let (t, read) = of_t0(t0, snap, path);
     let w = whole(snap, path);
+    if t != w
+        && let Ok(dump) = std::env::var("DELURIO_T0_DUMP")
+        && let Some(text) = snap.text(path)
+    {
+        let _ = std::fs::write(dump, &*text);
+    }
     assert_eq!(t, w, "{what}: {path} read {read:?}");
     read
 }
@@ -226,6 +232,16 @@ fn findings_about_the_keys_are_placed_as_whole_and_move_with_their_part() {
     let renamed = moved.replacen("bilinmeyen: 1", "bilinmiyor: 1", 1);
     ws.open(&path, renamed.as_str(), 2);
     holds(&mut t0, &ws.snapshot(), &path, "a key renamed");
+    // a required key gone: its finding is at the file's first key, after the comments of the first part; a comment
+    // line taken out there moves it, though the keys stay the same
+    let gone = renamed.replacen("\nid: ", "\nidd: ", 1);
+    ws.open(&path, gone.as_str(), 3);
+    let keys = whole(&ws.snapshot(), &path);
+    assert!(keys.iter().any(|s| s.2.contains("\"id\" is missing")), "{keys:?}");
+    holds(&mut t0, &ws.snapshot(), &path, "a required key gone");
+    let shorter = gone.replacen("# ğ 日本\n", "", 1);
+    ws.open(&path, shorter.as_str(), 4);
+    holds(&mut t0, &ws.snapshot(), &path, "a comment line above the first key taken out");
 }
 
 #[test]
@@ -317,8 +333,11 @@ fn edit(text: &str, rng: &mut Rng) -> String {
     let at = bounds[rng.below(bounds.len())];
     let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
-    match rng.below(6) {
+    match rng.below(8) {
         0 | 1 => format!("{}{}{}", &text[..at], TYPED[rng.below(TYPED.len())], &text[at..]),
+        // a line's indent taken out, or two more spaces before it (shift-tab, tab)
+        6 => format!("{}{}", &text[..line_start], text[line_start..].trim_start_matches(' ')),
+        7 => format!("{}  {}", &text[..line_start], &text[line_start..]),
         2 => {
             let next = bounds.iter().find(|&&b| b > at).copied().unwrap_or(text.len());
             format!("{}{}", &text[..at], &text[next..])
@@ -380,7 +399,8 @@ fn random_edits_of_the_examples_flows_read_as_whole() {
 }
 
 /// by hand, on delurio's own graphs: `DELURIO_T0_ROOT=~/delurio/graphs cargo test --release -p delurio-lang --test t0
-/// -- --ignored`
+/// -- --ignored`; DELURIO_T0_ROUNDS edits of each of the six largest files (200), from DELURIO_T0_SEED, and on a
+/// failure the text written to DELURIO_T0_DUMP
 #[test]
 #[ignore]
 fn delurio_graphs_read_in_parts_as_whole() {
@@ -404,10 +424,11 @@ fn delurio_graphs_read_in_parts_as_whole() {
         files.iter().map(|f| (std::fs::metadata(f).map_or(0, |m| m.len()), f.clone())).collect();
     largest.sort();
     let rounds: usize = std::env::var("DELURIO_T0_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(200);
+    let seed: u64 = std::env::var("DELURIO_T0_SEED").ok().and_then(|n| n.parse().ok()).unwrap_or(0xde1_0000);
     for (i, (_, f)) in largest.iter().rev().take(6).enumerate() {
         let dir = std::path::Path::new(f).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         let flow_dir = (f.ends_with("flow.yaml") || f.ends_with("ui.yaml")).then_some(dir.as_str());
-        let in_parts = fuzz(f, &root, flow_dir, rounds, 0xde1_0000 + i as u64);
+        let in_parts = fuzz(f, &root, flow_dir, rounds, seed + i as u64);
         eprintln!("{f}: {rounds} random edits held, {in_parts} read in parts");
     }
 }

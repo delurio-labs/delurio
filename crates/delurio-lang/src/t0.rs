@@ -10,8 +10,11 @@
 //! `actions`, a flow's `states`, a ui's `nodes`), each part parsed and validated alone and kept by its text. That is
 //! exact only where the file's kind's schema checks a map's keys apart from their values
 //! (`delurio_core::schemas::splits`) and where the parts read alone read as the whole does; T0 reads the whole file
-//! wherever it cannot tell so: a part that is not YAML, two parts with one key, a document marker, and the rare
-//! finding about the keys themselves (which is kept, by the keys, until they change).
+//! wherever it cannot tell so: a part that is no YAML where the text around it decides what is wrong (a quote or a
+//! bracket left open, a part after it T0 does not hold), two parts with one key, a document marker, a line at the
+//! left edge that starts no key, and the rare finding about the keys themselves (which is kept, by the keys, until
+//! they change). A part that is no YAML otherwise is read in a frame of the parts beside it, and says where the file
+//! is first no YAML, as the whole check does: the key being typed, before its colon, costs no whole reading.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -90,6 +93,42 @@ struct Known {
     value: Option<Arc<Value>>,
     /// whether the text was read whole in parts, every part YAML, no key twice: then its value is its parts'
     in_parts: bool,
+    /// the text is no YAML, as T0 found in one part: what `read_yaml` says of it (`T0::load` gives it for flow.yaml)
+    broken: Option<Broken>,
+}
+
+/// what `read_yaml` says of a text T0 found no YAML in one part: the part's first byte, and the refusal or the first
+/// YAML error in the part's frame, with its offsets and its line moved into the whole text by `at` (`no_yaml`)
+#[derive(Clone)]
+struct Broken {
+    start: usize,
+    from: usize,
+    line: usize,
+    thrown: Thrown,
+}
+
+#[derive(Clone)]
+enum Thrown {
+    Refused(yaml::Unsupported),
+    Issue(yaml::YamlIssue),
+}
+
+impl Broken {
+    /// the error, for the whole text it was found in
+    fn error(&self, text: &str) -> delurio_core::error::Error {
+        let start = text[..self.start].encode_utf16().count();
+        let at = |offset: usize| offset - self.from + start;
+        match &self.thrown {
+            Thrown::Refused(u) => {
+                let u = yaml::Unsupported { offset: at(u.offset), line: self.line, ..u.clone() };
+                yaml::refused(&u)
+            }
+            Thrown::Issue(e) => {
+                let e = yaml::YamlIssue { pos: (at(e.pos.0), at(e.pos.1)), line_pos: None, ..e.clone() };
+                yaml::thrown_in(text, e)
+            }
+        }
+    }
 }
 
 /// T0's state: what it found, by file
@@ -174,6 +213,12 @@ impl T0 {
                 self.files.get(file).and_then(|k| k.text.as_ref()).is_some_and(|k| Arc::ptr_eq(k, &text) || *k == text);
             // a value T0 holds as it is, else one from the parts it read this text in, else the text parsed once
             let held = self.files.get(file).and_then(|k| k.value.clone()).filter(|_| same);
+            // flow.yaml that T0 found no YAML in one part: what reading it would say, without reading it
+            let broken = self.files.get(file).and_then(|k| k.broken.clone()).filter(|_| same && *file == flow);
+            if let Some(broken) = broken {
+                flow_error = Some(broken.error(&text));
+                break;
+            }
             let value = match held {
                 Some(v) => Some(Value::clone(&v)),
                 None => match value_of_parts(self, file).filter(|_| same) {
@@ -184,6 +229,7 @@ impl T0 {
                             Err(err) => {
                                 if *file == flow {
                                     flow_error = Some(err);
+                                    break;
                                 }
                                 None
                             }
@@ -194,6 +240,7 @@ impl T0 {
                             known.text = Some(text.clone());
                             known.found = None;
                             known.in_parts = false;
+                            known.broken = None;
                         }
                         known.value = read.clone().map(Arc::new);
                         read
@@ -281,6 +328,9 @@ fn graph_beside(beside: &Beside, broken: Option<&str>) -> Option<String> {
 /// the file read again, inside the snapshot's `reading`
 fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside) -> Found {
     let done = |schema: Vec<CheckResult>, read: Read| Found { path: path.to_string(), schema, read };
+    // what T0 held of the text before is not of this one
+    known.broken = None;
+    known.in_parts = false;
     let Some(kind) = schemas::schema_kind_of(path) else {
         known.parts.clear();
         known.value = None;
@@ -307,7 +357,6 @@ fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside
         }
         Err(why) => {
             known.parts.extend(kept);
-            known.in_parts = false;
             known.frame = None;
             known.value = None;
             let mut found: Vec<CheckResult> =
@@ -380,6 +429,10 @@ fn pieces<'t>(kind: SchemaKind, text: &'t str) -> Result<Vec<Piece<'t>>, &'stati
             return Err("a document marker or directive");
         }
         if !matches!(b, b' ' | b'\t' | b'#' | b'\r' | b'\n') {
+            // a line at the left edge that cannot start a key (a list's item, a flow collection, …) is not a part's
+            if b"-?:,[]{}|>!&*@`".contains(&b) {
+                return Err("a line at the left edge that starts no key");
+            }
             tops.push((n, at));
         } else if tops.is_empty() && !idle(line) {
             return Err("text before the first top-level key");
@@ -454,11 +507,8 @@ fn hash_of(parent: Option<&str>, text: &str) -> u64 {
 enum Bad {
     /// the whole file must be read
     Whole(&'static str),
-    /// the part is no YAML, or holds what delurio does not read, at a place before its last line's end, which the
-    /// whole file's reading gives too (what is open at a part's end, a quote or a bracket, runs on into the next
-    /// part, and is the whole file's to place): the line (from the part's first), the column, the words, and the key
-    /// of the part's first line when it can be read
-    Yaml { line: usize, column: usize, said: String, key: Option<String> },
+    /// the part is no YAML, or holds what delurio does not read (`T0` asks `no_yaml` whether that is its own to say)
+    NoYaml,
 }
 
 impl From<&'static str> for Bad {
@@ -467,39 +517,124 @@ impl From<&'static str> for Bad {
     }
 }
 
-/// a part that is no YAML: where `validate_file` would say so, if that is the part's own to say
-fn no_yaml(piece: &Piece, parsed: &yaml::ParsedDocument, refused: Option<yaml::Unsupported>) -> Bad {
+/// a key at no graph's place: it stands for the keys before a part, so the part reads as it does in the whole file
+const STUB: &str = "'\u{e000}': 0\n";
+
+/// what stands before the part `k` in a frame: a key of its level, when one is before it in the file (and the header of
+/// the value it is in, for a key of one), so its first line reads as in the middle of its map, not as the start of a
+/// document
+fn context(pieces: &[Piece], k: usize) -> Option<String> {
+    let piece = &pieces[k];
+    let mut out = String::new();
+    if piece.parent.is_none() {
+        if k > 0 {
+            out.push_str(STUB);
+        }
+        return Some(out);
+    }
+    let h = (0..k).rev().find(|&j| pieces[j].header)?;
+    if h > 0 {
+        out.push_str(STUB);
+    }
+    out.push_str(pieces[h].text);
+    if h + 1 < k {
+        out.push_str(&" ".repeat(indent(piece.text)));
+        out.push_str(STUB);
+    }
+    Some(out)
+}
+
+/// where the file is first no YAML, or first holds what delurio does not read, when that is in the part `i` (no YAML
+/// itself) and its own to say: the line (from the part's first), the column, the words as `validate_file` gives them,
+/// and the key the part's first line gives. The part is read in a frame: the part before it as it is (in its own
+/// `context`), and the part after it. The first place must lie in the part, all of what it says of, and every part
+/// after it must be YAML as T0 holds it: then the whole file's reading says the same, and nothing earlier (the parts
+/// before it are YAML). Else why not.
+fn no_yaml(
+    text: &str,
+    pieces: &[Piece],
+    i: usize,
+    known: &Known,
+) -> Result<(usize, usize, String, String, Option<Broken>), &'static str> {
+    let piece = &pieces[i];
+    let held = |p: &Piece| known.parts.get(&hash_of(p.parent, p.text)).is_some_and(|k| *k.text == *p.text);
+    if !pieces[i + 1..].iter().all(held) {
+        return Err("a part that is no YAML, and a part after it that T0 does not hold");
+    }
+    let prefix = match i.checked_sub(1) {
+        Some(before) => {
+            let mut c = context(pieces, before).ok_or("a key of a value read in parts with no header")?;
+            c.push_str(pieces[before].text);
+            c
+        }
+        None => String::new(),
+    };
+    let suffix = pieces.get(i + 1).map_or("", |p| p.text);
+    let local = format!("{prefix}{}{suffix}", piece.text);
+    let refused = yaml::unsupported(&local);
+    let parsed = yaml::parse_document(&local);
     let first = parsed.doc.errors.first();
-    let (offset, at, said) = match (refused, first) {
+    // the part's own text, in UTF-16 units of `local`: from its first line to the end of its last line that is neither
+    // blank nor a comment; and where its key starts, on its first line that is neither
+    let from = prefix.encode_utf16().count();
+    let (mut to, mut key_at) = (from, None);
+    let mut at = from;
+    for line in piece.text.split_inclusive('\n') {
+        if !idle(line) {
+            to = at + line.trim_end_matches(['\n', '\r']).encode_utf16().count();
+            key_at = key_at.or(Some(at + indent(line)));
+        }
+        at += line.encode_utf16().count();
+    }
+    let (offset, until, place, said) = match (&refused, first) {
         (Some(u), e) if e.is_none_or(|e| u.offset < e.pos.0) => {
-            (u.offset, At { line: u.line, column: u.column }, u.message)
+            (u.offset, u.offset, At { line: u.line, column: u.column }, u.message.clone())
         }
         (_, Some(e)) => {
             let said = format!("not YAML: {}", e.message.split('\n').next().unwrap_or(""));
-            (e.pos.0, parsed.line_pos(e.pos.0), said)
+            (e.pos.0, e.pos.1.max(e.pos.0), parsed.line_pos(e.pos.0), said)
         }
-        _ => return Bad::Whole("a part is not YAML"),
+        _ => return Err("a part that is no YAML is YAML in its frame"),
     };
-    // the end of the part's last line that is neither blank nor a comment, in UTF-16 units
-    let content = piece.text.trim_end_matches(|c: char| c.is_whitespace());
-    let last = content.rfind('\n').map_or(0, |i| i + 1);
-    let end = if idle(&content[last..]) { 0 } else { content.encode_utf16().count() };
-    if offset >= end {
-        return Bad::Whole("a part is open at its end");
+    if offset < from || offset >= to || until > to {
+        return Err("a part that is no YAML where its frame decides");
     }
-    let key = match parsed.doc.contents.as_ref() {
-        Some(yaml::Node::Map(m)) => m.items.first().map(|p| p.key_string()),
-        _ => None,
+    // the key at the part's first line, as the frame's maps read it
+    let key_at = key_at.ok_or("a part that is no YAML names no key")?;
+    let mut maps: Vec<&yaml::Node> = parsed.doc.contents.iter().collect();
+    let mut key = None;
+    while let Some(node) = maps.pop() {
+        let yaml::Node::Map(m) = node else { continue };
+        for pair in &m.items {
+            match pair.key.as_ref() {
+                Some(k) if k.range()[0] == key_at => key = Some(pair.key_string()),
+                _ => maps.extend(pair.value.as_ref()),
+            }
+        }
+    }
+    let key = key.ok_or("a part that is no YAML names no key")?;
+    let lines_before = prefix.matches('\n').count();
+    let line = place.line.max(1) - 1 - lines_before;
+    // what `read_yaml` says: what delurio does not read, wherever it is, before any YAML error; when that is not in the
+    // part, it is not T0's to say
+    let start = piece.text.as_ptr() as usize - text.as_ptr() as usize;
+    let thrown = match (refused, first) {
+        (Some(u), _) if (from..to).contains(&u.offset) => {
+            let line = piece.line + u.line.max(1) - 1 - lines_before;
+            Some(Broken { start, from, line, thrown: Thrown::Refused(u) })
+        }
+        (Some(_), _) => None,
+        (None, Some(e)) => Some(Broken { start, from, line: 0, thrown: Thrown::Issue(e.clone()) }),
+        (None, None) => None,
     };
-    Bad::Yaml { line: at.line.max(1) - 1, column: at.column, said, key }
+    Ok((line, place.column, said, key, thrown))
 }
 
 /// one part read alone: its one key and value, and its failures; why not, when it does not read as one key
 fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part, Bad> {
-    let refused = yaml::unsupported(piece.text);
     let parsed = yaml::parse_document(piece.text);
-    if refused.is_some() || !parsed.doc.errors.is_empty() {
-        return Err(no_yaml(piece, &parsed, refused));
+    if !parsed.doc.errors.is_empty() || yaml::unsupported(piece.text).is_some() {
+        return Err(Bad::NoYaml);
     }
     let Value::Object(map) = parsed.doc.to_js() else { return Err("a part is not one key".into()) };
     if map.len() != 1 {
@@ -542,6 +677,8 @@ fn in_parts(
     // each part's hash, first line, and whether it opens a value read in parts
     let mut order: Vec<(u64, usize, bool)> = Vec::with_capacity(pieces.len());
     let mut parsed = 0;
+    // the parts read again this time, by their path of keys
+    let mut read_again: Vec<(Option<String>, String)> = Vec::new();
     for piece in &pieces {
         let h = hash_of(piece.parent, piece.text);
         if kept.contains_key(&h) {
@@ -556,12 +693,16 @@ fn in_parts(
                 parsed += 1;
                 let parents: Vec<&str> = piece.parent.into_iter().collect();
                 match read_part(kind, piece, &parents) {
-                    Ok(part) => part,
+                    Ok(part) => {
+                        read_again.push((part.parent.clone(), part.key.clone()));
+                        part
+                    }
                     Err(Bad::Whole(why)) => return Err(why),
-                    Err(Bad::Yaml { line, column, said, key }) => {
+                    Err(Bad::NoYaml) => {
                         // the first place the file is no YAML, when no key before it is given twice: what
                         // `validate_file` says, and all it says
-                        let Some(key) = key else { return Err("a part that is no YAML names no key") };
+                        let i = order.len();
+                        let (line, column, said, key, broken) = no_yaml(text, &pieces, i, known)?;
                         let siblings =
                             order.iter().map(|(h, _, _)| &kept[h]).filter(|p| p.parent.as_deref() == piece.parent);
                         let mut names: Vec<&str> = siblings.map(|p| p.key.as_str()).collect();
@@ -579,6 +720,7 @@ fn in_parts(
                         let own_file = nodepath::basename(path);
                         let at = At { line: piece.line + line, column };
                         let found = result("schema", path, at, said, &graph, &format!("{own_file}#"));
+                        known.broken = broken;
                         return Ok((vec![found], Read::Parts { parsed, of: pieces.len() }, true));
                     }
                 }
@@ -638,9 +780,14 @@ fn in_parts(
     let is_part_fn = |p: &str| is_part.iter().any(|x| x == p);
     let mut frame: Vec<(usize, usize, String, String)> = Vec::new();
     if !schemas::frame_failures(kind, &stub, &is_part_fn, None).is_empty() {
-        let same = known.frame.as_ref().is_some_and(|(s, _)| *s == stub);
+        // a finding's place is a node in the part it is in (the first key of a map, a key): it moves with the part,
+        // and is found again when the part's text changes
+        let same = known
+            .frame
+            .as_ref()
+            .is_some_and(|(s, anchored)| *s == stub && anchored.iter().all(|a| !read_again.contains(&a.part)));
         if !same {
-            // placed in the whole text, then kept by the part each is in, until the keys change
+            // placed in the whole text, then kept by the part each is in, until the keys or that part change
             let whole = yaml::parse_document(text);
             let mut anchored = Vec::new();
             for (offset, said, pointer) in schemas::frame_failures(kind, &stub, &is_part_fn, Some(&whole.doc)) {
