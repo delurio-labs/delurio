@@ -265,7 +265,7 @@ fn signal_of(_: &ExitStatus) -> String {
 }
 
 /// `n` with a comma between each three digits, as the messages write numbers
-fn thousands(n: u64) -> String {
+pub fn thousands(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
