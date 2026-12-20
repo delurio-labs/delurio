@@ -16,6 +16,8 @@
 //!   keys, WAI-ARIA roles; `schema` reads what a file's schema allows at a place.
 //! - `rename`: every place that names an id alone, given the new name, or why not (an expression or a read-only file
 //!   names it).
+//! - `views`: what the graph and design views draw, `delurio/model` (the flow at the caret) and `delurio/screens` (its
+//!   screens), each with the version of its shape.
 
 // delurio-core's error, which carries its place, is returned as it is there, not boxed
 #![allow(clippy::result_large_err)]
@@ -30,6 +32,7 @@ pub mod pos;
 pub mod rename;
 pub mod schema;
 pub mod t0;
+pub mod views;
 pub mod workspace;
 
 pub use complete::{Completion, Item, What};
@@ -41,4 +44,5 @@ pub use outline::Outline;
 pub use pos::{Encoding, LineIndex, Place, Position, Range};
 pub use rename::{Refusal, Rename};
 pub use t0::T0;
+pub use views::{FlowModel, MODEL_VERSION, Screens};
 pub use workspace::{Change, Document, Snapshot, Workspace};
