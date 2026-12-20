@@ -88,6 +88,8 @@ struct Known {
     frame: Option<(Value, Vec<Anchored>)>,
     /// the file's value, once read (for its folder's load)
     value: Option<Arc<Value>>,
+    /// whether the text was read whole in parts, every part YAML, no key twice: then its value is its parts'
+    in_parts: bool,
 }
 
 /// T0's state: what it found, by file
@@ -110,16 +112,50 @@ impl T0 {
     pub fn file(&mut self, snap: &Snapshot, path: &str) -> Found {
         let path = key(path);
         let text = snap.text(&path);
-        let known = self.files.entry(path.clone()).or_default();
-        if let (Some(t), Some(k), Some(found)) = (&text, &known.text, &known.found)
+        if let Some(known) = self.files.get(&path)
+            && let (Some(t), Some(k), Some(found)) = (&text, &known.text, &known.found)
             && (Arc::ptr_eq(t, k) || t == k)
         {
             return Found { read: Read::Unchanged, ..found.clone() };
         }
-        let found = snap.reading(|| check_file(&path, text.as_deref(), known));
+        let beside = self.ids_beside(snap, &path);
+        let known = self.files.entry(path.clone()).or_default();
+        let found = snap.reading(|| check_file(&path, text.as_deref(), known, &beside));
         known.text = text;
         known.found = Some(found.clone());
         found
+    }
+
+    /// the graph files beside a file that a schema finding takes its graph's id from (`schemas::graph_id_beside`), in
+    /// its order, each with its id when T0 holds the file's value as it is in the snapshot (None inside: it has none)
+    fn ids_beside(&self, snap: &Snapshot, path: &str) -> Beside {
+        let dir = nodepath::dirname(path);
+        ["flow.yaml", "nav.yaml", "ui.yaml"]
+            .into_iter()
+            .map(|name| {
+                let file = nodepath::join2(&dir, name);
+                let id = self.files.get(&file).and_then(|known| {
+                    let text = snap.text(&file)?;
+                    let fresh = known.text.as_ref().is_some_and(|k| Arc::ptr_eq(k, &text) || *k == text);
+                    if !fresh {
+                        return None;
+                    }
+                    if let Some(v) = &known.value {
+                        return Some(v.get_str("id").map(String::from));
+                    }
+                    (known.in_parts && known.found.is_some()).then(|| {
+                        known
+                            .parts
+                            .values()
+                            .find(|p| p.parent.is_none() && p.key == "id")?
+                            .value
+                            .as_str()
+                            .map(String::from)
+                    })
+                });
+                (file, id)
+            })
+            .collect()
     }
 
     /// the folder's T0 load: flow.yaml, ui.yaml and the catalog read as `delurio check` loads them, from the values T0
@@ -129,36 +165,48 @@ impl T0 {
         let flow = nodepath::join2(&dir, "flow.yaml");
         let ui = nodepath::join2(&dir, "ui.yaml");
         let mut lent: Vec<(Arc<str>, Value)> = Vec::new();
-        let mut flow_value: Option<Value> = None;
+        let mut newer: Option<String> = None;
+        // flow.yaml is the first file a load reads: when it is no YAML, that is the load's error, read once here
+        let mut flow_error: Option<delurio_core::error::Error> = None;
         for file in [&flow, &ui] {
             let Some(text) = snap.text(file) else { continue };
             let same =
                 self.files.get(file).and_then(|k| k.text.as_ref()).is_some_and(|k| Arc::ptr_eq(k, &text) || *k == text);
-            let in_parts = if same { value_of_parts(self, file) } else { None };
-            let known = self.files.entry(file.clone()).or_default();
-            if !same {
-                // the value is of this text; its findings are not read yet
-                known.text = Some(text.clone());
-                known.found = None;
-                known.value = None;
-            }
-            let value = match (in_parts, &known.value) {
-                (Some(v), _) => Some(v),
-                (None, Some(v)) => Some(Value::clone(v)),
-                (None, None) => {
-                    let read = snap.reading(|| yaml::read_yaml(&text)).ok();
-                    known.value = read.clone().map(Arc::new);
-                    read
-                }
+            // a value T0 holds as it is, else one from the parts it read this text in, else the text parsed once
+            let held = self.files.get(file).and_then(|k| k.value.clone()).filter(|_| same);
+            let value = match held {
+                Some(v) => Some(Value::clone(&v)),
+                None => match value_of_parts(self, file).filter(|_| same) {
+                    Some(v) => Some(v),
+                    None => {
+                        let read = match snap.reading(|| yaml::read_yaml(&text)) {
+                            Ok(v) => Some(v),
+                            Err(err) => {
+                                if *file == flow {
+                                    flow_error = Some(err);
+                                }
+                                None
+                            }
+                        };
+                        let known = self.files.entry(file.clone()).or_default();
+                        if !same {
+                            // the value is of this text; its findings are not read yet
+                            known.text = Some(text.clone());
+                            known.found = None;
+                            known.in_parts = false;
+                        }
+                        known.value = read.clone().map(Arc::new);
+                        read
+                    }
+                },
             };
             if let Some(v) = value {
                 if *file == flow {
-                    flow_value = Some(v.clone());
+                    newer = v.get_str("schema").filter(|s| *s != FORMAT).map(String::from);
                 }
                 lent.push((text, v));
             }
         }
-        let newer = flow_value.as_ref().and_then(|v| v.get_str("schema")).filter(|s| *s != FORMAT).map(String::from);
         let finding = if let Some(newer) = newer {
             let message = format!("written in {newer}; this checker reads {FORMAT}: pin a version that reads it");
             let text = snap.text(&flow).unwrap_or_default();
@@ -172,6 +220,10 @@ impl T0 {
             Some(result("format-newer", &flow, at, message, &dir, "schema"))
         } else if snap.text(&flow).is_none() {
             None
+        } else if let Some(err) = flow_error {
+            let err = err.placed(delurio_core::error::ErrorPlace::file("flow.yaml"));
+            let (file, at) = snap.reading(|| load_place(&dir, &flow, &err));
+            Some(result("load", &file, at, err.first_line().to_string(), &dir, "load"))
         } else {
             snap.reading(|| {
                 yaml::knowing(lent, || match graph::load(&dir) {
@@ -202,8 +254,32 @@ fn result(rule: &str, file: &str, at: At, message: String, graph: &str, element:
     }
 }
 
+/// the graph files beside a file, each with its id when T0 holds it (`T0::ids_beside`)
+type Beside = Vec<(String, Option<Option<String>>)>;
+
+/// the id a schema finding of a file names when the file gives none: `schemas::graph_id_beside`'s, from the values T0
+/// holds where it holds them; `broken` is the file itself when it is no YAML (that one gives no id)
+fn graph_beside(beside: &Beside, broken: Option<&str>) -> Option<String> {
+    for (file, id) in beside {
+        if Some(file.as_str()) == broken || !delurio_core::sources::exists(file) {
+            continue;
+        }
+        let id = match id {
+            Some(id) => id.clone(),
+            None => delurio_core::sources::read_text(file)
+                .ok()
+                .and_then(|text| yaml::read_yaml(&text).ok())
+                .and_then(|v| v.get_str("id").map(String::from)),
+        };
+        if id.is_some() {
+            return id;
+        }
+    }
+    None
+}
+
 /// the file read again, inside the snapshot's `reading`
-fn check_file(path: &str, text: Option<&str>, known: &mut Known) -> Found {
+fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside) -> Found {
     let done = |schema: Vec<CheckResult>, read: Read| Found { path: path.to_string(), schema, read };
     let Some(kind) = schemas::schema_kind_of(path) else {
         known.parts.clear();
@@ -215,10 +291,23 @@ fn check_file(path: &str, text: Option<&str>, known: &mut Known) -> Found {
         known.value = None;
         return done(Vec::new(), Read::Whole("not readable"));
     };
-    match in_parts(path, kind, text, known) {
-        Ok((schema, read)) => done(schema, read),
+    let mut kept: HashMap<u64, Part> = HashMap::new();
+    let read = in_parts(path, kind, text, known, &mut kept, beside);
+    match read {
+        Ok((schema, read, keep_old)) => {
+            // a text that is no YAML for now keeps the parts it no longer has, for when it is again
+            if keep_old {
+                known.parts.extend(kept);
+            } else {
+                known.parts = kept;
+            }
+            known.in_parts = !keep_old;
+            known.value = None;
+            done(schema, read)
+        }
         Err(why) => {
-            known.parts.clear();
+            known.parts.extend(kept);
+            known.in_parts = false;
             known.frame = None;
             known.value = None;
             let mut found: Vec<CheckResult> =
@@ -361,22 +450,64 @@ fn hash_of(parent: Option<&str>, text: &str) -> u64 {
     h.finish()
 }
 
+/// why a part was not read
+enum Bad {
+    /// the whole file must be read
+    Whole(&'static str),
+    /// the part is no YAML, or holds what delurio does not read, at a place before its last line's end, which the
+    /// whole file's reading gives too (what is open at a part's end, a quote or a bracket, runs on into the next
+    /// part, and is the whole file's to place): the line (from the part's first), the column, the words, and the key
+    /// of the part's first line when it can be read
+    Yaml { line: usize, column: usize, said: String, key: Option<String> },
+}
+
+impl From<&'static str> for Bad {
+    fn from(why: &'static str) -> Bad {
+        Bad::Whole(why)
+    }
+}
+
+/// a part that is no YAML: where `validate_file` would say so, if that is the part's own to say
+fn no_yaml(piece: &Piece, parsed: &yaml::ParsedDocument, refused: Option<yaml::Unsupported>) -> Bad {
+    let first = parsed.doc.errors.first();
+    let (offset, at, said) = match (refused, first) {
+        (Some(u), e) if e.is_none_or(|e| u.offset < e.pos.0) => {
+            (u.offset, At { line: u.line, column: u.column }, u.message)
+        }
+        (_, Some(e)) => {
+            let said = format!("not YAML: {}", e.message.split('\n').next().unwrap_or(""));
+            (e.pos.0, parsed.line_pos(e.pos.0), said)
+        }
+        _ => return Bad::Whole("a part is not YAML"),
+    };
+    // the end of the part's last line that is neither blank nor a comment, in UTF-16 units
+    let content = piece.text.trim_end_matches(|c: char| c.is_whitespace());
+    let last = content.rfind('\n').map_or(0, |i| i + 1);
+    let end = if idle(&content[last..]) { 0 } else { content.encode_utf16().count() };
+    if offset >= end {
+        return Bad::Whole("a part is open at its end");
+    }
+    let key = match parsed.doc.contents.as_ref() {
+        Some(yaml::Node::Map(m)) => m.items.first().map(|p| p.key_string()),
+        _ => None,
+    };
+    Bad::Yaml { line: at.line.max(1) - 1, column: at.column, said, key }
+}
+
 /// one part read alone: its one key and value, and its failures; why not, when it does not read as one key
-fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part, &'static str> {
-    if yaml::unsupported(piece.text).is_some() {
-        return Err("a part holds what delurio does not read");
-    }
+fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part, Bad> {
+    let refused = yaml::unsupported(piece.text);
     let parsed = yaml::parse_document(piece.text);
-    if !parsed.doc.errors.is_empty() {
-        return Err("a part is not YAML");
+    if refused.is_some() || !parsed.doc.errors.is_empty() {
+        return Err(no_yaml(piece, &parsed, refused));
     }
-    let Value::Object(map) = parsed.doc.to_js() else { return Err("a part is not one key") };
+    let Value::Object(map) = parsed.doc.to_js() else { return Err("a part is not one key".into()) };
     if map.len() != 1 {
-        return Err("a part is not one key");
+        return Err("a part is not one key".into());
     }
-    let Some((key, value)) = map.into_iter().next() else { return Err("a part is not one key") };
+    let Some((key, value)) = map.into_iter().next() else { return Err("a part is not one key".into()) };
     if piece.header && !value.is_null() {
-        return Err("a split value's first line holds a value");
+        return Err("a split value's first line holds a value".into());
     }
     let failures = if piece.header {
         Vec::new()
@@ -394,18 +525,20 @@ fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part,
     Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures })
 }
 
-/// the file's schema findings from its parts, each read again only when its text changed
+/// the file's schema findings from its parts, each read again only when its text changed: the findings, how it was
+/// read, and whether the parts T0 held before are to be kept beside the ones read now (the text is no YAML for now)
 fn in_parts(
     path: &str,
     kind: SchemaKind,
     text: &str,
     known: &mut Known,
-) -> Result<(Vec<CheckResult>, Read), &'static str> {
+    kept: &mut HashMap<u64, Part>,
+    beside: &Beside,
+) -> Result<(Vec<CheckResult>, Read, bool), &'static str> {
     if !schemas::splits(kind, None) {
         return Err("its kind's schema does not check its keys apart");
     }
     let pieces = pieces(kind, text)?;
-    let mut kept: HashMap<u64, Part> = HashMap::with_capacity(pieces.len());
     // each part's hash, first line, and whether it opens a value read in parts
     let mut order: Vec<(u64, usize, bool)> = Vec::with_capacity(pieces.len());
     let mut parsed = 0;
@@ -416,10 +549,39 @@ fn in_parts(
         }
         let part = match known.parts.remove(&h) {
             Some(p) if *p.text == *piece.text && p.parent.as_deref() == piece.parent => p,
-            _ => {
+            other => {
+                if let Some(p) = other {
+                    known.parts.insert(h, p);
+                }
                 parsed += 1;
                 let parents: Vec<&str> = piece.parent.into_iter().collect();
-                read_part(kind, piece, &parents)?
+                match read_part(kind, piece, &parents) {
+                    Ok(part) => part,
+                    Err(Bad::Whole(why)) => return Err(why),
+                    Err(Bad::Yaml { line, column, said, key }) => {
+                        // the first place the file is no YAML, when no key before it is given twice: what
+                        // `validate_file` says, and all it says
+                        let Some(key) = key else { return Err("a part that is no YAML names no key") };
+                        let siblings =
+                            order.iter().map(|(h, _, _)| &kept[h]).filter(|p| p.parent.as_deref() == piece.parent);
+                        let mut names: Vec<&str> = siblings.map(|p| p.key.as_str()).collect();
+                        names.push(&key);
+                        let tops: Vec<&str> = order
+                            .iter()
+                            .map(|(h, _, _)| &kept[h])
+                            .filter(|p| p.parent.is_none())
+                            .map(|p| p.key.as_str())
+                            .collect();
+                        if twice(&names) || twice(&tops) || twice_within(&order, kept) {
+                            return Err("a key given twice before a part that is no YAML");
+                        }
+                        let graph = graph_beside(beside, Some(path)).unwrap_or_else(|| path.to_string());
+                        let own_file = nodepath::basename(path);
+                        let at = At { line: piece.line + line, column };
+                        let found = result("schema", path, at, said, &graph, &format!("{own_file}#"));
+                        return Ok((vec![found], Read::Parts { parsed, of: pieces.len() }, true));
+                    }
+                }
             }
         };
         kept.insert(h, part);
@@ -468,8 +630,7 @@ fn in_parts(
     // a file written for another format is left to the format check
     let top = |k: &str| order.iter().map(|(h, _, _)| &kept[h]).find(|p| p.parent.is_none() && p.key == k);
     if top("schema").and_then(|p| p.value.as_str()).is_some_and(|s| s != FORMAT) {
-        known.parts = kept;
-        return Ok((Vec::new(), Read::Parts { parsed, of: order.len() }));
+        return Ok((Vec::new(), Read::Parts { parsed, of: order.len() }, false));
     }
     let part_line = |part: &(Option<String>, String)| {
         order.iter().find(|(h, _, _)| kept[h].parent == part.0 && kept[h].key == part.1).map(|&(_, line, _)| line)
@@ -513,7 +674,7 @@ fn in_parts(
         let own_file = nodepath::basename(path);
         let graph = top("id")
             .and_then(|p| p.value.as_str().map(String::from))
-            .or_else(|| schemas::graph_id_beside(&nodepath::dirname(path)))
+            .or_else(|| graph_beside(beside, None))
             .unwrap_or_else(|| path.to_string());
         for (line, column, said, pointer) in failures {
             if out.iter().any(|r| r.line == line && r.column == column && r.message == said) {
@@ -524,9 +685,27 @@ fn in_parts(
         }
         out.sort_by(|a, b| (a.line, a.column).cmp(&(b.line, b.column)));
     }
-    known.parts = kept;
-    known.value = None;
-    Ok((out, read))
+    Ok((out, read, false))
+}
+
+/// whether a name is given twice
+fn twice(names: &[&str]) -> bool {
+    names.iter().enumerate().any(|(i, n)| names[..i].contains(n))
+}
+
+/// whether a key is given twice inside one of the values read in parts so far
+fn twice_within(order: &[(u64, usize, bool)], kept: &HashMap<u64, Part>) -> bool {
+    let mut parents: Vec<&str> = order.iter().filter_map(|(h, _, _)| kept[h].parent.as_deref()).collect();
+    parents.dedup();
+    parents.iter().any(|parent| {
+        let names: Vec<&str> = order
+            .iter()
+            .map(|(h, _, _)| &kept[h])
+            .filter(|p| p.parent.as_deref() == Some(*parent))
+            .map(|p| p.key.as_str())
+            .collect();
+        twice(&names)
+    })
 }
 
 /// the JSON pointer of a path of keys, as Ajv writes an instance path
@@ -536,14 +715,14 @@ fn pointer(path: &[&str]) -> String {
 
 /// the file's value from its parts, for its folder's load: None when it was not read in parts this time
 pub fn value_of_parts(t0: &T0, path: &str) -> Option<Value> {
-    let known = t0.files.get(&key(path))?;
+    let known = t0.files.get(&key(path)).filter(|k| k.in_parts && k.found.is_some())?;
     let text = known.text.as_deref()?;
     let kind = schemas::schema_kind_of(path)?;
     let pieces = pieces(kind, text).ok()?;
     let mut root = Object::new();
     let mut current: Option<(String, Object)> = None;
     for piece in &pieces {
-        let part = known.parts.get(&hash_of(piece.parent, piece.text))?;
+        let part = known.parts.get(&hash_of(piece.parent, piece.text)).filter(|p| *p.text == *piece.text)?;
         match &part.parent {
             None => {
                 if let Some((k, o)) = current.take() {

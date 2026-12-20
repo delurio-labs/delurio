@@ -204,7 +204,8 @@ thread_local! {
 
 /// `run`, with `read_yaml` giving each of `known`'s values for its text without reading the text again: an editor
 /// that holds a buffer's value already (delurio-lang's T0 builds it from the parts it parsed) lends it, so a load of
-/// the buffer's folder parses only the files it does not hold. A value lent is the one `read_yaml` gives for its text
+/// the buffer's folder parses only the files it does not hold. Each value is given once, as it is, not copied (a load
+/// reads each file once); a second read of the text parses it. A value lent is the one `read_yaml` gives for its text
 /// (delurio-lang's tests hold it to that); the values lent before are back once `run` returns.
 pub fn knowing<T>(known: Vec<(Arc<str>, Value)>, run: impl FnOnce() -> T) -> T {
     struct Back(Vec<(Arc<str>, Value)>);
@@ -238,7 +239,7 @@ pub fn parsing_once<T>(run: impl FnOnce() -> T) -> T {
 /// `parsing_once` each call gets its own copy, so a reader that changes the value changes no other reader's. A text
 /// that is not YAML, or holds what delurio does not read, is an error of kind Yaml at the place the parser gave.
 pub fn read_yaml(text: &str) -> Result<Value> {
-    let known = KNOWN.with_borrow(|k| k.iter().find(|(t, _)| **t == *text).map(|(_, v)| v.clone()));
+    let known = KNOWN.with_borrow_mut(|k| k.iter().position(|(t, _)| **t == *text).map(|i| k.swap_remove(i).1));
     if let Some(known) = known {
         return Ok(known);
     }
