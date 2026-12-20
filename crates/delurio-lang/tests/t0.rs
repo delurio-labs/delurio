@@ -4,13 +4,15 @@
 // findings about the keys, Turkish and Japanese keys, CRLF line ends), after edits of every kind laid as buffers,
 // each read by one T0 that keeps what it read before; and, run by hand, on the folder DELURIO_T0_ROOT names
 // (delurio's own graphs) with random edits on its largest files. Each finding T0 places on its range from the tokens of
-// the part it is in is placed where the whole text's tokens place it.
+// the part it is in is placed where the whole text's tokens place it, and the symbols T0 reads in parts are the whole
+// text's.
 
 use delurio_core::check::CheckResult;
 use delurio_core::graph::load;
 use delurio_core::nodepath::{join2, normalize};
 use delurio_core::schemas::validate_file;
 use delurio_lang::diag::{Age, Diagnostic, Tier};
+use delurio_lang::index::{FileKind, Symbol, symbols_of};
 use delurio_lang::t0::{Read, T0, value_of_parts};
 use delurio_lang::workspace::{Snapshot, Workspace};
 
@@ -62,7 +64,28 @@ fn holds(t0: &mut T0, snap: &Snapshot, path: &str, what: &str) -> Read {
     for f in found {
         placed_holds(t0, snap, f, what);
     }
+    symbols_hold(t0, snap, path, what);
     read
+}
+
+/// the symbols T0 gives of a file that is YAML are the whole text's
+fn symbols_hold(t0: &mut T0, snap: &Snapshot, path: &str, what: &str) {
+    let Some(text) = snap.text(path) else { return };
+    let parsed = delurio_core::yaml::parse_document(&text);
+    if !parsed.doc.errors.is_empty() || delurio_core::yaml::unsupported(&text).is_some() {
+        return;
+    }
+    let kind = snap.reading(|| delurio_core::schemas::schema_kind_of(path));
+    let Some(fk) = FileKind::of(path, kind) else { return };
+    let key = |s: &Symbol| (s.bytes.start, s.bytes.end, s.kind, s.role, s.name.clone(), s.scope.clone());
+    let mut ours: Vec<_> = t0.symbols(snap, path).iter().map(key).collect();
+    let mut theirs: Vec<_> = symbols_of(path, fk, &[], &parsed.doc, &text).iter().map(key).collect();
+    ours.sort();
+    theirs.sort();
+    assert_eq!(ours, theirs, "{what}: the symbols of {path}");
+    for s in t0.symbols(snap, path) {
+        assert!(text.get(s.bytes.clone()).is_some(), "{what}: {s:?} on a character boundary of {path}");
+    }
 }
 
 /// the load T0 gives a flow's folder is the folder's load read from the files

@@ -1,0 +1,869 @@
+//! The symbol index (the desktop editor's plan, §5.1): every id a graph names, where it is given and where it is
+//! named, as plain data. States, events, guards, effects and context variables of a flow; the nodes of its screens and
+//! the keys of its catalog; a domain's actions, entities and invariants; a nav's pages and frames; flows and domains by
+//! id. Definition, references, hover, the outline, completion and rename read it (M1·5, M1·6).
+//!
+//! It is read from the YAML tree by each value's path of keys, which the kind of file gives its meaning (SPEC.md §2
+//! to §7, §13): under a flow's `states`, a key is a state, a string under its `on` a state too, and a guard an
+//! expression (§3). A path decides it alone, so a part of a file read alone gives the symbols the whole file gives
+//! there: T0 keeps each part's symbols with the part (`t0`), and a key typed reads the index again only where the file
+//! changed.
+//!
+//! A symbol is placed on the name's own bytes. Where an expression names it (a guard, an assertion, a node's `when`), it
+//! is an `Expression` mention, which a rename refuses, as the panel's `renameState` refuses (`referenced`); where it
+//! stands alone as a value (`target: saved`, `in: [editing]`, `frame:site`'s `site`), a `Reference`.
+//!
+//! Each symbol carries its scope, the namespace its name lives in, given by where the file is: a flow's folder (its
+//! flow.yaml, ui.yaml, catalog, needs.yaml and tutorial.yaml name one flow's states and nodes), a nav's folder, the
+//! domain in a folder, the domain a flow's folder names (`domain:`), or the whole workspace (flows and domains by id).
+//! `Index::resolve` ties a name to where it is given, across files.
+
+use std::collections::HashMap;
+use std::ops::Range as Span;
+use std::sync::Arc;
+
+use delurio_core::js::Value;
+use delurio_core::nodepath;
+use delurio_core::schemas::SchemaKind;
+use delurio_core::yaml::{self, Node, Scalar};
+
+/// what a name is
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// a flow, by its id: `id` of a flow.yaml; named by `invoke: { flow }`, `starts.flow`, a ui's `flow`, a tutorial's
+    Flow,
+    /// a domain, by its id: `id` of a domain file; named by a flow's `domain`
+    Domain,
+    /// a state of a flow: a key of `states`
+    State,
+    /// an event of a flow: a key of a state's `on`, where the state handles it; named by a node's `emits`, `main`, a
+    /// tutorial's `after`
+    Event,
+    /// a named guard: a key of `guards`
+    Guard,
+    /// a named effect: a key of `effects`
+    Effect,
+    /// a context variable: a key of `context`
+    Variable,
+    /// a name an expression reads, or a transition's `guard` names: a guard or a context variable, whichever the flow
+    /// gives (SPEC.md §3); only ever named, never given
+    Name,
+    /// a node of a flow's screens: a key of a ui's `nodes`
+    Node,
+    /// a key of a catalog (`catalog/<locale>.json`), one per locale; named by a ui's `key`, `oneOf`, `task`, `changes`
+    CatalogKey,
+    /// an action of a domain: a key of `actions`
+    Action,
+    /// an entity of a domain: a key of `entities`
+    Entity,
+    /// an invariant of a domain: an `id` under `invariants`
+    Invariant,
+    /// a page of a nav: a key of `pages`
+    Page,
+    /// a frame of a nav: a key of `frames`; named by a page's `frame` and an entry's `from: frame:<frame>`
+    Frame,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Flow => "flow",
+            Kind::Domain => "domain",
+            Kind::State => "state",
+            Kind::Event => "event",
+            Kind::Guard => "guard",
+            Kind::Effect => "effect",
+            Kind::Variable => "variable",
+            Kind::Name => "name",
+            Kind::Node => "node",
+            Kind::CatalogKey => "catalog key",
+            Kind::Action => "action",
+            Kind::Entity => "entity",
+            Kind::Invariant => "invariant",
+            Kind::Page => "page",
+            Kind::Frame => "frame",
+        }
+    }
+}
+
+/// how a place has a name
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
+    /// where the name is given
+    Definition,
+    /// where a value is the name alone: a rename writes the new name in its place
+    Reference,
+    /// where an expression (SPEC.md §3) reads the name: a rename refuses it
+    Expression,
+}
+
+/// the namespace a name lives in
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Scope {
+    /// the graph in this folder: a flow's (flow.yaml, ui.yaml, its catalog, needs.yaml, tutorial.yaml) or a nav's
+    Folder(Arc<str>),
+    /// the domain whose files are in this folder
+    DomainIn(Arc<str>),
+    /// the domain the flow in this folder names with `domain:`
+    DomainOf(Arc<str>),
+    /// every graph: flows and domains by id
+    Workspace,
+}
+
+/// one place that has a name: plain data, cheap to copy (its strings are shared)
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Symbol {
+    pub kind: Kind,
+    pub name: Arc<str>,
+    pub scope: Scope,
+    pub role: Role,
+    /// the name's bytes in the file's text (a quoted name's without its quotes); for a name read in a scalar whose
+    /// text is not its value (an escape, a block over lines), the scalar's
+    pub bytes: Span<usize>,
+}
+
+/// the kinds of file the index reads
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Flow,
+    Ui,
+    Domain,
+    Nav,
+    Catalog,
+    Needs,
+    Tutorial,
+}
+
+impl FileKind {
+    /// the kind of a graph file, from its schema's kind and its name; None for one the index does not read (a binding,
+    /// a product's gaps)
+    pub fn of(path: &str, kind: Option<SchemaKind>) -> Option<FileKind> {
+        match kind {
+            Some(SchemaKind::Flow) => Some(FileKind::Flow),
+            Some(SchemaKind::Ui) => Some(FileKind::Ui),
+            Some(SchemaKind::Domain) => Some(FileKind::Domain),
+            Some(SchemaKind::Nav) => Some(FileKind::Nav),
+            Some(SchemaKind::Catalog) => Some(FileKind::Catalog),
+            Some(SchemaKind::Needs) => Some(FileKind::Needs),
+            Some(SchemaKind::Gaps | SchemaKind::Binding) => None,
+            None => (nodepath::basename(path) == "tutorial.yaml").then_some(FileKind::Tutorial),
+        }
+    }
+}
+
+/// the symbols of a parsed text, whole or one part of a file: `prefix` is the path of keys above the text's root (a
+/// part of a split value, `actions` for one action), `text` the text the document was parsed from; the symbols' bytes
+/// are in it
+pub fn symbols_of(path: &str, kind: FileKind, prefix: &[&str], doc: &yaml::Document, text: &str) -> Vec<Symbol> {
+    let dir = nodepath::dirname(path);
+    let folder = match kind {
+        // a catalog is its graph's: catalog/<locale>.json beside its ui.yaml or nav.yaml
+        FileKind::Catalog => nodepath::dirname(&dir),
+        _ => dir,
+    };
+    let mut cx = Cx { kind, folder: folder.into(), units: Units::new(text), text, out: Vec::new() };
+    if let Some(node) = &doc.contents {
+        let mut steps: Vec<Step> = prefix.iter().map(|k| Step::Key((*k).to_string())).collect();
+        cx.walk(node, &mut steps);
+    }
+    cx.out
+}
+
+/// a step of a path of keys
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Step {
+    Key(String),
+    Item(usize),
+}
+
+impl Step {
+    fn is(&self, k: &str) -> bool {
+        matches!(self, Step::Key(s) if s == k)
+    }
+}
+
+/// a pattern of a path: a key, any key, an item, or the nth item
+#[derive(Clone, Copy)]
+enum P {
+    K(&'static str),
+    Any,
+    Item,
+    Nth(usize),
+}
+
+/// whether a path is the pattern
+fn at(path: &[Step], pattern: &[P]) -> bool {
+    path.len() == pattern.len()
+        && path.iter().zip(pattern).all(|(s, p)| match (p, s) {
+            (P::K(k), s) => s.is(k),
+            (P::Any, Step::Key(_)) => true,
+            (P::Item, Step::Item(_)) => true,
+            (P::Nth(n), Step::Item(i)) => i == n,
+            _ => false,
+        })
+}
+
+/// whether a path starts with the pattern; the rest of it
+fn under<'p>(path: &'p [Step], pattern: &[P]) -> Option<&'p [Step]> {
+    (path.len() >= pattern.len() && at(&path[..pattern.len()], pattern)).then(|| &path[pattern.len()..])
+}
+
+/// the rest of a path inside a flow's transition: under a state's `on.<EVENT>` (or one of its list), or an item of
+/// its `always`
+fn in_transition(path: &[Step]) -> Option<&[Step]> {
+    let rest = under(path, &[P::K("states"), P::Any, P::K("on"), P::Any])
+        .or_else(|| under(path, &[P::K("states"), P::Any, P::K("always")]))?;
+    match rest.first() {
+        Some(Step::Item(_)) => Some(&rest[1..]),
+        _ if under(path, &[P::K("states"), P::Any, P::K("always")]).is_some() => None,
+        _ => Some(rest),
+    }
+}
+
+/// UTF-16 offsets of a text, in bytes
+struct Units {
+    /// the byte offset of each UTF-16 unit, and of the end; empty for an ASCII text, where they are the same
+    bytes: Vec<u32>,
+}
+
+impl Units {
+    fn new(text: &str) -> Units {
+        if text.is_ascii() {
+            return Units { bytes: Vec::new() };
+        }
+        let mut bytes = Vec::with_capacity(text.len() + 1);
+        for (i, c) in text.char_indices() {
+            for _ in 0..c.len_utf16() {
+                bytes.push(i as u32);
+            }
+        }
+        bytes.push(text.len() as u32);
+        Units { bytes }
+    }
+
+    fn byte(&self, unit: usize) -> usize {
+        if self.bytes.is_empty() { unit } else { self.bytes.get(unit).copied().map_or(usize::MAX, |b| b as usize) }
+    }
+}
+
+struct Cx<'t> {
+    kind: FileKind,
+    folder: Arc<str>,
+    units: Units,
+    text: &'t str,
+    out: Vec<Symbol>,
+}
+
+impl Cx<'_> {
+    fn walk(&mut self, node: &Node, path: &mut Vec<Step>) {
+        match node {
+            Node::Map(m) => {
+                for pair in &m.items {
+                    let key = pair.key_string();
+                    if let Some(Node::Scalar(k)) = &pair.key {
+                        self.key(path, &key, k);
+                    }
+                    path.push(Step::Key(key));
+                    if let Some(value) = &pair.value {
+                        self.walk(value, path);
+                    }
+                    path.pop();
+                }
+            }
+            Node::Seq(s) => {
+                for (i, item) in s.items.iter().enumerate() {
+                    path.push(Step::Item(i));
+                    self.walk(item, path);
+                    path.pop();
+                }
+            }
+            Node::Scalar(s) => self.value(path, s),
+            Node::Alias(_) => {}
+        }
+    }
+
+    fn folder(&self) -> Scope {
+        Scope::Folder(self.folder.clone())
+    }
+
+    fn domain(&self) -> Scope {
+        match self.kind {
+            FileKind::Domain => Scope::DomainIn(self.folder.clone()),
+            _ => Scope::DomainOf(self.folder.clone()),
+        }
+    }
+
+    /// the bytes of a scalar's source, and its text there when that is its value as it is (a plain scalar on one
+    /// line, or a quoted one with no escape): then a name in it is placed at its own bytes
+    fn source(&self, s: &Scalar) -> (Span<usize>, Option<usize>) {
+        let [a, b, _] = s.range;
+        let (start, end) = (self.units.byte(a), self.units.byte(b));
+        if start > end || end > self.text.len() {
+            return (0..0, None);
+        }
+        let raw = &self.text[start..end];
+        let Value::String(value) = &s.value else { return (start..end, (raw.trim_end() == raw).then_some(start)) };
+        let inner = match raw.as_bytes().first() {
+            Some(b'\'' | b'"') if raw.len() >= 2 => (&raw[1..raw.len() - 1], start + 1),
+            _ => (raw, start),
+        };
+        (start..end, (inner.0 == value).then_some(inner.1))
+    }
+
+    fn push(&mut self, kind: Kind, name: &str, scope: Scope, role: Role, bytes: Span<usize>) {
+        if !name.is_empty() {
+            self.out.push(Symbol { kind, name: name.into(), scope, role, bytes });
+        }
+    }
+
+    /// a scalar that is a name alone
+    fn alone(&mut self, kind: Kind, s: &Scalar, scope: Scope, role: Role) {
+        let Value::String(name) = &s.value else {
+            if let Value::Number(_) | Value::Bool(_) = s.value {
+                let (span, at) = self.source(s);
+                let name = delurio_core::js::to_js_string(&s.value);
+                let bytes = at.map_or(span, |at| at..at + name.len());
+                self.push(kind, &name, scope, role, bytes);
+            }
+            return;
+        };
+        let (span, at) = self.source(s);
+        let bytes = at.map_or(span, |at| at..at + name.len());
+        self.push(kind, name, scope, role, bytes);
+    }
+
+    /// a scalar that is a name with a prefix or a suffix: `frame:<f>`, `<Entity>.<field>`; the name's part of it
+    fn part_of(&mut self, kind: Kind, s: &Scalar, scope: Scope, from: usize, name: &str) {
+        let (span, at) = self.source(s);
+        let bytes = at.map_or(span, |at| at + from..at + from + name.len());
+        self.push(kind, name, scope, Role::Reference, bytes);
+    }
+
+    /// a key that gives or names something
+    fn key(&mut self, path: &[Step], key: &str, k: &Scalar) {
+        let def = Role::Definition;
+        let what: Option<(Kind, Scope, Role)> = match self.kind {
+            FileKind::Flow => {
+                if at(path, &[P::K("states")]) {
+                    Some((Kind::State, self.folder(), def))
+                } else if at(path, &[P::K("context")]) {
+                    Some((Kind::Variable, self.folder(), def))
+                } else if at(path, &[P::K("guards")]) {
+                    Some((Kind::Guard, self.folder(), def))
+                } else if at(path, &[P::K("effects")]) {
+                    Some((Kind::Effect, self.folder(), def))
+                } else if at(path, &[P::K("states"), P::Any, P::K("on")]) {
+                    Some((Kind::Event, self.folder(), def))
+                } else if at(path, &[P::K("failures")]) {
+                    Some((Kind::State, self.folder(), Role::Reference))
+                } else if at(path, &[P::K("effects"), P::Any, P::K("set")]) || at(path, &[P::K("main"), P::K("given")])
+                {
+                    Some((Kind::Variable, self.folder(), Role::Reference))
+                } else {
+                    None
+                }
+            }
+            FileKind::Ui => {
+                if at(path, &[P::K("nodes")]) {
+                    Some((Kind::Node, self.folder(), def))
+                } else if at(path, &[P::K("focus")]) {
+                    Some((Kind::State, self.folder(), Role::Reference))
+                } else {
+                    None
+                }
+            }
+            FileKind::Domain => {
+                if at(path, &[P::K("entities")]) {
+                    Some((Kind::Entity, self.domain(), def))
+                } else if at(path, &[P::K("actions")]) {
+                    Some((Kind::Action, self.domain(), def))
+                } else {
+                    None
+                }
+            }
+            FileKind::Nav => {
+                if at(path, &[P::K("pages")]) {
+                    Some((Kind::Page, self.folder(), def))
+                } else if at(path, &[P::K("frames")]) {
+                    Some((Kind::Frame, self.folder(), def))
+                } else {
+                    None
+                }
+            }
+            FileKind::Catalog => path.is_empty().then(|| (Kind::CatalogKey, self.folder(), def)),
+            FileKind::Needs | FileKind::Tutorial => None,
+        };
+        if let Some((kind, scope, role)) = what {
+            let (span, start) = self.source(k);
+            let bytes = start.map_or(span, |at| at..at + key.len());
+            self.push(kind, key, scope, role, bytes);
+        }
+    }
+
+    /// a value that gives or names something
+    fn value(&mut self, path: &[Step], s: &Scalar) {
+        let Some(last) = path.last() else { return };
+        let r = Role::Reference;
+        match self.kind {
+            FileKind::Flow => {
+                if at(path, &[P::K("id")]) {
+                    self.alone(Kind::Flow, s, Scope::Workspace, Role::Definition);
+                } else if at(path, &[P::K("domain")]) {
+                    self.alone(Kind::Domain, s, Scope::Workspace, r);
+                } else if at(path, &[P::K("initial")])
+                    || at(path, &[P::K("decisions"), P::Any, P::K("affects"), P::Item])
+                {
+                    self.alone(Kind::State, s, self.folder(), r);
+                } else if at(path, &[P::K("effects"), P::Any, P::K("havoc"), P::Item]) {
+                    self.alone(Kind::Variable, s, self.folder(), r);
+                } else if at(path, &[P::K("failures"), P::Any, P::K("from")])
+                    || at(path, &[P::K("states"), P::Any, P::K("invoke"), P::K("action")])
+                {
+                    self.alone(Kind::Action, s, self.domain(), r);
+                } else if at(path, &[P::K("states"), P::Any, P::K("invoke"), P::K("flow")]) {
+                    self.alone(Kind::Flow, s, Scope::Workspace, r);
+                } else if at(path, &[P::K("main"), P::Item]) || at(path, &[P::K("main"), P::K("events"), P::Item]) {
+                    self.alone(Kind::Event, s, self.folder(), r);
+                } else if at(path, &[P::K("guards"), P::Any]) || at(path, &[P::K("assertions"), P::Item, P::K("never")])
+                {
+                    self.expression(s);
+                } else if let Some(rest) = in_transition(path) {
+                    if rest.is_empty() || at(rest, &[P::K("target")]) {
+                        self.alone(Kind::State, s, self.folder(), r);
+                    } else if at(rest, &[P::K("guard")]) {
+                        self.guard(s);
+                    } else if at(rest, &[P::K("effect"), P::Item]) || at(rest, &[P::K("effect")]) {
+                        self.alone(Kind::Effect, s, self.folder(), r);
+                    } else if at(rest, &[P::K("starts"), P::K("flow")]) {
+                        self.alone(Kind::Flow, s, Scope::Workspace, r);
+                    } else if at(rest, &[P::K("starts"), P::K("given"), P::Any]) {
+                        self.expression(s);
+                    }
+                }
+            }
+            FileKind::Ui => {
+                let label =
+                    ["name", "text", "value"].into_iter().find_map(|k| under(path, &[P::K("nodes"), P::Any, P::K(k)]));
+                if at(path, &[P::K("flow")]) {
+                    self.alone(Kind::Flow, s, Scope::Workspace, r);
+                } else if at(path, &[P::K("task"), P::K("key")]) || at(path, &[P::K("changes"), P::K("key")]) {
+                    self.alone(Kind::CatalogKey, s, self.folder(), r);
+                } else if let Some(rest) = label {
+                    if at(rest, &[P::K("key")]) || at(rest, &[P::K("oneOf"), P::Item]) {
+                        self.alone(Kind::CatalogKey, s, self.folder(), r);
+                    } else if at(rest, &[P::K("labelledBy")]) {
+                        self.alone(Kind::Node, s, self.folder(), r);
+                    }
+                } else if let Some(rest) = under(path, &[P::K("focus"), P::Any]) {
+                    if focus_target(rest) {
+                        self.alone(Kind::Node, s, self.folder(), r);
+                    }
+                } else if ["in", "unless", "disabledIn", "readOnlyIn"].iter().any(|k| {
+                    at(path, &[P::K("nodes"), P::Any, P::K(k)]) || at(path, &[P::K("nodes"), P::Any, P::K(k), P::Item])
+                }) {
+                    self.alone(Kind::State, s, self.folder(), r);
+                } else if at(path, &[P::K("nodes"), P::Any, P::K("when")])
+                    || at(path, &[P::K("nodes"), P::Any, P::K("disabledWhen")])
+                    || at(path, &[P::K("nodes"), P::Any, P::K("tone"), P::Any])
+                    || (at(path, &[P::K("nodes"), P::Any, P::K("checked")]) && matches!(s.value, Value::String(_)))
+                {
+                    self.expression(s);
+                } else if at(path, &[P::K("nodes"), P::Any, P::K("emits")]) {
+                    self.alone(Kind::Event, s, self.folder(), r);
+                } else if let Some(rest) = ["whenGone", "whenStays", "initialFocus"]
+                    .into_iter()
+                    .find_map(|k| under(path, &[P::K("nodes"), P::Any, P::K(k)]))
+                {
+                    if focus_target(rest) {
+                        self.alone(Kind::Node, s, self.folder(), r);
+                    }
+                } else if at(path, &[P::K("nodes"), P::Any, P::K("holds")]) {
+                    if let Value::String(v) = &s.value
+                        && let Some((entity, _)) = v.split_once('.')
+                    {
+                        self.part_of(Kind::Entity, s, self.domain(), 0, entity);
+                    }
+                } else if let Some(rest) = under(path, &[P::K("edges"), P::Item]) {
+                    let node = at(rest, &[P::K("labelledBy"), P::Item])
+                        || at(rest, &[P::K("triggers"), P::Nth(0)])
+                        || at(rest, &[P::K("returnsFocus"), P::Nth(0)])
+                        || at(rest, &[P::K("returnsFocus"), P::Nth(1)])
+                        || at(rest, &[P::K("returnsFocus"), P::Nth(1), P::Item])
+                        || at(rest, &[P::K("whenGone")])
+                        || at(rest, &[P::K("whenGone"), P::Item]);
+                    if at(rest, &[P::K("triggers"), P::Nth(1)]) {
+                        self.alone(Kind::State, s, self.folder(), r);
+                    } else if node && !matches!(&s.value, Value::String(v) if v == "opener") {
+                        self.alone(Kind::Node, s, self.folder(), r);
+                    }
+                }
+            }
+            FileKind::Domain => {
+                if at(path, &[P::K("id")]) {
+                    self.alone(Kind::Domain, s, Scope::Workspace, Role::Definition);
+                } else if (last.is("references")
+                    && (under(path, &[P::K("entities")]).is_some() || under(path, &[P::K("actions")]).is_some()))
+                    || at(path, &[P::K("actions"), P::Any, P::K("result"), P::K("returns")])
+                {
+                    self.alone(Kind::Entity, s, self.domain(), r);
+                } else if at(path, &[P::K("policies"), P::Item, P::K("do"), P::Item]) {
+                    self.alone(Kind::Action, s, self.domain(), r);
+                } else if at(path, &[P::K("policies"), P::Item, P::K("read"), P::Item])
+                    || at(path, &[P::K("policies"), P::Item, P::K("write"), P::Item])
+                {
+                    self.alone(Kind::Entity, s, self.domain(), r);
+                } else if at(path, &[P::K("invariants"), P::Item, P::K("id")]) {
+                    self.alone(Kind::Invariant, s, self.domain(), Role::Definition);
+                }
+            }
+            FileKind::Nav => {
+                if at(path, &[P::K("pages"), P::Any, P::K("frame")]) {
+                    self.alone(Kind::Frame, s, self.folder(), r);
+                } else if at(path, &[P::K("entries"), P::Item, P::K("from")])
+                    || at(path, &[P::K("entries"), P::Item, P::K("from"), P::Item])
+                {
+                    match &s.value {
+                        Value::String(v) if v.starts_with("frame:") => {
+                            let name = v["frame:".len()..].to_string();
+                            self.part_of(Kind::Frame, s, self.folder(), "frame:".len(), &name);
+                        }
+                        _ => self.alone(Kind::Page, s, self.folder(), r),
+                    }
+                } else if at(path, &[P::K("entries"), P::Item, P::K("to")])
+                    || at(path, &[P::K("goals"), P::Item, P::K("page")])
+                {
+                    self.alone(Kind::Page, s, self.folder(), r);
+                }
+            }
+            FileKind::Catalog => {}
+            FileKind::Needs => {
+                if at(path, &[P::K("needs"), P::Item, P::K("evidence"), P::Item, P::K("state")]) {
+                    self.alone(Kind::State, s, self.folder(), r);
+                } else if at(path, &[P::K("needs"), P::Item, P::K("evidence"), P::Item, P::K("node")]) {
+                    self.alone(Kind::Node, s, self.folder(), r);
+                }
+            }
+            FileKind::Tutorial => {
+                if at(path, &[P::K("flow")]) {
+                    self.alone(Kind::Flow, s, Scope::Workspace, r);
+                } else if at(path, &[P::K("steps"), P::Item, P::K("show")])
+                    || at(path, &[P::K("steps"), P::Item, P::K("end")])
+                {
+                    self.alone(Kind::State, s, self.folder(), r);
+                } else if at(path, &[P::K("steps"), P::Item, P::K("focus")])
+                    || at(path, &[P::K("steps"), P::Item, P::K("focus"), P::Item])
+                    || at(path, &[P::K("steps"), P::Item, P::K("press")])
+                {
+                    self.alone(Kind::Node, s, self.folder(), r);
+                } else if at(path, &[P::K("steps"), P::Item, P::K("after")])
+                    || at(path, &[P::K("steps"), P::Item, P::K("after"), P::Item])
+                {
+                    self.alone(Kind::Event, s, self.folder(), r);
+                }
+            }
+        }
+    }
+
+    /// a transition's `guard`: the name of a guard (or a context variable) alone, or an expression
+    fn guard(&mut self, s: &Scalar) {
+        match &s.value {
+            Value::String(v) if is_name(v) => self.alone(Kind::Name, s, self.folder(), Role::Reference),
+            _ => self.expression(s),
+        }
+    }
+
+    /// the names an expression reads (SPEC.md §3): guards and context variables, and the states it compares `state`
+    /// with
+    fn expression(&mut self, s: &Scalar) {
+        let Value::String(src) = &s.value else { return };
+        let (span, at) = self.source(s);
+        let place = |r: Span<usize>| at.map_or(span.clone(), |at| at + r.start..at + r.end);
+        let toks = lex(src);
+        let mut states: Vec<Span<usize>> = Vec::new();
+        for (i, t) in toks.iter().enumerate() {
+            match t.tok {
+                Tok::Name if src[t.at.clone()] == *"state" => {
+                    // `state == 'x'`, `state != 'x'`, `state in [..]`, `state not in [..]`
+                    let mut j = i + 1;
+                    if toks.get(j).is_some_and(|t| t.tok == Tok::Name && src[t.at.clone()] == *"not") {
+                        j += 1;
+                    }
+                    match toks.get(j) {
+                        Some(t) if t.tok == Tok::Op => {
+                            if let Some(lit) = toks.get(j + 1).filter(|t| t.tok == Tok::Str) {
+                                states.push(lit.inner());
+                            }
+                        }
+                        Some(t)
+                            if t.tok == Tok::Name
+                                && src[t.at.clone()] == *"in"
+                                && toks.get(j + 1).is_some_and(|t| t.tok == Tok::Open) =>
+                        {
+                            for t in toks[j + 2..].iter().take_while(|t| t.tok != Tok::Close) {
+                                if t.tok == Tok::Str {
+                                    states.push(t.inner());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    // `'x' == state`
+                    if i >= 2 && toks[i - 1].tok == Tok::Op && toks[i - 2].tok == Tok::Str {
+                        states.push(toks[i - 2].inner());
+                    }
+                }
+                Tok::Name => {
+                    let name = &src[t.at.clone()];
+                    if !KEYWORDS.contains(&name) && !name.contains('.') {
+                        let bytes = place(t.at.clone());
+                        self.push(Kind::Name, name, self.folder(), Role::Expression, bytes);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for r in states {
+            let name = src[r.clone()].to_string();
+            let bytes = place(r);
+            self.push(Kind::State, &name, self.folder(), Role::Expression, bytes);
+        }
+    }
+}
+
+/// whether the rest of a path under a focus key (`focus.<state>`, `whenGone`, …) is a node: the target itself, an item
+/// of a list of them, or `node` of `{ node, row }`
+fn focus_target(rest: &[Step]) -> bool {
+    rest.is_empty() || at(rest, &[P::Item]) || at(rest, &[P::K("node")]) || at(rest, &[P::Item, P::K("node")])
+}
+
+/// the words of the expression language that are not names (SPEC.md §3)
+const KEYWORDS: [&str; 8] = ["or", "and", "not", "in", "true", "false", "null", "state"];
+
+/// a name of the expression language, as its tokenizer reads one
+fn is_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !KEYWORDS.contains(&s)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tok {
+    Op,
+    Open,
+    Close,
+    Other,
+    Str,
+    Num,
+    Name,
+}
+
+struct Token {
+    tok: Tok,
+    at: Span<usize>,
+}
+
+impl Token {
+    /// a string literal's text, without its quotes
+    fn inner(&self) -> Span<usize> {
+        self.at.start + 1..self.at.end.saturating_sub(1).max(self.at.start + 1)
+    }
+}
+
+/// the tokens of an expression as delurio-core's tokenizer reads them (`expr.rs`), with their bytes; what it cannot read
+/// ends the list
+fn lex(src: &str) -> Vec<Token> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let start = i;
+        let tok = match c {
+            b' ' | b'\t' | b'\n' | b'\r' => {
+                i += 1;
+                continue;
+            }
+            b'=' | b'!' if b.get(i + 1) == Some(&b'=') => {
+                i += 2;
+                Tok::Op
+            }
+            b'[' | b'(' => {
+                i += 1;
+                Tok::Open
+            }
+            b']' | b')' => {
+                i += 1;
+                Tok::Close
+            }
+            b',' => {
+                i += 1;
+                Tok::Other
+            }
+            b'\'' | b'"' => match src[i + 1..].find(c as char) {
+                Some(e) => {
+                    i += e + 2;
+                    Tok::Str
+                }
+                None => break,
+            },
+            b'-' | b'0'..=b'9' => {
+                i += 1;
+                while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                    i += 1;
+                }
+                Tok::Num
+            }
+            c if c.is_ascii_alphabetic() || c == b'_' => {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.') {
+                    i += 1;
+                }
+                Tok::Name
+            }
+            _ => break,
+        };
+        out.push(Token { tok, at: start..i });
+    }
+    out
+}
+
+/// the symbols of every file of a workspace, by file, and where each name is given
+#[derive(Clone, Debug, Default)]
+pub struct Index {
+    files: HashMap<String, Vec<Symbol>>,
+    /// the files that give a name of a kind, as many times as they give it
+    given: HashMap<(Kind, Arc<str>), Vec<String>>,
+}
+
+/// a symbol and the file it is in
+pub type Located<'a> = (&'a str, &'a Symbol);
+
+impl Index {
+    pub fn new() -> Index {
+        Index::default()
+    }
+
+    /// a file's symbols, given again (as T0 gives them: `T0::symbols`); none drops the file
+    pub fn set(&mut self, path: &str, symbols: Vec<Symbol>) {
+        if let Some(old) = self.files.remove(path) {
+            for s in old.iter().filter(|s| s.role == Role::Definition) {
+                let key = (s.kind, s.name.clone());
+                if let Some(files) = self.given.get_mut(&key) {
+                    if let Some(i) = files.iter().position(|f| f == path) {
+                        files.swap_remove(i);
+                    }
+                    if files.is_empty() {
+                        self.given.remove(&key);
+                    }
+                }
+            }
+        }
+        for s in symbols.iter().filter(|s| s.role == Role::Definition) {
+            self.given.entry((s.kind, s.name.clone())).or_default().push(path.to_string());
+        }
+        if !symbols.is_empty() {
+            self.files.insert(path.to_string(), symbols);
+        }
+    }
+
+    /// every place a name of a kind is given, with its file
+    fn definitions(&self, kind: Kind, name: &Arc<str>) -> Vec<Located<'_>> {
+        let Some(files) = self.given.get(&(kind, name.clone())) else { return Vec::new() };
+        let mut paths: Vec<&str> = files.iter().map(String::as_str).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        paths
+            .into_iter()
+            .flat_map(|p| {
+                let path = self.files.get_key_value(p).map_or(p, |(k, _)| k.as_str());
+                self.file(p)
+                    .iter()
+                    .filter(move |s| s.role == Role::Definition && s.kind == kind && s.name == *name)
+                    .map(move |s| (path, s))
+            })
+            .collect()
+    }
+
+    pub fn file(&self, path: &str) -> &[Symbol] {
+        self.files.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// every symbol, with its file
+    pub fn all(&self) -> impl Iterator<Item = Located<'_>> {
+        self.files.iter().flat_map(|(path, syms)| syms.iter().map(move |s| (path.as_str(), s)))
+    }
+
+    /// the symbol at a byte offset of a file: the one whose name holds it (or ends at it, a caret after a name)
+    pub fn at(&self, path: &str, offset: usize) -> Option<&Symbol> {
+        let syms = self.file(path);
+        syms.iter()
+            .filter(|s| s.bytes.start <= offset && offset < s.bytes.end)
+            .min_by_key(|s| s.bytes.len())
+            .or_else(|| syms.iter().find(|s| s.bytes.end == offset && s.bytes.start < offset))
+    }
+
+    /// the domain a scope's names are in: the folder of the domain's files, for `DomainIn` and `DomainOf`; None for
+    /// a flow that names no domain, or names one no file gives
+    pub fn domain_folder(&self, scope: &Scope) -> Option<String> {
+        match scope {
+            Scope::DomainIn(dir) => Some(dir.to_string()),
+            Scope::DomainOf(dir) => {
+                let flow = nodepath::join2(dir, "flow.yaml");
+                let id = self.file(&flow).iter().find(|s| s.kind == Kind::Domain && s.role == Role::Reference)?;
+                let given = self.definitions(Kind::Domain, &id.name);
+                // a domain sits in one folder (SPEC.md §1): the one beside the flow first
+                given
+                    .iter()
+                    .find(|(p, _)| *nodepath::dirname(p) == **dir)
+                    .or(given.first())
+                    .map(|(p, _)| nodepath::dirname(p))
+            }
+            _ => None,
+        }
+    }
+
+    /// whether a definition's scope is the one a name of `scope` lives in
+    fn same_scope(&self, defined: &Scope, named: &Scope) -> bool {
+        match (defined, named) {
+            (Scope::Workspace, Scope::Workspace) => true,
+            (Scope::Folder(a), Scope::Folder(b)) => a == b,
+            (Scope::DomainIn(_), Scope::DomainIn(_) | Scope::DomainOf(_)) => {
+                self.domain_folder(defined).is_some_and(|d| Some(d) == self.domain_folder(named))
+            }
+            _ => false,
+        }
+    }
+
+    /// where the name a symbol has is given: the definitions of its kind and its name in its scope, in the order of
+    /// their files and places. A `Name` is a guard's or a context variable's; an event is given where each state
+    /// handles it; a catalog key once per locale; a domain in each of its files, domain.yaml first, and an entity or an
+    /// action in each file of its domain that writes of it (SPEC.md §5, a domain split across files)
+    pub fn resolve(&self, symbol: &Symbol) -> Vec<Located<'_>> {
+        let kinds: &[Kind] = match symbol.kind {
+            Kind::Name | Kind::Guard | Kind::Variable => &[Kind::Guard, Kind::Variable],
+            k => std::slice::from_ref(match k {
+                Kind::Flow => &Kind::Flow,
+                Kind::Domain => &Kind::Domain,
+                Kind::State => &Kind::State,
+                Kind::Event => &Kind::Event,
+                Kind::Effect => &Kind::Effect,
+                Kind::Node => &Kind::Node,
+                Kind::CatalogKey => &Kind::CatalogKey,
+                Kind::Action => &Kind::Action,
+                Kind::Entity => &Kind::Entity,
+                Kind::Invariant => &Kind::Invariant,
+                Kind::Page => &Kind::Page,
+                Kind::Frame => &Kind::Frame,
+                Kind::Name | Kind::Guard | Kind::Variable => unreachable!("matched above"),
+            }),
+        };
+        let mut out: Vec<Located> = kinds
+            .iter()
+            .flat_map(|&k| self.definitions(k, &symbol.name))
+            .filter(|(_, s)| self.same_scope(&s.scope, &symbol.scope))
+            .collect();
+        let order = |(p, s): &Located| (nodepath::basename(p) != "domain.yaml", p.to_string(), s.bytes.start);
+        out.sort_by_key(order);
+        out
+    }
+}
