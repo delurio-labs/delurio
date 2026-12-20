@@ -8,7 +8,8 @@
 //!   colon is typed.
 //!
 //! Each key's time is what an editor waits for: T0's findings of the file, each placed on its range
-//! (`T0::diagnostics`), and on a flow.yaml its folder's load placed too.
+//! (`T0::diagnostics`), on a flow.yaml its folder's load placed too, and the file's symbols given to the index
+//! (`T0::symbols`, `Index::set`).
 //!
 //! cargo run --release -p delurio-lang --example k5 -- <file>... [--runs N] [--slow]
 //!
@@ -23,6 +24,7 @@
 use std::time::Instant;
 
 use delurio_lang::diag::{Age, Tier};
+use delurio_lang::index::Index;
 use delurio_lang::pos::{Encoding, Position, Range};
 use delurio_lang::t0::{Read, T0};
 use delurio_lang::workspace::{Change, Workspace};
@@ -71,9 +73,11 @@ fn keys(text: &str) -> Vec<String> {
 
 /// one key typed at `at` (an LSP position), and T0 run on the file and, for a flow.yaml, its folder, its findings
 /// placed on their ranges: the time T0 took
+#[allow(clippy::too_many_arguments)]
 fn key(
     ws: &mut Workspace,
     t0: &mut T0,
+    index: &mut Index,
     path: &str,
     dir: &str,
     flow: bool,
@@ -89,6 +93,7 @@ fn key(
     if flow && let Some(finding) = t0.load(&snap, dir).finding {
         t0.place(&snap, finding, Tier::T0, Age::of(&snap));
     }
+    index.set(path, t0.symbols(&snap, path));
     let wall = started.elapsed().as_micros();
     std::hint::black_box(placed);
     // the file was read just now: asking again reads nothing, and says how it was read
@@ -112,6 +117,7 @@ fn run(path: &str, kind: &str, times: &mut Times, slow: bool) {
     let mut ws = Workspace::on_disk(&dir);
     ws.open(path, text.as_str(), 0);
     let mut t0 = T0::new();
+    let mut index = Index::new();
     // the cold read, not counted with the keys
     let snap = ws.snapshot();
     let started = Instant::now();
@@ -119,6 +125,7 @@ fn run(path: &str, kind: &str, times: &mut Times, slow: bool) {
     if flow {
         t0.load(&snap, &dir);
     }
+    index.set(path, t0.symbols(&snap, path));
     let cold = started.elapsed().as_micros();
     // the line of a title in the middle of the file
     let lines: Vec<&str> = text.split('\n').collect();
@@ -137,7 +144,7 @@ fn run(path: &str, kind: &str, times: &mut Times, slow: bool) {
     };
     let mut so_far = String::new();
     for (n, k) in keys(&typed).into_iter().enumerate() {
-        let (micros, cpu, read) = key(&mut ws, &mut t0, path, &dir, flow, at, &k);
+        let (micros, cpu, read) = key(&mut ws, &mut t0, &mut index, path, &dir, flow, at, &k);
         so_far.push_str(&k);
         if slow && micros > 10_000 {
             let line = so_far.rsplit('\n').next().unwrap_or("");
