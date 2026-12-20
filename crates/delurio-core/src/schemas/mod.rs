@@ -537,8 +537,8 @@ fn simplify<'e, 'a>(errors: &'e [AjvError<'a>], v: &Validator) -> Vec<Failure<'e
     out
 }
 
-// the id of the graph a file belongs to, when the file does not say it: the flow, nav or ui graph beside it
-fn graph_id_beside(dir: &str) -> Option<String> {
+/// the id of the graph a file belongs to, when the file does not say it: the flow, nav or ui graph beside it
+pub fn graph_id_beside(dir: &str) -> Option<String> {
     for name in ["flow.yaml", "nav.yaml", "ui.yaml"] {
         let file = nodepath::join2(dir, name);
         if !sources::exists(&file) {
@@ -640,15 +640,30 @@ pub fn validate_file(file: &str) -> Vec<SchemaFinding> {
 /// Each place where `data`, the value of `doc`, does not follow the schema `v` compiles from `root`: the offset of the
 /// node at fault, the words for it, and the JSON pointer of what failed
 fn worded(doc: &Document, data: &Value, v: &Validator, root: &'static Value) -> Vec<(Option<usize>, String, String)> {
-    let errors = v.validate(data);
+    worded_errors(Some(doc), &v.validate(data), v, root, "")
+}
+
+/// Ajv's errors simplified and worded, each placed in `doc` at its instance path less `strip` (the path above the
+/// value `doc` holds, for a part of a file read alone); with no document, none is placed
+fn worded_errors(
+    doc: Option<&Document>,
+    errors: &[AjvError],
+    v: &Validator,
+    root: &'static Value,
+    strip: &str,
+) -> Vec<(Option<usize>, String, String)> {
     let mut out = Vec::new();
-    for f in simplify(&errors, v) {
+    for f in simplify(errors, v) {
         let e = f.e;
         let name = match e.params {
             Params::AdditionalProperty(k) | Params::UnevaluatedProperty(k) | Params::PropertyName(k) => Some(k),
             _ => None,
         };
-        let place = place(doc, &e.instance_path, name);
+        let placed_at = e.instance_path.strip_prefix(strip).unwrap_or(&e.instance_path);
+        let place = match doc {
+            Some(doc) => place(doc, placed_at, name),
+            None => Place { at: None, map: None, value: None },
+        };
         let path = steps(&e.instance_path).join(".");
         let mut said = format!("{}: {}", if path.is_empty() { "the file" } else { &path }, message(&f, root, v));
         let because = f
@@ -674,6 +689,66 @@ fn worded(doc: &Document, data: &Value, v: &Validator, root: &'static Value) -> 
         out.push((place.at.map(|n| n.range()[0]), said, pointer));
     }
     out
+}
+
+// A large file in parts (delurio-lang's T0, the desktop editor's plan §5.1): a file of 400 KB takes tens of
+// milliseconds to parse and validate whole, on every key. Where the schema checks an object's keys apart from their
+// values (`Validator::separable`), the file's failures are its frame's (its top-level keys, and the keys of a
+// top-level value read in parts) and each part's (a value under them), and a part's are the same whatever the
+// others are: an editor parses and validates again only the part that changed. `validate_file` stays the measure:
+// delurio-lang's tests hold the parts' failures to it on every graph file.
+
+/// whether `kind`'s schema checks a file's top-level keys apart from their values; with `key`, also whether it checks
+/// the keys of that key's value apart from theirs, so the value can be read in parts too
+pub fn splits(kind: SchemaKind, key: Option<&str>) -> bool {
+    let v = validator(kind);
+    if kind == SchemaKind::Catalog || !v.separable(v.root()) {
+        return false;
+    }
+    let Some(key) = key else { return true };
+    v.property_schemas(v.root(), key).is_some_and(|ids| ids.iter().all(|&id| v.separable(id)))
+}
+
+/// the JSON pointer of a path of keys
+fn pointer_of(path: &[&str]) -> String {
+    path.iter().map(|step| format!("/{}", escape(step))).collect()
+}
+
+/// One part's failures: the value at `path` (a top-level key, or a key of a top-level value that `splits`), as the
+/// whole file's validation finds them there, each worded as `validate_file` words it and placed in `doc`, the part's
+/// own text read alone, whose top-level map holds the path's last key. Each is the UTF-16 offset in that text, the
+/// words, and the JSON pointer of what failed.
+pub fn part_failures(
+    kind: SchemaKind,
+    path: &[&str],
+    value: &Value,
+    doc: &Document,
+) -> Vec<(Option<usize>, String, String)> {
+    // the value alone under its path: what the schema says of the keys above it is the frame's
+    let mut data = value.clone();
+    for step in path.iter().rev() {
+        let mut o = js::Object::new();
+        o.insert(*step, data);
+        data = Value::Object(o);
+    }
+    let v = validator(kind);
+    let base = pointer_of(path);
+    let errors: Vec<AjvError> = v.validate(&data).into_iter().filter(|e| within(&e.instance_path, &base)).collect();
+    worded_errors(Some(doc), &errors, v, root(kind), &pointer_of(&path[..path.len().saturating_sub(1)]))
+}
+
+/// The frame's failures: what the schema says of `data` with every value at a path `is_part` names left out (not
+/// validated: a part's own are `part_failures`), placed in `doc`, the whole text, when it is given. Without it,
+/// nothing is placed, and an editor learns only whether there are any (there seldom are).
+pub fn frame_failures(
+    kind: SchemaKind,
+    data: &Value,
+    is_part: &dyn Fn(&str) -> bool,
+    doc: Option<&Document>,
+) -> Vec<(Option<usize>, String, String)> {
+    let v = validator(kind);
+    let errors = v.validate_pruned(data, &|path| !is_part(path));
+    worded_errors(doc, &errors, v, root(kind), "")
 }
 
 static CONFIG_ROOT: LazyLock<Value> = LazyLock::new(|| {

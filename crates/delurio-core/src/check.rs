@@ -1259,9 +1259,9 @@ fn printed_level(r: &CheckResult) -> Level {
     }
 }
 
-// where a load error is (SPEC.md §10): the place the loader or the model gave it, at the keys it names or the line a
-// parser gave, in the file it names; else the line a YAML parser gave; else the start of the graph's own file
-fn load_place(dir: &str, file: &str, err: &Error) -> (String, At) {
+/// where a load error is (SPEC.md §10): the place the loader or the model gave it, at the keys it names or the line a
+/// parser gave, in the file it names; else the line a YAML parser gave; else the start of the graph's own file
+pub fn load_place(dir: &str, file: &str, err: &Error) -> (String, At) {
     let place = err.place.as_ref();
     let at = place.map_or_else(|| file.to_string(), |p| join2(dir, &p.file));
     if let Some(p) = place

@@ -1,0 +1,565 @@
+//! T0, the tier that runs on every key (the desktop editor's plan, §5.1): what a file says of itself, as `delurio
+//! check` says it. For each graph file, its `schema` findings (the YAML and the file's kind's schema); for a flow's
+//! folder, the `load` finding its flow.yaml, ui.yaml and catalog give (a state that is not there, a ui node naming an
+//! unknown state, …) or its `format-newer`. Each is a finding the whole check gives too, at the same place, in the
+//! same words: T0 tells less than T1 and T2, never other.
+//!
+//! It runs in a background task on a `Snapshot`, and keeps what it found between runs (`T0` is `Send`): a file whose
+//! text did not change is not read again, and a file that did is read again only where it changed. A large file
+//! is read in parts: its top-level keys, and the keys of a top-level value that is a block map (domain.yaml's
+//! `actions`, a flow's `states`, a ui's `nodes`), each part parsed and validated alone and kept by its text. That is
+//! exact only where the file's kind's schema checks a map's keys apart from their values
+//! (`delurio_core::schemas::splits`) and where the parts read alone read as the whole does; T0 reads the whole file
+//! wherever it cannot tell so: a part that is not YAML, two parts with one key, a document marker, and the rare
+//! finding about the keys themselves (which is kept, by the keys, until they change).
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+use delurio_core::check::{CheckResult, Level, load_place};
+use delurio_core::error::At;
+use delurio_core::graph;
+use delurio_core::js::{Object, Value};
+use delurio_core::nodepath;
+use delurio_core::schemas::{self, FORMAT, SchemaKind};
+use delurio_core::yaml;
+
+use crate::workspace::{Snapshot, key};
+
+/// how T0 read a file this time
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// its text was the one read before: nothing was read
+    Unchanged,
+    /// in parts: `parsed` of them read again, the others' kept
+    Parts { parsed: usize, of: usize },
+    /// whole, and why
+    Whole(&'static str),
+    /// not a graph file: no schema covers it
+    NotGraph,
+}
+
+/// T0's findings of one file
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// absolute and normal
+    pub path: String,
+    /// its `schema` findings, in the order of their places
+    pub schema: Vec<CheckResult>,
+    pub read: Read,
+}
+
+/// T0's finding of a flow's folder: its `load` or its `format-newer`, if any, which may be placed in any of its files
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Loaded {
+    /// the folder, absolute and normal
+    pub dir: String,
+    pub finding: Option<CheckResult>,
+}
+
+/// one part of a file read alone: its path of keys (one or two), its value, and its findings with their lines counted
+/// from the part's first
+struct Part {
+    text: Arc<str>,
+    parent: Option<String>,
+    key: String,
+    value: Value,
+    failures: Vec<(usize, usize, String, String)>,
+}
+
+/// a finding about the keys (the frame), kept with the part it is placed in: its path, and its line from the part's
+/// first, so that it moves with the part
+struct Anchored {
+    part: (Option<String>, String),
+    line: usize,
+    column: usize,
+    said: String,
+    pointer: String,
+}
+
+/// what T0 keeps of a file between runs
+#[derive(Default)]
+struct Known {
+    text: Option<Arc<str>>,
+    found: Option<Found>,
+    parts: HashMap<u64, Part>,
+    /// the keys' stub and their findings, placed
+    frame: Option<(Value, Vec<Anchored>)>,
+    /// the file's value, once read (for its folder's load)
+    value: Option<Arc<Value>>,
+}
+
+/// T0's state: what it found, by file
+#[derive(Default)]
+pub struct T0 {
+    files: HashMap<String, Known>,
+}
+
+impl T0 {
+    pub fn new() -> T0 {
+        T0::default()
+    }
+
+    /// what T0 kept of a file, dropped (it was closed and saved, or deleted)
+    pub fn forget(&mut self, path: &str) {
+        self.files.remove(&key(path));
+    }
+
+    /// the file's T0 findings, in the snapshot; read again only where its text changed since the last run
+    pub fn file(&mut self, snap: &Snapshot, path: &str) -> Found {
+        let path = key(path);
+        let text = snap.text(&path);
+        let known = self.files.entry(path.clone()).or_default();
+        if let (Some(t), Some(k), Some(found)) = (&text, &known.text, &known.found)
+            && (Arc::ptr_eq(t, k) || t == k)
+        {
+            return Found { read: Read::Unchanged, ..found.clone() };
+        }
+        let found = snap.reading(|| check_file(&path, text.as_deref(), known));
+        known.text = text;
+        known.found = Some(found.clone());
+        found
+    }
+
+    /// the folder's T0 load: flow.yaml, ui.yaml and the catalog read as `delurio check` loads them, from the values T0
+    /// holds of the files it read, and the files it has not read parsed once
+    pub fn load(&mut self, snap: &Snapshot, dir: &str) -> Loaded {
+        let dir = key(dir);
+        let flow = nodepath::join2(&dir, "flow.yaml");
+        let ui = nodepath::join2(&dir, "ui.yaml");
+        let mut lent: Vec<(Arc<str>, Value)> = Vec::new();
+        let mut flow_value: Option<Value> = None;
+        for file in [&flow, &ui] {
+            let Some(text) = snap.text(file) else { continue };
+            let same =
+                self.files.get(file).and_then(|k| k.text.as_ref()).is_some_and(|k| Arc::ptr_eq(k, &text) || *k == text);
+            let in_parts = if same { value_of_parts(self, file) } else { None };
+            let known = self.files.entry(file.clone()).or_default();
+            if !same {
+                // the value is of this text; its findings are not read yet
+                known.text = Some(text.clone());
+                known.found = None;
+                known.value = None;
+            }
+            let value = match (in_parts, &known.value) {
+                (Some(v), _) => Some(v),
+                (None, Some(v)) => Some(Value::clone(v)),
+                (None, None) => {
+                    let read = snap.reading(|| yaml::read_yaml(&text)).ok();
+                    known.value = read.clone().map(Arc::new);
+                    read
+                }
+            };
+            if let Some(v) = value {
+                if *file == flow {
+                    flow_value = Some(v.clone());
+                }
+                lent.push((text, v));
+            }
+        }
+        let newer = flow_value.as_ref().and_then(|v| v.get_str("schema")).filter(|s| *s != FORMAT).map(String::from);
+        let finding = if let Some(newer) = newer {
+            let message = format!("written in {newer}; this checker reads {FORMAT}: pin a version that reads it");
+            let text = snap.text(&flow).unwrap_or_default();
+            let at = text
+                .split('\n')
+                .enumerate()
+                .find_map(|(i, l)| {
+                    l.find("schema:").map(|c| At { line: i + 1, column: l[..c].encode_utf16().count() + 1 })
+                })
+                .unwrap_or(At { line: 1, column: 1 });
+            Some(result("format-newer", &flow, at, message, &dir, "schema"))
+        } else if snap.text(&flow).is_none() {
+            None
+        } else {
+            snap.reading(|| {
+                yaml::knowing(lent, || match graph::load(&dir) {
+                    Ok(_) => None,
+                    Err(err) => {
+                        let (file, at) = load_place(&dir, &flow, &err);
+                        Some(result("load", &file, at, err.first_line().to_string(), &dir, "load"))
+                    }
+                })
+            })
+        };
+        Loaded { dir, finding }
+    }
+}
+
+fn result(rule: &str, file: &str, at: At, message: String, graph: &str, element: &str) -> CheckResult {
+    CheckResult {
+        rule: rule.to_string(),
+        level: Level::Error,
+        file: file.to_string(),
+        line: at.line,
+        column: at.column,
+        message,
+        graph: graph.to_string(),
+        element: element.to_string(),
+        notes: Vec::new(),
+        baseline_state: None,
+    }
+}
+
+/// the file read again, inside the snapshot's `reading`
+fn check_file(path: &str, text: Option<&str>, known: &mut Known) -> Found {
+    let done = |schema: Vec<CheckResult>, read: Read| Found { path: path.to_string(), schema, read };
+    let Some(kind) = schemas::schema_kind_of(path) else {
+        known.parts.clear();
+        known.value = None;
+        return done(Vec::new(), Read::NotGraph);
+    };
+    let Some(text) = text else {
+        known.parts.clear();
+        known.value = None;
+        return done(Vec::new(), Read::Whole("not readable"));
+    };
+    match in_parts(path, kind, text, known) {
+        Ok((schema, read)) => done(schema, read),
+        Err(why) => {
+            known.parts.clear();
+            known.frame = None;
+            known.value = None;
+            let mut found: Vec<CheckResult> =
+                schemas::validate_file(path).into_iter().map(|f| schema_result(path, f)).collect();
+            found.sort_by(|a, b| (a.line, a.column).cmp(&(b.line, b.column)));
+            done(found, Read::Whole(why))
+        }
+    }
+}
+
+/// a schema finding as `delurio check` reports it
+fn schema_result(path: &str, f: schemas::SchemaFinding) -> CheckResult {
+    let graph = f.graph.unwrap_or_else(|| path.to_string());
+    result("schema", path, At { line: f.line, column: f.column }, f.message, &graph, &f.element)
+}
+
+/// a part of the text, before it is read: its text, its first line, the key above it
+struct Piece<'t> {
+    text: &'t str,
+    line: usize,
+    parent: Option<&'t str>,
+    /// a split value's first lines (`actions:` and the comments before its first key)
+    header: bool,
+}
+
+/// the lines of a text, each with its first line number and its text with its `\n`
+fn lines(text: &str) -> impl Iterator<Item = (usize, usize, &str)> {
+    let mut start = 0;
+    let mut n = 0;
+    std::iter::from_fn(move || {
+        if start >= text.len() {
+            return None;
+        }
+        let end = text[start..].find('\n').map_or(text.len(), |i| start + i + 1);
+        n += 1;
+        let line = (n, start, &text[start..end]);
+        start = end;
+        Some(line)
+    })
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// a line with nothing to read: blank, or a comment
+fn idle(line: &str) -> bool {
+    let t = line.trim_start_matches([' ', '\t']).trim_end_matches(['\n', '\r']);
+    t.is_empty() || t.starts_with('#')
+}
+
+/// a key with no value on its line, `actions:` or `actions: # …`: its key
+fn bare_key(line: &str) -> Option<&str> {
+    let t = line.trim_end_matches(['\n', '\r']);
+    let (k, rest) = t.split_once(':')?;
+    let rest = rest.trim_start_matches(' ');
+    let plain = !k.is_empty()
+        && !k.contains([' ', '"', '\'', '{', '[', '#', '&', '*', '!', '|', '>', '?', '%', '@', '`', ','])
+        && !k.starts_with('-');
+    (plain && (rest.is_empty() || (rest.starts_with('#') && t[k.len() + 1..].starts_with(' ')))).then_some(k)
+}
+
+/// the text cut into parts, or why not
+fn pieces<'t>(kind: SchemaKind, text: &'t str) -> Result<Vec<Piece<'t>>, &'static str> {
+    // the top-level keys: each line that starts with neither a space, a tab, a comment nor a line break
+    let mut tops: Vec<(usize, usize)> = Vec::new(); // (line, byte)
+    for (n, at, line) in lines(text) {
+        let b = line.as_bytes()[0];
+        if line.starts_with("---") || line.starts_with("...") || b == b'%' {
+            return Err("a document marker or directive");
+        }
+        if !matches!(b, b' ' | b'\t' | b'#' | b'\r' | b'\n') {
+            tops.push((n, at));
+        } else if tops.is_empty() && !idle(line) {
+            return Err("text before the first top-level key");
+        }
+    }
+    if tops.is_empty() {
+        return Err("no top-level key");
+    }
+    let mut out = Vec::new();
+    // the comments before the first key go with it
+    let mut starts: Vec<(usize, usize)> = tops.clone();
+    starts[0] = (1, 0);
+    for (i, &(line, at)) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(text.len(), |&(_, e)| e);
+        let whole = &text[at..end];
+        let key_at = tops[i].1 - at;
+        match split_value(kind, whole, key_at) {
+            Some(children) => {
+                let first = children.first().map_or(whole.len(), |&(_, b)| b);
+                out.push(Piece { text: &whole[..first], line, parent: None, header: true });
+                let parent =
+                    bare_key(whole[key_at..].split_inclusive('\n').next().unwrap_or_default()).unwrap_or_default();
+                for (j, &(l, b)) in children.iter().enumerate() {
+                    let e = children.get(j + 1).map_or(whole.len(), |&(_, e)| e);
+                    out.push(Piece { text: &whole[b..e], line: line + l, parent: Some(parent), header: false });
+                }
+            }
+            None => out.push(Piece { text: whole, line, parent: None, header: false }),
+        }
+    }
+    Ok(out)
+}
+
+/// a top-level key's text, read in parts when its value is a block map its kind's schema `splits` at: the line (from
+/// the part's first, 0-based) and byte offset of each of its keys
+fn split_value(kind: SchemaKind, whole: &str, key_at: usize) -> Option<Vec<(usize, usize)>> {
+    let head = whole[key_at..].split_inclusive('\n').next()?;
+    let key = bare_key(head)?;
+    if !schemas::splits(kind, Some(key)) {
+        return None;
+    }
+    let mut width = None;
+    let mut children = Vec::new();
+    let skip = whole[..key_at].matches('\n').count() + 1;
+    for (n, at, line) in lines(whole).skip(skip) {
+        if idle(line) {
+            continue;
+        }
+        let i = indent(line);
+        let w = *width.get_or_insert(i);
+        if i == 0 || i < w || line.as_bytes()[i..].first().is_some_and(|b| *b == b'\t') {
+            return None;
+        }
+        if i == w {
+            if line[i..].starts_with('-') || line[i..].starts_with("? ") {
+                return None;
+            }
+            children.push((n - 1, at));
+        }
+    }
+    (children.len() > 1).then_some(children)
+}
+
+fn hash_of(parent: Option<&str>, text: &str) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    parent.hash(&mut h);
+    text.hash(&mut h);
+    h.finish()
+}
+
+/// one part read alone: its one key and value, and its failures; why not, when it does not read as one key
+fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part, &'static str> {
+    if yaml::unsupported(piece.text).is_some() {
+        return Err("a part holds what delurio does not read");
+    }
+    let parsed = yaml::parse_document(piece.text);
+    if !parsed.doc.errors.is_empty() {
+        return Err("a part is not YAML");
+    }
+    let Value::Object(map) = parsed.doc.to_js() else { return Err("a part is not one key") };
+    if map.len() != 1 {
+        return Err("a part is not one key");
+    }
+    let Some((key, value)) = map.into_iter().next() else { return Err("a part is not one key") };
+    if piece.header && !value.is_null() {
+        return Err("a split value's first line holds a value");
+    }
+    let failures = if piece.header {
+        Vec::new()
+    } else {
+        let mut path: Vec<&str> = parts_of.to_vec();
+        path.push(&key);
+        schemas::part_failures(kind, &path, &value, &parsed.doc)
+            .into_iter()
+            .map(|(offset, said, pointer)| {
+                let at = parsed.line_pos(offset.unwrap_or(0));
+                (at.line.max(1) - 1, at.column, said, pointer)
+            })
+            .collect()
+    };
+    Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures })
+}
+
+/// the file's schema findings from its parts, each read again only when its text changed
+fn in_parts(
+    path: &str,
+    kind: SchemaKind,
+    text: &str,
+    known: &mut Known,
+) -> Result<(Vec<CheckResult>, Read), &'static str> {
+    if !schemas::splits(kind, None) {
+        return Err("its kind's schema does not check its keys apart");
+    }
+    let pieces = pieces(kind, text)?;
+    let mut kept: HashMap<u64, Part> = HashMap::with_capacity(pieces.len());
+    // each part's hash, first line, and whether it opens a value read in parts
+    let mut order: Vec<(u64, usize, bool)> = Vec::with_capacity(pieces.len());
+    let mut parsed = 0;
+    for piece in &pieces {
+        let h = hash_of(piece.parent, piece.text);
+        if kept.contains_key(&h) {
+            return Err("two parts with one text");
+        }
+        let part = match known.parts.remove(&h) {
+            Some(p) if *p.text == *piece.text && p.parent.as_deref() == piece.parent => p,
+            _ => {
+                parsed += 1;
+                let parents: Vec<&str> = piece.parent.into_iter().collect();
+                read_part(kind, piece, &parents)?
+            }
+        };
+        kept.insert(h, part);
+        order.push((h, piece.line, piece.header));
+    }
+    // the frame: the top-level keys, and the keys of the values read in parts, each value left out
+    let mut stub = Object::new();
+    let mut is_part: Vec<String> = Vec::new();
+    let mut current: Option<(String, Object)> = None;
+    let mut seen_top: Vec<&str> = Vec::new();
+    for (h, _, header) in &order {
+        let p = &kept[h];
+        match &p.parent {
+            None => {
+                if let Some((k, o)) = current.take() {
+                    stub.insert(k, Value::Object(o));
+                }
+                if seen_top.contains(&p.key.as_str()) {
+                    return Err("a top-level key given twice");
+                }
+                seen_top.push(&p.key);
+                // a header's key opens a value read in parts; another key is a part
+                if *header {
+                    current = Some((p.key.clone(), Object::new()));
+                } else {
+                    stub.insert(p.key.clone(), Value::Null);
+                    is_part.push(pointer(&[&p.key]));
+                }
+            }
+            Some(parent) => {
+                let Some((k, o)) = current.as_mut().filter(|(k, _)| k == parent) else {
+                    return Err("a part outside its value");
+                };
+                if o.contains_key(&p.key) {
+                    return Err("a key given twice");
+                }
+                o.insert(p.key.clone(), Value::Null);
+                is_part.push(pointer(&[k, &p.key]));
+            }
+        }
+    }
+    if let Some((k, o)) = current.take() {
+        stub.insert(k, Value::Object(o));
+    }
+    let stub = Value::Object(stub);
+    // a file written for another format is left to the format check
+    let top = |k: &str| order.iter().map(|(h, _, _)| &kept[h]).find(|p| p.parent.is_none() && p.key == k);
+    if top("schema").and_then(|p| p.value.as_str()).is_some_and(|s| s != FORMAT) {
+        known.parts = kept;
+        return Ok((Vec::new(), Read::Parts { parsed, of: order.len() }));
+    }
+    let part_line = |part: &(Option<String>, String)| {
+        order.iter().find(|(h, _, _)| kept[h].parent == part.0 && kept[h].key == part.1).map(|&(_, line, _)| line)
+    };
+    let is_part_fn = |p: &str| is_part.iter().any(|x| x == p);
+    let mut frame: Vec<(usize, usize, String, String)> = Vec::new();
+    if !schemas::frame_failures(kind, &stub, &is_part_fn, None).is_empty() {
+        let same = known.frame.as_ref().is_some_and(|(s, _)| *s == stub);
+        if !same {
+            // placed in the whole text, then kept by the part each is in, until the keys change
+            let whole = yaml::parse_document(text);
+            let mut anchored = Vec::new();
+            for (offset, said, pointer) in schemas::frame_failures(kind, &stub, &is_part_fn, Some(&whole.doc)) {
+                let at = whole.line_pos(offset.unwrap_or(0));
+                let line = at.line.max(1);
+                let Some(&(h, first, _)) = order.iter().rev().find(|(_, first, _)| *first <= line) else {
+                    return Err("a finding about the keys outside every part");
+                };
+                let p = &kept[&h];
+                let part = (p.parent.clone(), p.key.clone());
+                anchored.push(Anchored { part, line: line - first, column: at.column, said, pointer });
+            }
+            known.frame = Some((stub.clone(), anchored));
+        }
+        for a in known.frame.as_ref().map_or(&[][..], |(_, a)| a.as_slice()) {
+            let Some(first) = part_line(&a.part) else { return Err("a finding about the keys outside every part") };
+            frame.push((first + a.line, a.column, a.said.clone(), a.pointer.clone()));
+        }
+    } else {
+        known.frame = None;
+    }
+    let mut failures = frame;
+    for (h, first, _) in &order {
+        for (line, column, said, pointer) in &kept[h].failures {
+            failures.push((first + line, *column, said.clone(), pointer.clone()));
+        }
+    }
+    let read = Read::Parts { parsed, of: order.len() };
+    let mut out: Vec<CheckResult> = Vec::new();
+    if !failures.is_empty() {
+        let own_file = nodepath::basename(path);
+        let graph = top("id")
+            .and_then(|p| p.value.as_str().map(String::from))
+            .or_else(|| schemas::graph_id_beside(&nodepath::dirname(path)))
+            .unwrap_or_else(|| path.to_string());
+        for (line, column, said, pointer) in failures {
+            if out.iter().any(|r| r.line == line && r.column == column && r.message == said) {
+                continue;
+            }
+            let at = At { line, column };
+            out.push(result("schema", path, at, said, &graph, &format!("{own_file}#{pointer}")));
+        }
+        out.sort_by(|a, b| (a.line, a.column).cmp(&(b.line, b.column)));
+    }
+    known.parts = kept;
+    known.value = None;
+    Ok((out, read))
+}
+
+/// the JSON pointer of a path of keys, as Ajv writes an instance path
+fn pointer(path: &[&str]) -> String {
+    path.iter().map(|s| format!("/{}", s.replace('~', "~0").replace('/', "~1"))).collect()
+}
+
+/// the file's value from its parts, for its folder's load: None when it was not read in parts this time
+pub fn value_of_parts(t0: &T0, path: &str) -> Option<Value> {
+    let known = t0.files.get(&key(path))?;
+    let text = known.text.as_deref()?;
+    let kind = schemas::schema_kind_of(path)?;
+    let pieces = pieces(kind, text).ok()?;
+    let mut root = Object::new();
+    let mut current: Option<(String, Object)> = None;
+    for piece in &pieces {
+        let part = known.parts.get(&hash_of(piece.parent, piece.text))?;
+        match &part.parent {
+            None => {
+                if let Some((k, o)) = current.take() {
+                    root.insert(k, Value::Object(o));
+                }
+                if piece.header {
+                    current = Some((part.key.clone(), Object::new()));
+                } else {
+                    root.insert(part.key.clone(), part.value.clone());
+                }
+            }
+            Some(_) => current.as_mut()?.1.insert(part.key.clone(), part.value.clone()),
+        }
+    }
+    if let Some((k, o)) = current.take() {
+        root.insert(k, Value::Object(o));
+    }
+    Some(Value::Object(root))
+}
