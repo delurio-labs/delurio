@@ -15,3 +15,7 @@ serde_json = "1.0.154"
 # the child's limits (setrlimit, kill): Linux's, as the plan's §4.1 has them
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+
+[dev-dependencies]
+# tests/sarif.rs places the findings read back as an editor does
+delurio-lang = { path = "../delurio-lang" }

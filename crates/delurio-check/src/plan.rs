@@ -133,6 +133,11 @@ enum What {
 }
 
 impl Reads {
+    /// the folder, absolute
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
     /// whether the check reads every file under the folder
     pub fn everything(&self) -> bool {
         self.what == What::Everything
@@ -210,12 +215,12 @@ impl Sources for Only {
 }
 
 /// `path` is `dir` or lies inside it (both absolute and normal)
-fn is_in(path: &str, dir: &str) -> bool {
+pub(crate) fn is_in(path: &str, dir: &str) -> bool {
     path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// every file under `dir`, read through the thread's sources, but in the folders the check does not look into
-fn files_under(dir: &str, out: &mut Vec<String>) {
+pub(crate) fn files_under(dir: &str, out: &mut Vec<String>) {
     let mut names = sources::names(dir).unwrap_or_default();
     names.sort();
     for name in names {
