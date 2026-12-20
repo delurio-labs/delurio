@@ -11,6 +11,7 @@
 //! - `index`: the symbol index, every id a graph gives or names, read with T0.
 //! - `find`: where a name is given, and every place that names it, across the workspace's files.
 //! - `hover`: what a name is, read where it is given.
+//! - `outline`: a file's names, each inside the one it is written in.
 
 // delurio-core's error, which carries its place, is returned as it is there, not boxed
 #![allow(clippy::result_large_err)]
@@ -19,6 +20,7 @@ pub mod diag;
 pub mod find;
 pub mod hover;
 pub mod index;
+pub mod outline;
 pub mod pos;
 pub mod t0;
 pub mod workspace;
@@ -27,6 +29,7 @@ pub use diag::{Age, Diagnostic, Tier, Tokens};
 pub use find::Location;
 pub use hover::Hover;
 pub use index::{Index, Kind, Role, Scope, Symbol};
+pub use outline::Outline;
 pub use pos::{Encoding, LineIndex, Place, Position, Range};
 pub use t0::T0;
 pub use workspace::{Change, Document, Snapshot, Workspace};
