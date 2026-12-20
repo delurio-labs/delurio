@@ -29,6 +29,7 @@ use delurio_core::schemas::{self, FORMAT, SchemaKind};
 use delurio_core::yaml;
 
 use crate::diag::{Age, Diagnostic, Tier, Tokens};
+use crate::index::{self, FileKind, Symbol};
 use crate::pos::{LineIndex, Place};
 use crate::workspace::{Snapshot, key};
 
@@ -72,6 +73,8 @@ struct Part {
     value: Value,
     failures: Vec<(usize, usize, String, String)>,
     tokens: Tokens,
+    /// the ids it gives and names (`index`), their bytes from the part's first
+    symbols: Arc<[Symbol]>,
 }
 
 /// a finding about the keys (the frame), kept with the part it is placed in: its path, and its line from the part's
@@ -103,6 +106,8 @@ struct Known {
     /// a text's tokens, when it was not read in parts: read whole with findings, or parsed once to place a finding
     /// in it (none of a text with a part that is no YAML: its findings are placed by the word)
     tokens: Option<(Arc<str>, Arc<Tokens>)>,
+    /// a text's symbols, when it was not read in parts
+    symbols: Option<(Arc<str>, Arc<[Symbol]>)>,
 }
 
 /// what `read_yaml` says of a text T0 found no YAML in one part: the part's first byte, and the refusal or the first
@@ -305,6 +310,29 @@ impl T0 {
         found.schema.into_iter().map(|f| self.place(snap, f, Tier::T0, age)).collect()
     }
 
+    /// the ids the file gives and names in the snapshot (`index`), read with its findings (`file`): from the parts T0
+    /// holds of it, each read again only when it changed; of a text with a part that is no YAML, every other part's;
+    /// of a file read whole, the whole text's. Their bytes are in the snapshot's text
+    pub fn symbols(&mut self, snap: &Snapshot, path: &str) -> Vec<Symbol> {
+        let path = key(path);
+        self.file(snap, &path);
+        let Some(known) = self.files.get(&path) else { return Vec::new() };
+        if !known.layout.is_empty() {
+            let mut out = Vec::new();
+            for &(start, h) in &known.layout {
+                if let Some(part) = known.parts.get(&h) {
+                    out.extend(
+                        part.symbols
+                            .iter()
+                            .map(|s| Symbol { bytes: s.bytes.start + start..s.bytes.end + start, ..s.clone() }),
+                    );
+                }
+            }
+            return out;
+        }
+        known.symbols.as_ref().map_or_else(Vec::new, |(_, s)| s.to_vec())
+    }
+
     /// a finding placed on its range in its file's text in the snapshot, the one its check read: its end from the
     /// tokens of the part it is in when T0 holds the text in parts, else from the text's tokens, read once and kept
     /// with the text
@@ -396,9 +424,15 @@ fn check_file(path: &str, text: Option<&Arc<str>>, known: &mut Known, beside: &B
     known.in_parts = false;
     known.layout.clear();
     known.tokens = None;
+    known.symbols = None;
     let Some(kind) = schemas::schema_kind_of(path) else {
         known.parts.clear();
         known.value = None;
+        // a tutorial has no schema of its own, and names a flow's states, events and nodes
+        if let (Some(text), Some(fk)) = (text, FileKind::of(path, None)) {
+            let parsed = yaml::parse_document(text);
+            known.symbols = Some((text.clone(), index::symbols_of(path, fk, &[], &parsed.doc, text).into()));
+        }
         return done(Vec::new(), Read::NotGraph);
     };
     let Some(text) = text else {
@@ -417,8 +451,8 @@ fn check_file(path: &str, text: Option<&Arc<str>>, known: &mut Known, beside: &B
                 known.tokens = Some((text.clone(), Arc::default()));
             } else {
                 known.parts = kept;
-                known.layout = layout;
             }
+            known.layout = layout;
             known.in_parts = !keep_old;
             known.value = None;
             done(schema, read)
@@ -428,13 +462,18 @@ fn check_file(path: &str, text: Option<&Arc<str>>, known: &mut Known, beside: &B
             known.frame = None;
             known.value = None;
             // the text parsed once, for its findings and the tokens that place them
-            let (mut found, tokens) = yaml::parsing_once(|| {
+            let (mut found, tokens, symbols) = yaml::parsing_once(|| {
                 let found: Vec<CheckResult> =
                     schemas::validate_file(path).into_iter().map(|f| schema_result(path, f)).collect();
                 let tokens = (!found.is_empty()).then(|| Tokens::of(text));
-                (found, tokens)
+                let symbols = FileKind::of(path, Some(kind)).map(|fk| {
+                    let parsed = yaml::parse_document(text);
+                    index::symbols_of(path, fk, &[], &parsed.doc, text)
+                });
+                (found, tokens, symbols)
             });
             known.tokens = tokens.map(|t| (text.clone(), Arc::new(t)));
+            known.symbols = symbols.map(|s| (text.clone(), s.into()));
             found.sort_by_key(|f| (f.line, f.column));
             done(found, Read::Whole(why))
         }
@@ -710,7 +749,7 @@ fn no_yaml(
 }
 
 /// one part read alone: its one key and value, and its failures; why not, when it does not read as one key
-fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part, Bad> {
+fn read_part(path: &str, kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part, Bad> {
     let parsed = yaml::parse_document(piece.text);
     if !parsed.doc.errors.is_empty() || yaml::unsupported(piece.text).is_some() {
         return Err(Bad::NoYaml);
@@ -737,7 +776,11 @@ fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part,
             .collect()
     };
     let tokens = Tokens::of_document(piece.text, &parsed.doc);
-    Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures, tokens })
+    let symbols = match FileKind::of(path, Some(kind)) {
+        Some(fk) => index::symbols_of(path, fk, parts_of, &parsed.doc, piece.text).into(),
+        None => Arc::default(),
+    };
+    Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures, tokens, symbols })
 }
 
 /// where each part starts in the text, in bytes, and its hash
@@ -777,7 +820,7 @@ fn in_parts(
                 }
                 parsed += 1;
                 let parents: Vec<&str> = piece.parent.into_iter().collect();
-                match read_part(kind, piece, &parents) {
+                match read_part(path, kind, piece, &parents) {
                     Ok(part) => {
                         read_again.push((part.parent.clone(), part.key.clone()));
                         part
@@ -806,7 +849,7 @@ fn in_parts(
                         let at = At { line: piece.line + line, column };
                         let found = result("schema", path, at, said, &graph, &format!("{own_file}#"));
                         known.broken = broken;
-                        return Ok((vec![found], Read::Parts { parsed, of: pieces.len() }, true, Layout::new()));
+                        return Ok((vec![found], Read::Parts { parsed, of: pieces.len() }, true, layout));
                     }
                 }
             }
