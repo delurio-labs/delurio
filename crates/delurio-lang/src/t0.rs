@@ -518,15 +518,15 @@ fn schema_result(path: &str, f: schemas::SchemaFinding) -> CheckResult {
 }
 
 /// where a slice of a text starts in it, in bytes
-fn offset_in(text: &str, slice: &str) -> usize {
+pub(crate) fn offset_in(text: &str, slice: &str) -> usize {
     slice.as_ptr() as usize - text.as_ptr() as usize
 }
 
 /// a part of the text, before it is read: its text, its first line, the key above it
-struct Piece<'t> {
-    text: &'t str,
+pub(crate) struct Piece<'t> {
+    pub(crate) text: &'t str,
     line: usize,
-    parent: Option<&'t str>,
+    pub(crate) parent: Option<&'t str>,
     /// a split value's first lines (`actions:` and the comments before its first key)
     header: bool,
 }
@@ -569,7 +569,7 @@ fn bare_key(line: &str) -> Option<&str> {
 }
 
 /// the text cut into parts, or why not
-fn pieces<'t>(kind: SchemaKind, text: &'t str) -> Result<Vec<Piece<'t>>, &'static str> {
+pub(crate) fn pieces<'t>(kind: SchemaKind, text: &'t str) -> Result<Vec<Piece<'t>>, &'static str> {
     // the top-level keys: each line that starts with neither a space, a tab, a comment nor a line break
     let mut tops: Vec<(usize, usize)> = Vec::new(); // (line, byte)
     for (n, at, line) in lines(text) {
