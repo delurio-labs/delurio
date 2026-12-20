@@ -1566,6 +1566,21 @@ pub(crate) fn in_check_order(results: &mut [CheckResult]) {
     });
 }
 
+/// each finding marked by the baseline file's prints (`--baseline`): unchanged where the file holds its print, else new
+pub fn mark_baseline(report: &mut Report, baseline: &str) -> std::result::Result<(), String> {
+    let prints = baseline_prints(baseline)?;
+    for r in &mut report.results {
+        r.baseline_state =
+            Some(if prints.contains(&fingerprint(r)) { BaselineState::Unchanged } else { BaselineState::New });
+    }
+    Ok(())
+}
+
+/// what `delurio check --format sarif` prints for a report
+pub fn sarif_text(report: &Report, strict: bool) -> String {
+    format!("{}\n", js::stringify_pretty(&sarif(&report.results, report.exit_code(strict), &report.said), 2))
+}
+
 pub fn check_main(args: &[String]) -> i32 {
     parsing_once(|| check_run(args))
 }
@@ -1745,25 +1760,17 @@ fn check_run(args: &[String]) -> i32 {
     let dirs: Vec<String> = dirs.into_iter().cloned().collect();
     let mut report = check_folders(&dirs, app);
 
-    if let Some(baseline) = baseline {
-        let prints = match baseline_prints(baseline) {
-            Ok(p) => p,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return 1;
-            }
-        };
-        for r in &mut report.results {
-            r.baseline_state =
-                Some(if prints.contains(&fingerprint(r)) { BaselineState::Unchanged } else { BaselineState::New });
-        }
+    if let Some(baseline) = baseline
+        && let Err(message) = mark_baseline(&mut report, baseline)
+    {
+        eprintln!("error: {message}");
+        return 1;
     }
     let exit_code = report.exit_code(strict);
     let results = &report.results;
-    let said = &report.said;
 
     if format == "sarif" {
-        let text = format!("{}\n", js::stringify_pretty(&sarif(results, exit_code, said), 2));
+        let text = sarif_text(&report, strict);
         match output {
             None => {
                 let mut stdout = std::io::stdout().lock();
@@ -1818,7 +1825,7 @@ fn check_run(args: &[String]) -> i32 {
             let new = if new_notes > 0 { format!(" ({new_notes} new)") } else { String::new() };
             format!(", {}{new}", count(notes.len(), "missing changes note"))
         };
-        for s in said {
+        for s in &report.said {
             eprintln!("delurio check: note: {s}");
         }
         eprintln!(

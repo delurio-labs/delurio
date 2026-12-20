@@ -1,0 +1,17 @@
+[package]
+name = "delurio-check"
+description = "The whole check of delurio-graph/0 in a child process, as an editor runs it while a folder is edited: a unit's (T1) and the folder's (T2), through the editor's unsaved buffers, each held to its memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+delurio-core = { path = "../delurio-core" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+# the child's limits (setrlimit, kill): Linux's, as the plan's §4.1 has them
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

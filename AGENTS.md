@@ -12,6 +12,9 @@ format; [README.md](README.md) is what the commands do.
 - `crates/delurio`: the `delurio` binary. `crates/delurio-node`: the npm package's addon.
 - `crates/delurio-lang` (new with the desktop editor): the language engine behind `delurio lsp`; it does no I/O of its
   own and reads what it is given through `sources`.
+- `crates/delurio-check` (new with the desktop editor): the whole check while an editor edits a folder, each in a child
+  process: a unit's (T1) and the folder's (T2), given the editor's buffers that check reads, held to its memory
+  (RLIMIT_DATA, `oom_score_adj`) and coalesced. The child is the binary's hidden `delurio __check`.
 - `desktop/` (to come): the desktop editor, a Cargo workspace of its own (below).
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
