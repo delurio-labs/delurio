@@ -167,6 +167,26 @@ fn refusal(u: &Unsupported) -> Error {
     }
 }
 
+/// The error `read_yaml` gives for a text it refuses at `u`, a place delurio does not read.
+pub fn refused(u: &Unsupported) -> Error {
+    refusal(u)
+}
+
+/// The error `read_yaml` gives for a text that holds nothing it refuses and whose first YAML error is `issue`: its
+/// range in the text's UTF-16 units and its words as `parse_document` gives them, worded here as the yaml library's
+/// `parse` throws it (the line and column, the line and a caret). An editor that found the error in one part of a
+/// large text (delurio-lang's T0) moves it into the whole text and words it here, without reading the text again;
+/// delurio-lang's tests hold the two to the same. The lines are counted as the parser counts them, one after each
+/// line feed.
+pub fn thrown_in(text: &str, mut issue: YamlIssue) -> Error {
+    let src: Vec<u16> = text.encode_utf16().collect();
+    let mut line_starts = vec![0];
+    line_starts.extend(src.iter().enumerate().filter(|&(_, &c)| c == 0x0a).map(|(i, _)| i + 1));
+    issue.line_pos = None;
+    errors::prettify(&src, &LineCounter { line_starts }, &mut issue);
+    public_api::thrown(&issue)
+}
+
 /// a text read with `parseDocument(text, { lineCounter, prettyErrors: false })`: the document and its line counter
 #[derive(Debug, Clone)]
 pub struct ParsedDocument {

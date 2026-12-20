@@ -7,7 +7,10 @@
 //! - `key`: a new key and its value typed on a new line there, `note: …`, which leaves the text no YAML until its
 //!   colon is typed.
 //!
-//! cargo run --release -p delurio-lang --example k5 -- <file>... [--runs N]
+//! cargo run --release -p delurio-lang --example k5 -- <file>... [--runs N] [--slow]
+//!
+//! With `--slow`, each key over 10 ms is named on stderr: its kind, its number, what was typed so far on the line, how
+//! T0 read the file, and its wall and CPU times.
 //!
 //! It prints each kind's p50, p95 and largest time, how many keys took over 10 ms, how many keys T0 read in parts
 //! and how many whole, and the first run's (the cold read of the file and its folder). Each time is the wall clock's
@@ -94,7 +97,7 @@ fn after(at: Position, typed: &str) -> Position {
     }
 }
 
-fn run(path: &str, kind: &str, times: &mut Times) {
+fn run(path: &str, kind: &str, times: &mut Times, slow: bool) {
     let text = std::fs::read_to_string(path).expect("the file");
     let dir = std::path::Path::new(path).parent().expect("a folder").to_string_lossy().into_owned();
     let flow = path.ends_with("flow.yaml");
@@ -124,8 +127,18 @@ fn run(path: &str, kind: &str, times: &mut Times) {
             (end_of(middle), format!("\n{}note: Türkçe ğ ş ı İ 日本語 çalışıyor", " ".repeat(indent)))
         }
     };
-    for k in keys(&typed) {
+    let mut so_far = String::new();
+    for (n, k) in keys(&typed).into_iter().enumerate() {
         let (micros, cpu, read) = key(&mut ws, &mut t0, path, &dir, flow, at, &k);
+        so_far.push_str(&k);
+        if slow && micros > 10_000 {
+            let line = so_far.rsplit('\n').next().unwrap_or("");
+            let cpu = cpu.map_or(f64::NAN, |c| c as f64 / 1000.0);
+            eprintln!(
+                "    slow: {kind} key {n} {line:?} read {read:?}: wall {:.1} ms, CPU {cpu:.1} ms",
+                micros as f64 / 1000.0
+            );
+        }
         times.micros.push(micros);
         times.cpu.extend(cpu);
         match read {
@@ -138,11 +151,13 @@ fn run(path: &str, kind: &str, times: &mut Times) {
 }
 
 fn main() {
-    let (mut files, mut runs) = (Vec::new(), 5);
+    let (mut files, mut runs, mut slow) = (Vec::new(), 5, false);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--runs" {
             runs = args.next().and_then(|n| n.parse().ok()).unwrap_or(runs);
+        } else if a == "--slow" {
+            slow = true;
         } else {
             files.push(a);
         }
@@ -155,7 +170,7 @@ fn main() {
         for kind in ["top", "value", "key"] {
             let mut times = Times::new();
             for _ in 0..runs {
-                run(path, kind, &mut times);
+                run(path, kind, &mut times, slow);
             }
             let over = times.micros.iter().filter(|&&m| m > 10_000).count();
             println!(

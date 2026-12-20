@@ -746,3 +746,39 @@ nodes:
         ["6:40 nodes.doneText.yieldsFocus: must be true", "7:40 nodes.stepText.yieldsFocus: must be true"]
     );
 }
+
+#[test]
+fn a_file_is_read_in_parts_where_its_schema_checks_keys_apart_from_values() {
+    // the schemas whose top has no if, anyOf, oneOf or not: a top-level key's value is checked alone
+    for kind in [SchemaKind::Flow, SchemaKind::Ui, SchemaKind::Domain, SchemaKind::Needs, SchemaKind::Gaps] {
+        assert!(splits(kind, None), "{}", kind.as_str());
+    }
+    // a nav's and a binding's top choose by an if; a catalog is JSON, read whole
+    for kind in [SchemaKind::Nav, SchemaKind::Binding, SchemaKind::Catalog] {
+        assert!(!splits(kind, None), "{}", kind.as_str());
+    }
+    for (kind, key) in [(SchemaKind::Domain, "actions"), (SchemaKind::Domain, "entities"), (SchemaKind::Flow, "states")]
+    {
+        assert!(splits(kind, Some(key)), "{} {key}", kind.as_str());
+    }
+}
+
+#[test]
+fn a_pruned_validation_gives_the_whole_ones_errors_above_the_parts_left_out() {
+    let text = "schema: delurio-graph/0\nkind: domain\nid: d\nbilinmeyen: 1\nactions:\n  'bad name': { route: 'GET /x', yanlış: 1 }\n  ok: { route: 'GET /y' }\n";
+    let data = read_yaml(text).expect("YAML");
+    let v = validator(SchemaKind::Domain);
+    let all: Vec<(String, &str)> = v.validate(&data).iter().map(|e| (e.instance_path.clone(), e.keyword)).collect();
+    let parts = ["/actions/bad name", "/actions/ok"];
+    let pruned: Vec<(String, &str)> = v
+        .validate_pruned(&data, &|p| !parts.contains(&p))
+        .iter()
+        .map(|e| (e.instance_path.clone(), e.keyword))
+        .collect();
+    let above: Vec<(String, &str)> = all.iter().filter(|(p, _)| !parts.iter().any(|x| within(p, x))).cloned().collect();
+    assert_eq!(pruned, above);
+    // the unknown key and the action's name are said at the top; the key the action may not have, only in its part
+    assert!(pruned.iter().any(|(p, k)| p.is_empty() && *k == "additionalProperties"), "{pruned:?}");
+    assert!(all.iter().any(|(p, _)| p == "/actions/bad name"), "{all:?}");
+    assert!(!pruned.iter().any(|(p, _)| p == "/actions/bad name"), "{pruned:?}");
+}
