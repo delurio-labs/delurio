@@ -18,7 +18,14 @@ path = "src/main.rs"
 [dependencies]
 delurio-check = { path = "../delurio-check" }
 delurio-core = { path = "../delurio-core" }
+delurio-lang = { path = "../delurio-lang" }
 delurio-page = { path = "../delurio-page" }
+# `delurio lsp` (lsp.rs): the Language Server Protocol over stdio, its messages as rust-analyzer's server speaks them,
+# and the channel its loop waits on with the check children's ends
+crossbeam-channel = "0.5.15"
+lsp-server = "0.10.0"
+lsp-types = "0.97.0"
+serde_json = "1.0.154"
 
 # On musl (the static binary the container image holds), Rust's allocations go to mimalloc rather than musl's own
 # malloc, as the addon's do: a check holds a third less resident so (main.rs, ALLOCATOR). The binary is not loaded with
@@ -28,5 +35,3 @@ delurio-page = { path = "../delurio-page" }
 mimalloc-safe = { version = "=0.1.71", features = ["skip_collect_on_exit"] }
 libmimalloc-sys2 = { version = "=0.1.67", default-features = false, features = ["extended"] }
 
-[dev-dependencies]
-serde_json = "1.0.154"

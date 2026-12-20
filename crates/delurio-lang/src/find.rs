@@ -11,12 +11,14 @@
 
 use std::ops::Range as Span;
 
+use serde::Serialize;
+
 use crate::index::{Index, Located};
 use crate::pos::{Encoding, LineIndex, Position, Range};
 use crate::workspace::{Snapshot, key};
 
 /// a place in a file: its path (absolute and normal, as `workspace::key` gives it) and the bytes of the name there
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct Location {
     pub path: String,
     pub bytes: Span<usize>,
