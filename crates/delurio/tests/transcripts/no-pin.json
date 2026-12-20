@@ -1,0 +1,239 @@
+{
+  "title": "A folder in a repository that pins no version: served with this version, the file saved (T2), and a line typed above a finding (it moves, and says its age); every finding says there is no pin and which version gave it",
+  "reaches": {
+    "states": [
+      "checkingFolder",
+      "readingPin",
+      "serving",
+      "starting",
+      "stopped"
+    ],
+    "transitions": [
+      "starting|INITIALIZE|0",
+      "readingPin|always|2",
+      "serving|CHANGE|0",
+      "serving|SAVE|0",
+      "checkingFolder|DONE|0",
+      "serving|SHUTDOWN|0"
+    ]
+  },
+  "exchange": [
+    {
+      "editor": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {
+            "general": {
+              "positionEncodings": [
+                "utf-16"
+              ]
+            }
+          },
+          "initializationOptions": {
+            "check": {
+              "pauseMs": 600000
+            }
+          },
+          "processId": null,
+          "rootUri": "file://$ROOT"
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "completionProvider": {
+              "resolveProvider": true,
+              "triggerCharacters": [
+                ":",
+                " ",
+                "."
+              ]
+            },
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            "experimental": {
+              "delurio": {
+                "modelVersion": 1
+              }
+            },
+            "hoverProvider": true,
+            "positionEncoding": "utf-16",
+            "referencesProvider": true,
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "textDocumentSync": {
+              "change": 2,
+              "openClose": true,
+              "save": {
+                "includeText": false
+              }
+            }
+          },
+          "serverInfo": {
+            "name": "delurio",
+            "version": "$VERSION"
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.edit\ndomain: demo.api\ntitle: Düzenle 日本語\ncontext:\n  opened: { values: [false, true], initial: false }\nguards:\n  canSave: \"opened\"\neffects:\n  open: { set: { opened: true } }\ninitial: editing\nstates:\n  editing:\n    title: Düzenle ğ ş ı İ\n    on:\n      OPEN: { say: \"Aç 日本\", target: editing, effect: [open] }\n      SAVE: { say: \"日本語 ğ\", target: saving, guard: canSave }\n  saving:\n    title: Kaydediyor\n    invoke: { action: saveNote }\n    on: { DONE: saved, FAIL: editing }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: editing }\n  saved:\n    type: final\n    title: Kaydedildi\nassertions:\n  - { id: saved-was-open, never: \"state == 'saved' and opened == false\", say: \"Açılmadan kaydedilmez 日本\" }\n",
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didSave",
+        "params": {
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 1,
+                "stale": false,
+                "tier": "T2",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              },
+              "severity": 1,
+              "source": "delurio $VERSION, no pin T2"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 1
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+          "contentChanges": [
+            {
+              "range": {
+                "end": {
+                  "character": 0,
+                  "line": 22
+                },
+                "start": {
+                  "character": 0,
+                  "line": 22
+                }
+              },
+              "text": "  # ağaç 日本\n"
+            }
+          ],
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 2
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 1,
+                "stale": true,
+                "tier": "T2",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (T2, checked <age> ago: the text changed since)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 23
+                },
+                "start": {
+                  "character": 2,
+                  "line": 23
+                }
+              },
+              "severity": 1,
+              "source": "delurio $VERSION, no pin T2"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 2
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "shutdown",
+        "params": null
+      }
+    },
+    {
+      "server": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+      }
+    },
+    {
+      "exit": 0
+    }
+  ]
+}

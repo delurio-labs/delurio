@@ -1,0 +1,400 @@
+{
+  "title": "A check child that stops with no answer, the unit's on a pause and the folder's on save: one finding says the check stopped, and the server serves on",
+  "reaches": {
+    "states": [
+      "checkingFolder",
+      "checkingUnit",
+      "readingPin",
+      "serving",
+      "starting",
+      "stopped"
+    ],
+    "transitions": [
+      "starting|INITIALIZE|0",
+      "readingPin|always|0",
+      "serving|CHANGE|0",
+      "serving|PAUSE|0",
+      "checkingUnit|FAIL|0",
+      "serving|SAVE|0",
+      "checkingFolder|FAIL|0",
+      "serving|ASK|0",
+      "serving|SHUTDOWN|0"
+    ]
+  },
+  "project": "delurio: $VERSION\ngraphs: [g]\n",
+  "child": "stops",
+  "exchange": [
+    {
+      "editor": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {
+            "general": {
+              "positionEncodings": [
+                "utf-16"
+              ]
+            }
+          },
+          "initializationOptions": {
+            "check": {
+              "pauseMs": 50
+            }
+          },
+          "processId": null,
+          "rootUri": "file://$ROOT"
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "completionProvider": {
+              "resolveProvider": true,
+              "triggerCharacters": [
+                ":",
+                " ",
+                "."
+              ]
+            },
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            "experimental": {
+              "delurio": {
+                "modelVersion": 1
+              }
+            },
+            "hoverProvider": true,
+            "positionEncoding": "utf-16",
+            "referencesProvider": true,
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "textDocumentSync": {
+              "change": 2,
+              "openClose": true,
+              "save": {
+                "includeText": false
+              }
+            }
+          },
+          "serverInfo": {
+            "name": "delurio",
+            "version": "$VERSION"
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.edit\ndomain: demo.api\ntitle: Düzenle 日本語\ncontext:\n  opened: { values: [false, true], initial: false }\nguards:\n  canSave: \"opened\"\neffects:\n  open: { set: { opened: true } }\ninitial: editing\nstates:\n  editing:\n    title: Düzenle ğ ş ı İ\n    on:\n      OPEN: { say: \"Aç 日本\", target: editing, effect: [open] }\n      SAVE: { say: \"日本語 ğ\", target: saving, guard: canSave }\n  saving:\n    title: Kaydediyor\n    invoke: { action: saveNote }\n    on: { DONE: saved, FAIL: editing }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: editing }\n  saved:\n    type: final\n    title: Kaydedildi\nassertions:\n  - { id: saved-was-open, never: \"state == 'saved' and opened == false\", say: \"Açılmadan kaydedilmez 日本\" }\n",
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+          "contentChanges": [
+            {
+              "range": {
+                "end": {
+                  "character": 17,
+                  "line": 23
+                },
+                "start": {
+                  "character": 17,
+                  "line": 23
+                }
+              },
+              "text": " ı"
+            }
+          ],
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 2
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "CHECK_FAILED",
+              "data": {
+                "generation": 2,
+                "stale": false,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "CHECK_FAILED: the check exited with 3 and no SARIF",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 0
+                },
+                "start": {
+                  "character": 0,
+                  "line": 0
+                }
+              },
+              "severity": 2,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 2
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+          "contentChanges": [
+            {
+              "range": {
+                "end": {
+                  "character": 19,
+                  "line": 23
+                },
+                "start": {
+                  "character": 17,
+                  "line": 23
+                }
+              },
+              "text": ""
+            }
+          ],
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 3
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "CHECK_FAILED",
+              "data": {
+                "generation": 2,
+                "stale": true,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "CHECK_FAILED: the check exited with 3 and no SARIF (T1, checked <age> ago: the text changed since)",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 0
+                },
+                "start": {
+                  "character": 0,
+                  "line": 0
+                }
+              },
+              "severity": 2,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 3
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "CHECK_FAILED",
+              "data": {
+                "generation": 3,
+                "stale": false,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "CHECK_FAILED: the check exited with 3 and no SARIF",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 0
+                },
+                "start": {
+                  "character": 0,
+                  "line": 0
+                }
+              },
+              "severity": 2,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 3
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didSave",
+        "params": {
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "CHECK_FAILED",
+              "data": {
+                "generation": 3,
+                "stale": false,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "CHECK_FAILED: the check exited with 3 and no SARIF",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 0
+                },
+                "start": {
+                  "character": 0,
+                  "line": 0
+                }
+              },
+              "severity": 2,
+              "source": "delurio T1"
+            },
+            {
+              "code": "CHECK_FAILED",
+              "data": {
+                "generation": 3,
+                "stale": false,
+                "tier": "T2",
+                "version": "$VERSION"
+              },
+              "message": "CHECK_FAILED: the check exited with 3 and no SARIF",
+              "range": {
+                "end": {
+                  "character": 6,
+                  "line": 0
+                },
+                "start": {
+                  "character": 0,
+                  "line": 0
+                }
+              },
+              "severity": 2,
+              "source": "delurio T2"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 3
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "textDocument/hover",
+        "params": {
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "contents": {
+            "kind": "markdown",
+            "value": "**state** `saving` · flow `demo.edit`\n\nKaydediyor\n\nruns action `saveNote`\n\nHandles `DONE`, `FAIL`.\n"
+          },
+          "range": {
+            "end": {
+              "character": 42,
+              "line": 17
+            },
+            "start": {
+              "character": 36,
+              "line": 17
+            }
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "method": "shutdown",
+        "params": null
+      }
+    },
+    {
+      "server": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+      }
+    },
+    {
+      "exit": 0
+    }
+  ]
+}

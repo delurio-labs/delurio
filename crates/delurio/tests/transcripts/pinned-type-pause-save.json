@@ -1,0 +1,489 @@
+{
+  "title": "A folder pinned to this version: a key the schema has not typed in (T0), the typing pauses (T1), the key taken out (T0, T1's finding older than the text), the file saved (T2), a word typed (T2's finding older than the text), and the server shut down",
+  "reaches": {
+    "states": [
+      "checkingFolder",
+      "checkingUnit",
+      "readingPin",
+      "serving",
+      "starting",
+      "stopped"
+    ],
+    "transitions": [
+      "starting|INITIALIZE|0",
+      "readingPin|always|0",
+      "serving|CHANGE|0",
+      "serving|PAUSE|0",
+      "checkingUnit|DONE|0",
+      "serving|SAVE|0",
+      "checkingFolder|DONE|0",
+      "serving|SHUTDOWN|0"
+    ]
+  },
+  "project": "delurio: $VERSION\ngraphs: [g]\n",
+  "exchange": [
+    {
+      "editor": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {
+            "general": {
+              "positionEncodings": [
+                "utf-16"
+              ]
+            }
+          },
+          "initializationOptions": {
+            "check": {
+              "pauseMs": 50
+            }
+          },
+          "processId": null,
+          "rootUri": "file://$ROOT"
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "completionProvider": {
+              "resolveProvider": true,
+              "triggerCharacters": [
+                ":",
+                " ",
+                "."
+              ]
+            },
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            "experimental": {
+              "delurio": {
+                "modelVersion": 1
+              }
+            },
+            "hoverProvider": true,
+            "positionEncoding": "utf-16",
+            "referencesProvider": true,
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "textDocumentSync": {
+              "change": 2,
+              "openClose": true,
+              "save": {
+                "includeText": false
+              }
+            }
+          },
+          "serverInfo": {
+            "name": "delurio",
+            "version": "$VERSION"
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.edit\ndomain: demo.api\ntitle: Düzenle 日本語\ncontext:\n  opened: { values: [false, true], initial: false }\nguards:\n  canSave: \"opened\"\neffects:\n  open: { set: { opened: true } }\ninitial: editing\nstates:\n  editing:\n    title: Düzenle ğ ş ı İ\n    on:\n      OPEN: { say: \"Aç 日本\", target: editing, effect: [open] }\n      SAVE: { say: \"日本語 ğ\", target: saving, guard: canSave }\n  saving:\n    title: Kaydediyor\n    invoke: { action: saveNote }\n    on: { DONE: saved, FAIL: editing }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: editing }\n  saved:\n    type: final\n    title: Kaydedildi\nassertions:\n  - { id: saved-was-open, never: \"state == 'saved' and opened == false\", say: \"Açılmadan kaydedilmez 日本\" }\n",
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+          "contentChanges": [
+            {
+              "range": {
+                "end": {
+                  "character": 0,
+                  "line": 15
+                },
+                "start": {
+                  "character": 0,
+                  "line": 15
+                }
+              },
+              "text": "    colour: kırmızı 日本\n"
+            }
+          ],
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 2
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "schema",
+              "data": {
+                "generation": 2,
+                "stale": false,
+                "tier": "T0",
+                "version": "$VERSION"
+              },
+              "message": "states.editing: \"colour\" is not a key here",
+              "range": {
+                "end": {
+                  "character": 10,
+                  "line": 15
+                },
+                "start": {
+                  "character": 4,
+                  "line": 15
+                }
+              },
+              "severity": 1,
+              "source": "delurio T0"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 2
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "schema",
+              "data": {
+                "generation": 2,
+                "stale": false,
+                "tier": "T0",
+                "version": "$VERSION"
+              },
+              "message": "states.editing: \"colour\" is not a key here",
+              "range": {
+                "end": {
+                  "character": 10,
+                  "line": 15
+                },
+                "start": {
+                  "character": 4,
+                  "line": 15
+                }
+              },
+              "severity": 1,
+              "source": "delurio T0"
+            },
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 2,
+                "stale": false,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 23
+                },
+                "start": {
+                  "character": 2,
+                  "line": 23
+                }
+              },
+              "severity": 1,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 2
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+          "contentChanges": [
+            {
+              "range": {
+                "end": {
+                  "character": 0,
+                  "line": 16
+                },
+                "start": {
+                  "character": 0,
+                  "line": 15
+                }
+              },
+              "text": ""
+            }
+          ],
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 3
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 2,
+                "stale": true,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (T1, checked <age> ago: the text changed since)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              },
+              "severity": 1,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 3
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 3,
+                "stale": false,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              },
+              "severity": 1,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 3
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didSave",
+        "params": {
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 3,
+                "stale": false,
+                "tier": "T2",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              },
+              "severity": 1,
+              "source": "delurio T2"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 3
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+          "contentChanges": [
+            {
+              "range": {
+                "end": {
+                  "character": 17,
+                  "line": 23
+                },
+                "start": {
+                  "character": 17,
+                  "line": 23
+                }
+              },
+              "text": " ğ"
+            }
+          ],
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 4
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 3,
+                "stale": true,
+                "tier": "T2",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (T2, checked <age> ago: the text changed since)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              },
+              "severity": 1,
+              "source": "delurio T2"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 4
+        }
+      }
+    },
+    {
+      "server": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+          "diagnostics": [
+            {
+              "code": "state-unreachable",
+              "data": {
+                "generation": 4,
+                "stale": false,
+                "tier": "T1",
+                "version": "$VERSION"
+              },
+              "message": "state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2)",
+              "range": {
+                "end": {
+                  "character": 7,
+                  "line": 22
+                },
+                "start": {
+                  "character": 2,
+                  "line": 22
+                }
+              },
+              "severity": 1,
+              "source": "delurio T1"
+            }
+          ],
+          "uri": "file://$ROOT/g/edit/flow.yaml",
+          "version": 4
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "shutdown",
+        "params": null
+      }
+    },
+    {
+      "server": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+      }
+    },
+    {
+      "exit": 0
+    }
+  ]
+}

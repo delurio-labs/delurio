@@ -1,0 +1,349 @@
+{
+  "title": "A folder pinned to this version: a state renamed in every file that names it, a context variable an expression reads refused, and a flow a read-only file invokes refused",
+  "reaches": {
+    "states": [
+      "readingPin",
+      "renaming",
+      "serving",
+      "starting",
+      "stopped"
+    ],
+    "transitions": [
+      "starting|INITIALIZE|0",
+      "readingPin|always|0",
+      "serving|RENAME|0",
+      "renaming|always|0",
+      "renaming|always|1",
+      "serving|SHUTDOWN|0"
+    ]
+  },
+  "project": "delurio: $VERSION\ngraphs: [g]\n",
+  "readOnly": [
+    "g/başka/flow.yaml"
+  ],
+  "exchange": [
+    {
+      "editor": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "method": "initialize",
+        "params": {
+          "capabilities": {
+            "general": {
+              "positionEncodings": [
+                "utf-16"
+              ]
+            }
+          },
+          "initializationOptions": {
+            "check": {
+              "pauseMs": 600000
+            }
+          },
+          "processId": null,
+          "rootUri": "file://$ROOT"
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": {
+          "capabilities": {
+            "completionProvider": {
+              "resolveProvider": true,
+              "triggerCharacters": [
+                ":",
+                " ",
+                "."
+              ]
+            },
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            "experimental": {
+              "delurio": {
+                "modelVersion": 1
+              }
+            },
+            "hoverProvider": true,
+            "positionEncoding": "utf-16",
+            "referencesProvider": true,
+            "renameProvider": {
+              "prepareProvider": true
+            },
+            "textDocumentSync": {
+              "change": 2,
+              "openClose": true,
+              "save": {
+                "includeText": false
+              }
+            }
+          },
+          "serverInfo": {
+            "name": "delurio",
+            "version": "$VERSION"
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {}
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: flow\nid: demo.edit\ndomain: demo.api\ntitle: Düzenle 日本語\ncontext:\n  opened: { values: [false, true], initial: false }\nguards:\n  canSave: \"opened\"\neffects:\n  open: { set: { opened: true } }\ninitial: editing\nstates:\n  editing:\n    title: Düzenle ğ ş ı İ\n    on:\n      OPEN: { say: \"Aç 日本\", target: editing, effect: [open] }\n      SAVE: { say: \"日本語 ğ\", target: saving, guard: canSave }\n  saving:\n    title: Kaydediyor\n    invoke: { action: saveNote }\n    on: { DONE: saved, FAIL: editing }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: editing }\n  saved:\n    type: final\n    title: Kaydedildi\nassertions:\n  - { id: saved-was-open, never: \"state == 'saved' and opened == false\", say: \"Açılmadan kaydedilmez 日本\" }\n",
+            "uri": "file://$ROOT/g/edit/flow.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {
+          "textDocument": {
+            "languageId": "yaml",
+            "text": "schema: delurio-graph/0\nkind: ui\nid: demo.edit\nflow: demo.edit\ncatalog: catalog/tr.json\nlocales: [tr, ja]\nchanges: { key: Edit.changes }\nnodes:\n  page: { type: page, component: Page, role: main, name: { key: Edit.title }, in: [editing, saving, saved, alone] }\n  body: { type: text, component: Text, role: paragraph, text: { key: Edit.body }, in: [editing] }\n  open: { type: action, component: Button, role: button, name: { key: Edit.open }, emits: OPEN, in: [editing] }\n  save: { type: action, component: Button, role: button, name: { key: Edit.save }, emits: SAVE, in: [editing] }\n  working: { type: status, component: Status, role: status, text: { key: Edit.working }, in: [saving] }\n  done: { type: status, component: Status, role: status, text: { key: Edit.saved }, in: [saved] }\n  back: { type: action, component: Button, role: button, name: { key: Edit.back }, emits: BACK, in: [alone] }\n",
+            "uri": "file://$ROOT/g/edit/ui.yaml",
+            "version": 1
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "method": "textDocument/prepareRename",
+        "params": {
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 2,
+        "jsonrpc": "2.0",
+        "result": {
+          "placeholder": "saving",
+          "range": {
+            "end": {
+              "character": 42,
+              "line": 17
+            },
+            "start": {
+              "character": 36,
+              "line": 17
+            }
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "method": "textDocument/rename",
+        "params": {
+          "newName": "storing",
+          "position": {
+            "character": 38,
+            "line": 17
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "id": 3,
+        "jsonrpc": "2.0",
+        "result": {
+          "changes": {
+            "file://$ROOT/g/edit/flow.yaml": [
+              {
+                "newText": "storing",
+                "range": {
+                  "end": {
+                    "character": 42,
+                    "line": 17
+                  },
+                  "start": {
+                    "character": 36,
+                    "line": 17
+                  }
+                }
+              },
+              {
+                "newText": "storing",
+                "range": {
+                  "end": {
+                    "character": 8,
+                    "line": 18
+                  },
+                  "start": {
+                    "character": 2,
+                    "line": 18
+                  }
+                }
+              }
+            ],
+            "file://$ROOT/g/edit/ui.yaml": [
+              {
+                "newText": "storing",
+                "range": {
+                  "end": {
+                    "character": 98,
+                    "line": 8
+                  },
+                  "start": {
+                    "character": 92,
+                    "line": 8
+                  }
+                }
+              },
+              {
+                "newText": "storing",
+                "range": {
+                  "end": {
+                    "character": 100,
+                    "line": 12
+                  },
+                  "start": {
+                    "character": 94,
+                    "line": 12
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "editor": {
+        "id": 4,
+        "jsonrpc": "2.0",
+        "method": "textDocument/rename",
+        "params": {
+          "newName": "shown",
+          "position": {
+            "character": 4,
+            "line": 6
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "error": {
+          "code": -32803,
+          "message": "not renamed: an expression names it, and a rename does not rewrite expressions: edit/flow.yaml:9 edit/flow.yaml:31"
+        },
+        "id": 4,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "editor": {
+        "id": 5,
+        "jsonrpc": "2.0",
+        "method": "textDocument/prepareRename",
+        "params": {
+          "position": {
+            "character": 6,
+            "line": 2
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "error": {
+          "code": -32803,
+          "message": "not renamed: a generated or read-only file names it: başka/flow.yaml:8"
+        },
+        "id": 5,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "editor": {
+        "id": 6,
+        "jsonrpc": "2.0",
+        "method": "textDocument/rename",
+        "params": {
+          "newName": "demo.change",
+          "position": {
+            "character": 6,
+            "line": 2
+          },
+          "textDocument": {
+            "uri": "file://$ROOT/g/edit/flow.yaml"
+          }
+        }
+      }
+    },
+    {
+      "server": {
+        "error": {
+          "code": -32803,
+          "message": "not renamed: a generated or read-only file names it: başka/flow.yaml:8"
+        },
+        "id": 6,
+        "jsonrpc": "2.0"
+      }
+    },
+    {
+      "editor": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "method": "shutdown",
+        "params": null
+      }
+    },
+    {
+      "server": {
+        "id": 7,
+        "jsonrpc": "2.0",
+        "result": null
+      }
+    },
+    {
+      "editor": {
+        "jsonrpc": "2.0",
+        "method": "exit",
+        "params": null
+      }
+    },
+    {
+      "exit": 0
+    }
+  ]
+}
