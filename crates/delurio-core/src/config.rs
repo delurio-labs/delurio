@@ -10,6 +10,7 @@ use crate::error::At;
 use crate::js::Value;
 use crate::nodepath::{dirname, join2, relative, resolve1};
 use crate::schemas::validate_config;
+use crate::sources;
 use crate::yaml;
 
 /// the project's file, by its name
@@ -118,7 +119,7 @@ impl Config {
 }
 
 fn is_file(path: &str) -> bool {
-    std::path::Path::new(path).is_file()
+    sources::is_file(path)
 }
 
 /// The project's file for `start` (a folder, or a file in one): the nearest `delurio.yaml` at or above it, looked for
@@ -135,7 +136,7 @@ pub fn find(start: &str) -> Option<String> {
             return Some(file);
         }
         let up = dirname(&at);
-        if std::path::Path::new(&join2(&at, ".git")).exists() || up == at {
+        if sources::exists(&join2(&at, ".git")) || up == at {
             return None;
         }
         at = up;
@@ -153,8 +154,8 @@ pub fn read(file: &str) -> Result<Config, LoadError> {
     let file = resolve1(file);
     let fail = |at: At, message: String| LoadError { file: file.clone(), at, message };
     let start = At { line: 1, column: 1 };
-    let text = match std::fs::read(&file) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+    let text = match sources::read_text(&file) {
+        Ok(text) => text,
         Err(e) => return Err(fail(start, format!("cannot be read: {e}"))),
     };
     if let Some(u) = yaml::unsupported(&text) {

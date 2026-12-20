@@ -6,6 +6,7 @@
 use crate::config::{Config, is_release};
 use crate::js::Value;
 use crate::nodepath::{dirname, join2, relative, resolve1};
+use crate::sources;
 use crate::yaml;
 
 pub const CLI_PACKAGE: &str = "@delurio/cli";
@@ -24,15 +25,15 @@ pub struct Pin {
 }
 
 fn read(path: &str) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+    sources::read_to_string(path).ok()
 }
 
 fn is_file(path: &str) -> bool {
-    std::path::Path::new(path).is_file()
+    sources::is_file(path)
 }
 
 fn exists(path: &str) -> bool {
-    std::path::Path::new(path).exists()
+    sources::exists(path)
 }
 
 /// what a package.json gives for @delurio/cli, in its dependencies, devDependencies or optionalDependencies

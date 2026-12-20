@@ -17,6 +17,7 @@ use crate::graph::{Graph, given, humanize, load_with, read_error};
 use crate::js::{self, Object, Value};
 use crate::nav::load_nav_with;
 use crate::nodepath;
+use crate::sources::{self, Kind};
 
 pub const DIFF_USAGE: &str = "  delurio diff <old dir> <new dir> [--base <rev>] [--head <rev>] [--json] [--without-domain] [--fail-on-behaviour] [--fail-on-regression]
   delurio diff <graph dir> --base <rev> [--head <rev>] ...
@@ -61,7 +62,7 @@ impl Source {
 
     pub fn exists(&self, file: &str) -> Result<bool> {
         match &self.origin {
-            Origin::Dir(dir) => Ok(std::path::Path::new(&nodepath::join2(dir, file)).exists()),
+            Origin::Dir(dir) => Ok(sources::exists(&nodepath::join2(dir, file))),
             Origin::Git { top, commit, .. } => {
                 Ok(git(&["cat-file", "-e", &format!("{commit}:{}", self.path(file)?)], top).is_some())
             }
@@ -72,7 +73,7 @@ impl Source {
         let text = match &self.origin {
             Origin::Dir(dir) => {
                 let path = nodepath::join2(dir, file);
-                if !std::path::Path::new(&path).exists() {
+                if !sources::exists(&path) {
                     return Err(graph_error(format!("{path} does not exist")));
                 }
                 read_text(&path)?
@@ -103,18 +104,17 @@ impl Source {
         let mut names = match &self.origin {
             Origin::Dir(dir) => {
                 let path = nodepath::join2(dir, sub);
-                if !std::path::Path::new(&path).is_dir() {
+                if !sources::is_dir(&path) {
                     return Ok(Vec::new());
                 }
-                let entries = std::fs::read_dir(&path).map_err(|e| graph_error(read_error(&e, &path)))?;
+                let entries = sources::names(&path).map_err(|e| graph_error(read_error(&e, &path)))?;
                 let mut names = Vec::new();
-                for e in entries.flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
+                for name in entries {
                     let full = nodepath::join2(&path, &name);
-                    match std::fs::metadata(&full) {
-                        Ok(m) if m.is_file() => names.push(name),
-                        Ok(_) => {}
-                        Err(_) => return Err(graph_error(format!("ENOENT: no such file or directory, stat '{full}'"))),
+                    match sources::kind(&full) {
+                        Some(Kind::File) => names.push(name),
+                        Some(_) => {}
+                        None => return Err(graph_error(format!("ENOENT: no such file or directory, stat '{full}'"))),
                     }
                 }
                 names
@@ -143,8 +143,7 @@ fn is_blob_line(l: &str) -> bool {
 
 /// `readFileSync(path, 'utf8')`
 fn read_text(path: &str) -> Result<String> {
-    let bytes = std::fs::read(path).map_err(|e| graph_error(read_error(&e, path)))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    sources::read_text(path).map_err(|e| graph_error(read_error(&e, path)))
 }
 
 /// `git <args>` in `cwd`: its output, None when it fails
@@ -181,7 +180,7 @@ fn shown(dir: &str) -> String {
 }
 
 fn dir_source(dir: &str) -> Result<Source> {
-    if !std::path::Path::new(dir).exists() {
+    if !sources::exists(dir) {
         return Err(graph_error(format!("{dir} does not exist")));
     }
     Ok(Source {

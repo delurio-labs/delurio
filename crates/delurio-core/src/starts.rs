@@ -4,7 +4,6 @@
 //! The port of starts.ts.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use serde::Serialize;
 
@@ -16,6 +15,7 @@ use crate::lazy::{Lazy, Order};
 use crate::model::{Exploration, Model, Scalar};
 use crate::nodepath;
 use crate::screen_only::reads_of;
+use crate::sources;
 use crate::yaml::read_yaml;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,9 +48,9 @@ fn root_of(dir: &str) -> String {
 // every flow under root by its id; a flow.yaml that cannot be read is left out, as its own check reports it
 fn flows_under(root: &str, depth: usize, out: &mut HashMap<String, Value>) {
     let file = nodepath::join2(root, "flow.yaml");
-    if Path::new(&file).exists() {
+    if sources::exists(&file) {
         // a flow.yaml that is no file (the TS crashed on it) is left out too
-        let f = std::fs::read(&file).ok().and_then(|b| read_yaml(&String::from_utf8_lossy(&b)).ok());
+        let f = sources::read_text(&file).ok().and_then(|t| read_yaml(&t).ok());
         if let Some(mut f) = f
             && let Some(id) = f.get_str("id").map(str::to_string)
         {
@@ -66,16 +66,14 @@ fn flows_under(root: &str, depth: usize, out: &mut HashMap<String, Value>) {
         return;
     }
     // readdirSync's order: by bytes; a folder that cannot be read, or an entry that cannot be stat'ed, is passed over
-    let Ok(entries) = std::fs::read_dir(root) else { return };
-    let mut names: Vec<String> =
-        entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let Ok(mut names) = sources::names(root) else { return };
     names.sort();
     for name in names {
         if SKIP.contains(&name.as_str()) {
             continue;
         }
         let sub = nodepath::join2(root, &name);
-        if std::fs::metadata(&sub).is_ok_and(|m| m.is_dir()) {
+        if sources::is_dir(&sub) {
             flows_under(&sub, depth - 1, out);
         }
     }

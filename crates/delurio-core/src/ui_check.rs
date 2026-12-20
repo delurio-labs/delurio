@@ -20,6 +20,7 @@ use crate::lazy::Lazy;
 use crate::modal::Modal;
 use crate::model::{Exploration, Model, PathResult, path_to};
 use crate::nodepath;
+use crate::sources;
 use crate::wireframe::read_message;
 
 /// a problem in ui.yaml: its rule (`focus-not-shown`, `returns-focus-not-dialog`, `task-locale` or `role-missing`), where in ui.yaml
@@ -473,7 +474,7 @@ pub fn check_ui(g: &Graph, warn: &mut dyn FnMut(&str)) -> Vec<UiProblem> {
         };
         for locale in locales {
             let file = nodepath::join(&[&g.dir, &nodepath::dirname(catalog), &format!("{locale}.json")]);
-            let read = std::fs::read(&file).ok().and_then(|b| js::json_parse(&String::from_utf8_lossy(&b)).ok());
+            let read = sources::read_text(&file).ok().and_then(|t| js::json_parse(&t).ok());
             let name = read.as_ref().and_then(|c| c.get_str(task));
             if name.is_some_and(|n| !js::trim(n).is_empty()) {
                 continue;

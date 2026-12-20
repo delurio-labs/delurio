@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::graph::{TONES, read_error};
 use crate::js::{self, Object, Value};
 use crate::nodepath;
+use crate::sources::{self, Kind};
 use crate::yaml::read_yaml;
 
 /// `KitError` of kit.ts: an error of kind Kit
@@ -1417,7 +1418,7 @@ impl TokenValue<'_> {
 
 /// a file of the kit, read as `readFileSync(file, 'utf8')` reads it, or Node's message for one that cannot be read
 fn read_text(path: &str) -> std::result::Result<String, String> {
-    std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| read_error(&e, path))
+    sources::read_text(path).map_err(|e| read_error(&e, path))
 }
 
 /// Reads one W3C design tokens file (the Design Tokens Community Group format): groups nest, a token has `$value`,
@@ -1564,12 +1565,11 @@ fn kit_id(id: &str) -> bool {
 
 /// the kit in a folder (its kit.yaml), or in a kit.yaml given itself
 pub fn load_kit(path: &str) -> Result<Kit> {
-    let p = std::path::Path::new(path);
-    if !p.exists() {
+    let Some(kind) = sources::kind(path) else {
         return Err(Error::kit(format!("kit {path} does not exist")));
-    }
-    let file = if p.is_dir() { nodepath::join2(path, "kit.yaml") } else { path.to_string() };
-    if !std::path::Path::new(&file).exists() {
+    };
+    let file = if kind == Kind::Folder { nodepath::join2(path, "kit.yaml") } else { path.to_string() };
+    if !sources::exists(&file) {
         return Err(Error::kit(format!("kit {path} has no kit.yaml")));
     }
     let dir = nodepath::dirname(&file);
@@ -1782,7 +1782,8 @@ fn unicode_range(s: &str) -> bool {
 
 /// The font file a kit lists, as a data: URL: a woff2, woff, ttf or otf file inside the kit's folder (given relative
 /// to it, with no `..` and no link out of it), of that format by its bytes, and at most FONT_FILE_MAX bytes. Err says
-/// why it cannot be embedded.
+/// why it cannot be embedded. Read from the disk, not `crate::sources`: a font is no text an editor holds unsaved, and
+/// whether a link leaves the kit's folder is the disk's to say.
 fn font_file(dir: &str, given: &str) -> std::result::Result<(usize, String), String> {
     let absolute = given.starts_with(['/', '\\'])
         || std::path::Path::new(given).is_absolute()
