@@ -1,7 +1,7 @@
 //! The symbol index (the desktop editor's plan, §5.1): every id a graph names, where it is given and where it is
 //! named, as plain data. States, events, guards, effects and context variables of a flow; the nodes of its screens and
-//! the keys of its catalog; a domain's actions, entities and invariants; a nav's pages and frames; flows and domains by
-//! id. Definition, references, hover, the outline, completion and rename read it (M1·5, M1·6).
+//! the keys of its catalog; a domain's actions, entities and invariants; a nav's pages and frames; flows, domains and
+//! navs by id. Definition, references, hover, the outline, completion and rename read it (M1·5 to M1·7).
 //!
 //! It is read from the YAML tree by each value's path of keys, which the kind of file gives its meaning (SPEC.md §2
 //! to §7, §13): under a flow's `states`, a key is a state, a string under its `on` a state too, and a guard an
@@ -15,8 +15,9 @@
 //!
 //! Each symbol carries its scope, the namespace its name lives in, given by where the file is: a flow's folder (its
 //! flow.yaml, ui.yaml, catalog, needs.yaml and tutorial.yaml name one flow's states and nodes), a nav's folder, the
-//! domain in a folder, the domain a flow's folder names (`domain:`), or the whole workspace (flows and domains by id).
-//! `Index::resolve` ties a name to where it is given, across files.
+//! domain in a folder, the domain a flow's folder names (`domain:`), the graph a binding binds (`flow:` or `nav:`, the
+//! binding anywhere in the workspace), or the whole workspace (flows, domains and navs by id). `Index::resolve` ties a
+//! name to where it is given, across files.
 
 use std::collections::HashMap;
 use std::ops::Range as Span;
@@ -34,10 +35,14 @@ use crate::workspace::Snapshot;
 /// what a name is
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// a flow, by its id: `id` of a flow.yaml; named by `invoke: { flow }`, `starts.flow`, a ui's `flow`, a tutorial's
+    /// a flow, by its id: `id` of a flow.yaml; named by `invoke: { flow }`, `starts.flow`, a ui's `flow`, a tutorial's,
+    /// a binding's, the `id` of its needs.yaml and a key of a product's gaps
     Flow,
     /// a domain, by its id: `id` of a domain file; named by a flow's `domain`
     Domain,
+    /// a navigation graph, by its id: `id` of a nav.yaml (and of the generated file it extends); named by a binding's
+    /// `nav`
+    Nav,
     /// a state of a flow: a key of `states`
     State,
     /// an event of a flow: a key of a state's `on`, where the state handles it; named by a node's `emits`, `main`, a
@@ -73,6 +78,7 @@ impl Kind {
         match self {
             Kind::Flow => "flow",
             Kind::Domain => "domain",
+            Kind::Nav => "nav",
             Kind::State => "state",
             Kind::Event => "event",
             Kind::Guard => "guard",
@@ -99,6 +105,9 @@ pub enum Role {
     Reference,
     /// where an expression (SPEC.md §3) reads the name: a rename refuses it
     Expression,
+    /// where a nav's words are (SPEC.md §6): a catalog key where the catalog gives that key, plain words otherwise; a
+    /// name only where it is given, and then a rename writes the new name in its place
+    Words,
 }
 
 /// the namespace a name lives in
@@ -110,6 +119,9 @@ pub enum Scope {
     DomainIn(Arc<str>),
     /// the domain the flow in this folder names with `domain:`
     DomainOf(Arc<str>),
+    /// the graph the binding at this path binds (its `flow` or its `nav`), wherever the binding is: the namespace of
+    /// that graph's folder (`Index::home`)
+    Bound(Arc<str>),
     /// every graph: flows and domains by id
     Workspace,
 }
@@ -136,11 +148,12 @@ pub enum FileKind {
     Catalog,
     Needs,
     Tutorial,
+    Binding,
+    Gaps,
 }
 
 impl FileKind {
-    /// the kind of a graph file, from its schema's kind and its name; None for one the index does not read (a binding,
-    /// a product's gaps)
+    /// the kind of a graph file, from its schema's kind and its name; None for one the index does not read
     pub fn of(path: &str, kind: Option<SchemaKind>) -> Option<FileKind> {
         match kind {
             Some(SchemaKind::Flow) => Some(FileKind::Flow),
@@ -149,7 +162,8 @@ impl FileKind {
             Some(SchemaKind::Nav) => Some(FileKind::Nav),
             Some(SchemaKind::Catalog) => Some(FileKind::Catalog),
             Some(SchemaKind::Needs) => Some(FileKind::Needs),
-            Some(SchemaKind::Gaps | SchemaKind::Binding) => None,
+            Some(SchemaKind::Binding) => Some(FileKind::Binding),
+            Some(SchemaKind::Gaps) => Some(FileKind::Gaps),
             None => (nodepath::basename(path) == "tutorial.yaml").then_some(FileKind::Tutorial),
         }
     }
@@ -159,7 +173,14 @@ impl FileKind {
 /// part of a split value, `actions` for one action), `text` the text the document was parsed from; the symbols' bytes
 /// are in it
 pub fn symbols_of(path: &str, kind: FileKind, prefix: &[&str], doc: &yaml::Document, text: &str) -> Vec<Symbol> {
-    let mut cx = Cx { kind, folder: folder_of(path, kind).into(), units: Units::new(text), text, out: Vec::new() };
+    let mut cx = Cx {
+        kind,
+        path: path.into(),
+        folder: folder_of(path, kind).into(),
+        units: Units::new(text),
+        text,
+        out: Vec::new(),
+    };
     if let Some(node) = &doc.contents {
         let mut steps: Vec<Step> = prefix.iter().map(|k| Step::Key((*k).to_string())).collect();
         cx.walk(node, &mut steps);
@@ -184,6 +205,7 @@ pub(crate) fn scope_at(path: &str, kind: FileKind, space: Space) -> Scope {
         (Space::Folder, _) => Scope::Folder(folder),
         (Space::Domain, FileKind::Domain) => Scope::DomainIn(folder),
         (Space::Domain, _) => Scope::DomainOf(folder),
+        (Space::Bound, _) => Scope::Bound(path.into()),
         (Space::Workspace, _) => Scope::Workspace,
     }
 }
@@ -246,6 +268,8 @@ pub(crate) enum Space {
     Folder,
     /// the domain in the file's folder (a domain file), or the one its flow names
     Domain,
+    /// the graph a binding binds
+    Bound,
     /// every graph
     Workspace,
 }
@@ -266,6 +290,8 @@ pub(crate) enum Says {
     EntityField,
     /// a nav entry's `from`: a page, or `frame:<frame>`
     PageOrFrame,
+    /// a nav's words: a catalog key, or plain words (SPEC.md §6); read as the key when it is one word
+    KeyOrWords,
 }
 
 /// what a key at a path of keys (the path of the map it is a key of) gives or names
@@ -314,12 +340,49 @@ pub(crate) fn key_says(kind: FileKind, path: &[Step]) -> Option<(Kind, Space, Ro
                 Some((Kind::Page, Space::Folder, def))
             } else if at(path, &[P::K("frames")]) {
                 Some((Kind::Frame, Space::Folder, def))
+            } else if at(path, &[P::K("extract"), P::K("titles")]) {
+                Some((Kind::Page, Space::Folder, r))
             } else {
                 None
             }
         }
         FileKind::Catalog => path.is_empty().then_some((Kind::CatalogKey, Space::Folder, def)),
+        FileKind::Binding => {
+            let b = Space::Bound;
+            if at(path, &[P::K("states")]) || at(path, &[P::K("nodes"), P::Any, P::K("before")]) {
+                Some((Kind::State, b, r))
+            } else if at(path, &[P::K("nodes")]) {
+                Some((Kind::Node, b, r))
+            } else if at(path, &[P::K("events")]) || at(path, &[P::K("states"), P::Any, P::K("fail")]) {
+                Some((Kind::Event, b, r))
+            } else if at(path, &[P::K("effects")]) || at(path, &[P::K("scenarios"), P::Any, P::K("then")]) {
+                // `effects` is by effect or by the action a state invokes: `Cx::key` gives an action there too
+                Some((Kind::Effect, b, r))
+            } else if at(path, &[P::K("scenarios"), P::Any, P::K("given")])
+                || at(path, &[P::K("scenarios"), P::Any, P::K("then"), P::Any])
+                || at(path, &[P::K("scenarios"), P::Any, P::K("then"), P::Any, P::Item])
+            {
+                Some((Kind::Variable, b, r))
+            } else if at(path, &[P::K("pages")]) {
+                Some((Kind::Page, b, r))
+            } else if at(path, &[P::K("frames")]) {
+                Some((Kind::Frame, b, r))
+            } else {
+                None
+            }
+        }
+        FileKind::Gaps => at(path, &[P::K("gaps")]).then_some((Kind::Flow, Space::Workspace, r)),
         FileKind::Needs | FileKind::Tutorial => None,
+    }
+}
+
+/// whether a key at a path of keys is a nav entry's ends, `<from>-><to>` and its how or label (SPEC.md §6): a nav's
+/// `extract.entries`, a nav binding's `entries`; the namespace of the pages and frames it names
+pub(crate) fn entry_key(kind: FileKind, path: &[Step]) -> Option<Space> {
+    match kind {
+        FileKind::Nav if at(path, &[P::K("extract"), P::K("entries")]) => Some(Space::Folder),
+        FileKind::Binding if at(path, &[P::K("entries")]) => Some(Space::Bound),
+        _ => None,
     }
 }
 
@@ -443,7 +506,18 @@ pub(crate) fn value_says(kind: FileKind, path: &[Step]) -> Option<Says> {
             }
         }
         FileKind::Nav => {
-            if at(path, &[P::K("pages"), P::Any, P::K("frame")]) {
+            if at(path, &[P::K("id")]) {
+                Some(Says::Alone(Kind::Nav, Space::Workspace, Role::Definition))
+            } else if at(path, &[P::K("extract"), P::K("names"), P::Any]) {
+                alone(Kind::Page, Space::Folder)
+            } else if at(path, &[P::K("extract"), P::K("titles"), P::Any]) {
+                alone(Kind::CatalogKey, Space::Folder)
+            } else if at(path, &[P::K("pages"), P::Any, P::K("title")])
+                || at(path, &[P::K("entries"), P::Item, P::K("label")])
+                || at(path, &[P::K("extract"), P::K("entries"), P::Any, P::K("label")])
+            {
+                Some(Says::KeyOrWords)
+            } else if at(path, &[P::K("pages"), P::Any, P::K("frame")]) {
                 alone(Kind::Frame, Space::Folder)
             } else if at(path, &[P::K("entries"), P::Item, P::K("from")])
                 || at(path, &[P::K("entries"), P::Item, P::K("from"), P::Item])
@@ -459,7 +533,9 @@ pub(crate) fn value_says(kind: FileKind, path: &[Step]) -> Option<Says> {
         }
         FileKind::Catalog => None,
         FileKind::Needs => {
-            if at(path, &[P::K("needs"), P::Item, P::K("evidence"), P::Item, P::K("state")]) {
+            if at(path, &[P::K("id")]) {
+                alone(Kind::Flow, Space::Workspace)
+            } else if at(path, &[P::K("needs"), P::Item, P::K("evidence"), P::Item, P::K("state")]) {
                 alone(Kind::State, Space::Folder)
             } else if at(path, &[P::K("needs"), P::Item, P::K("evidence"), P::Item, P::K("node")]) {
                 alone(Kind::Node, Space::Folder)
@@ -487,6 +563,18 @@ pub(crate) fn value_says(kind: FileKind, path: &[Step]) -> Option<Says> {
                 None
             }
         }
+        FileKind::Binding => {
+            if at(path, &[P::K("flow")]) {
+                alone(Kind::Flow, Space::Workspace)
+            } else if at(path, &[P::K("nav")]) {
+                alone(Kind::Nav, Space::Workspace)
+            } else if at(path, &[P::K("scenarios"), P::Any, P::K("walks"), P::Item, P::Item]) {
+                alone(Kind::Event, Space::Bound)
+            } else {
+                None
+            }
+        }
+        FileKind::Gaps => None,
     }
 }
 
@@ -518,6 +606,7 @@ impl Units {
 
 struct Cx<'t> {
     kind: FileKind,
+    path: Arc<str>,
     folder: Arc<str>,
     units: Units,
     text: &'t str,
@@ -613,6 +702,7 @@ impl Cx<'_> {
         match space {
             Space::Folder => self.folder(),
             Space::Domain => self.domain(),
+            Space::Bound => Scope::Bound(self.path.clone()),
             Space::Workspace => Scope::Workspace,
         }
     }
@@ -623,8 +713,28 @@ impl Cx<'_> {
             let scope = self.scope(space);
             let (span, start) = self.source(k);
             let bytes = start.map_or(span, |at| at..at + key.len());
-            self.push(kind, key, scope, role, bytes);
+            self.push(kind, key, scope.clone(), role, bytes.clone());
+            // a binding's `effects` is by effect, or by the action a state invokes (SPEC.md §7): which, only the flow
+            // and its domain tell, so the key names both, and `Index::at` takes the one that is given
+            if self.kind == FileKind::Binding && at(path, &[P::K("effects")]) {
+                self.push(Kind::Action, key, scope, role, bytes);
+            }
+        } else if let Some(space) = entry_key(self.kind, path) {
+            self.entry_ends(k, key, space);
         }
+    }
+
+    /// a nav entry's ends as a key, `<from>-><to>` then its how or label: the page or `frame:<frame>` it starts at, the
+    /// page it opens
+    fn entry_ends(&mut self, k: &Scalar, key: &str, space: Space) {
+        let Some((from, rest)) = key.split_once("->") else { return };
+        let to = rest.split(' ').next().unwrap_or("");
+        let scope = self.scope(space);
+        match from.strip_prefix("frame:") {
+            Some(frame) => self.part_of(Kind::Frame, k, scope.clone(), "frame:".len(), frame),
+            None => self.part_of(Kind::Page, k, scope.clone(), 0, from),
+        }
+        self.part_of(Kind::Page, k, scope, from.len() + "->".len(), to);
     }
 
     /// a value that gives or names something
@@ -643,6 +753,13 @@ impl Cx<'_> {
                     && let Some((entity, _)) = v.split_once('.')
                 {
                     self.part_of(Kind::Entity, s, self.domain(), 0, entity);
+                }
+            }
+            Some(Says::KeyOrWords) => {
+                if let Value::String(v) = &s.value
+                    && !v.chars().any(char::is_whitespace)
+                {
+                    self.alone(Kind::CatalogKey, s, self.folder(), Role::Words);
                 }
             }
             Some(Says::PageOrFrame) => match &s.value {
@@ -927,13 +1044,37 @@ impl Index {
         self.files.iter().flat_map(|(path, syms)| syms.iter().map(move |s| (path.as_str(), s)))
     }
 
-    /// the symbol at a byte offset of a file: the one whose name holds it (or ends at it, a caret after a name)
+    /// the symbol at a byte offset of a file: the one whose name holds it (or ends at it, a caret after a name); of two
+    /// on the same bytes (a binding's `effects` key, an effect or an action), the one that is given
     pub fn at(&self, path: &str, offset: usize) -> Option<&Symbol> {
         let syms = self.file(path);
-        syms.iter()
-            .filter(|s| s.bytes.start <= offset && offset < s.bytes.end)
-            .min_by_key(|s| s.bytes.len())
-            .or_else(|| syms.iter().find(|s| s.bytes.end == offset && s.bytes.start < offset))
+        // a nav's words are a name only where the catalog gives it
+        let named = |s: &&Symbol| s.role != Role::Words || !self.resolve(s).is_empty();
+        let holding = syms.iter().filter(|s| s.bytes.start <= offset && offset < s.bytes.end).filter(named);
+        let found = holding.clone().map(|s| s.bytes.len()).min().and_then(|len| {
+            let same: Vec<&Symbol> = holding.filter(|s| s.bytes.len() == len).collect();
+            match same.as_slice() {
+                [one] => Some(*one),
+                _ => same.iter().find(|s| !self.resolve(s).is_empty()).or(same.first()).copied(),
+            }
+        });
+        found.or_else(|| syms.iter().filter(named).find(|s| s.bytes.end == offset && s.bytes.start < offset))
+    }
+
+    /// the namespace a name of a kind in a scope lives in: a binding's names are its graph's, in that graph's folder
+    /// (and a binding's action in the domain its flow names); any other scope is its own. A binding whose graph is
+    /// given nowhere keeps its own
+    pub fn home(&self, scope: &Scope, kind: Kind) -> Scope {
+        let Scope::Bound(file) = scope else { return scope.clone() };
+        let bound = self.file(file).iter().find(|s| {
+            matches!(s.kind, Kind::Flow | Kind::Nav) && s.role == Role::Reference && s.scope == Scope::Workspace
+        });
+        let folder = bound.and_then(|b| self.definitions(b.kind, &b.name).first().map(|(p, _)| nodepath::dirname(p)));
+        match folder {
+            Some(dir) if matches!(kind, Kind::Action | Kind::Entity | Kind::Invariant) => Scope::DomainOf(dir.into()),
+            Some(dir) => Scope::Folder(dir.into()),
+            None => scope.clone(),
+        }
     }
 
     /// the domain a scope's names are in: the folder of the domain's files, for `DomainIn` and `DomainOf`; None for
@@ -961,7 +1102,9 @@ impl Index {
     /// or one domain, which a flow names and a domain's folder holds. A name given nowhere is one thing in its scope:
     /// a misspelt state's places are each other's
     pub fn same_thing(&self, a: &Symbol, b: &Symbol) -> bool {
-        family(a.kind) == family(b.kind) && a.name == b.name && self.same_namespace(&a.scope, &b.scope)
+        family(a.kind) == family(b.kind)
+            && a.name == b.name
+            && self.same_namespace(&self.home(&a.scope, a.kind), &self.home(&b.scope, b.kind))
     }
 
     /// whether two scopes are one namespace: the same, or one domain, which a flow names and a domain's folder holds
@@ -974,6 +1117,7 @@ impl Index {
     /// the names of some kinds given where a name of `scope` is looked for (as `resolve` looks), each once, where it is
     /// given first: in the order of their files (a domain's domain.yaml first) and places. One pass over the symbols
     pub(crate) fn given_in(&self, kinds: &[Kind], scope: &Scope) -> Vec<Located<'_>> {
+        let scope = &self.home(scope, kinds.first().copied().unwrap_or(Kind::Name));
         let domain = self.domain_folder(scope);
         let mut out: Vec<Located> = self
             .all()
@@ -996,6 +1140,7 @@ impl Index {
     /// given or named in a namespace (`same_namespace`), in the order of their files and places. One pass over the
     /// symbols, each domain a scope names found once
     pub(crate) fn named_in(&self, kind: Kind, scope: &Scope) -> Vec<Located<'_>> {
+        let scope = &self.home(scope, kind);
         let domain = self.domain_folder(scope);
         let mut folders: HashMap<Scope, Option<String>> = HashMap::new();
         let mut out: Vec<Located> = Vec::new();
@@ -1003,11 +1148,16 @@ impl Index {
             if family(s.kind) != family(kind) {
                 continue;
             }
-            let same = s.scope == *scope
-                || match (&s.scope, scope) {
+            let home = match &s.scope {
+                Scope::Bound(_) => std::borrow::Cow::Owned(self.home(&s.scope, s.kind)),
+                other => std::borrow::Cow::Borrowed(other),
+            };
+            let same = *home == *scope
+                || match (&*home, scope) {
                     (Scope::DomainIn(_) | Scope::DomainOf(_), Scope::DomainIn(_) | Scope::DomainOf(_)) => {
                         domain.is_some()
-                            && *folders.entry(s.scope.clone()).or_insert_with(|| self.domain_folder(&s.scope)) == domain
+                            && *folders.entry(home.clone().into_owned()).or_insert_with(|| self.domain_folder(&home))
+                                == domain
                     }
                     _ => false,
                 };
@@ -1050,11 +1200,13 @@ impl Index {
     /// handles it; a catalog key once per locale; a domain in each of its files, domain.yaml first, and an entity or an
     /// action in each file of its domain that writes of it (SPEC.md §5, a domain split across files)
     pub fn resolve(&self, symbol: &Symbol) -> Vec<Located<'_>> {
+        let named = self.home(&symbol.scope, symbol.kind);
         let kinds: &[Kind] = match symbol.kind {
             Kind::Name | Kind::Guard | Kind::Variable => &[Kind::Guard, Kind::Variable],
             k => std::slice::from_ref(match k {
                 Kind::Flow => &Kind::Flow,
                 Kind::Domain => &Kind::Domain,
+                Kind::Nav => &Kind::Nav,
                 Kind::State => &Kind::State,
                 Kind::Event => &Kind::Event,
                 Kind::Effect => &Kind::Effect,
@@ -1071,7 +1223,7 @@ impl Index {
         let mut out: Vec<Located> = kinds
             .iter()
             .flat_map(|&k| self.definitions(k, &symbol.name))
-            .filter(|(_, s)| self.same_scope(&s.scope, &symbol.scope))
+            .filter(|(_, s)| self.same_scope(&s.scope, &named))
             .collect();
         let order = |(p, s): &Located| (nodepath::basename(p) != "domain.yaml", p.to_string(), s.bytes.start);
         out.sort_by_key(order);

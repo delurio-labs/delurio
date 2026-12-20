@@ -307,11 +307,16 @@ fn every_place_that_names_a_thing_is_found_from_any_of_them() {
     // an event: each state's handler, `main`, the node that emits it, the tutorial's step
     let save = refs(&ui, nth(UI, "emits: SAVE", 0, 7), true);
     assert_eq!(save.len(), 2 + 1 + 1 + 1, "{save:#?}");
-    // a flow by id: its own id, the ui's `flow`, the tutorial's
+    // a flow by id: its own id, its needs' id, the ui's `flow`, the tutorial's
     let by_id = refs(&flow, nth(FLOW, "id: demo.edit", 0, 4), true);
     assert_eq!(
         by_id,
-        ["/edit/flow.yaml:3:5: demo.edit", "/edit/tutorial.yaml:4:7: demo.edit", "/edit/ui.yaml:4:7: demo.edit"]
+        [
+            "/edit/flow.yaml:3:5: demo.edit",
+            "/edit/needs.yaml:3:5: demo.edit",
+            "/edit/tutorial.yaml:4:7: demo.edit",
+            "/edit/ui.yaml:4:7: demo.edit"
+        ]
     );
     // nothing where no name is
     assert!(refs(&flow, 0, true).is_empty());

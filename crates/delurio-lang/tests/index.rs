@@ -53,7 +53,8 @@ fn unresolved(index: &Index) -> BTreeMap<Kind, Vec<String>> {
     let mut out: BTreeMap<Kind, Vec<String>> = BTreeMap::new();
     for (path, s) in index.all() {
         let given = index.resolve(s);
-        if s.role != Role::Definition && given.is_empty() {
+        // a nav's words that no catalog gives are plain words, not a name
+        if !matches!(s.role, Role::Definition | Role::Words) && given.is_empty() {
             out.entry(s.kind).or_default().push(format!("{} ({path})", s.name));
         }
         let mut files: Vec<&str> = given.iter().map(|(p, _)| *p).collect();
@@ -348,6 +349,11 @@ fn each_kind_of_id_is_found_where_it_is_given_and_named() {
     assert_eq!(count(&nav, Page, Definition, "notes"), 1);
     assert_eq!(count(&nav, Page, Reference, "notes"), 2, "to, goal");
     assert_eq!(count(&nav, Page, Reference, "home"), 2, "to, from");
+    assert_eq!(
+        count(&nav, CatalogKey, Words, "Notlar"),
+        2,
+        "a page's title, an entry's label: plain words here, no key"
+    );
     // needs and the tutorial
     assert_eq!(count(&needs, State, Reference, "saved"), 1);
     assert_eq!(count(&needs, Node, Reference, "save"), 1);

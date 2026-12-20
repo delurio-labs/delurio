@@ -27,6 +27,8 @@ struct Graphs {
     domains: HashMap<String, Vec<String>>,
     /// a flow's id: its screens
     uis: HashMap<String, Vec<String>>,
+    /// a nav's id: its files (nav.yaml, and the generated file it extends)
+    navs: HashMap<String, Vec<String>>,
 }
 
 impl Graphs {
@@ -37,6 +39,7 @@ impl Graphs {
             flows: HashMap::new(),
             domains: HashMap::new(),
             uis: HashMap::new(),
+            navs: HashMap::new(),
         };
         for f in files {
             let Some(text) = snap.text(f) else { continue };
@@ -48,6 +51,7 @@ impl Graphs {
                     g.flows.insert(id, f.clone());
                 }
                 (Some(SchemaKind::Domain), Some(id)) => g.domains.entry(id).or_default().push(f.clone()),
+                (Some(SchemaKind::Nav), Some(id)) => g.navs.entry(id).or_default().push(f.clone()),
                 (Some(SchemaKind::Ui), _) => {
                     if let Some(flow) = value.get_str("flow") {
                         g.uis.entry(flow.to_string()).or_default().push(f.clone());
@@ -73,17 +77,34 @@ impl Graphs {
         (f.to_string(), yaml::key_at(&self.texts[f], path).line)
     }
 
-    /// the flow a file names or is: a flow itself, the one a screen's or a tutorial's `flow:` names, the one whose id
-    /// a needs file has
+    /// the flow a file names or is: a flow itself, the one a screen's, a tutorial's or a binding's `flow:` names, the
+    /// one whose id a needs file has
     fn flow_of(&self, f: &str) -> Option<&str> {
         let v = self.value(f)?;
         let id = match nodepath::basename(f).as_str() {
             "flow.yaml" => return self.values.get_key_value(f).map(|(k, _)| k.as_str()),
             "ui.yaml" | "tutorial.yaml" => v.get_str("flow")?,
             "needs.yaml" => v.get_str("id")?,
+            _ if v.get_str("kind") == Some("binding") => v.get_str("flow")?,
             _ => return None,
         };
         self.flows.get(id).map(String::as_str)
+    }
+
+    /// the files of the nav a file is or binds: a nav's own, the one a binding's `nav:` names
+    fn nav_of(&self, f: &str) -> Vec<String> {
+        let Some(v) = self.value(f) else { return Vec::new() };
+        match v.get_str("kind") {
+            Some("binding") => v.get_str("nav").and_then(|id| self.navs.get(id)).cloned().unwrap_or_default(),
+            _ => vec![f.to_string()],
+        }
+    }
+
+    /// whether a binding's `effects` has the key: by effect, or by the action a state invokes
+    fn binding_effect(&self, f: &str, name: &str) -> bool {
+        self.value(f).is_some_and(|v| {
+            v.get_str("kind") == Some("binding") && v.get_object("effects").is_some_and(|e| e.get(name).is_some())
+        })
     }
 
     /// the domain a file names or is part of: a domain file's own, the one its flow names
@@ -123,6 +144,8 @@ impl Graphs {
                         }
                     }
                     Kind::Effect if has(v, &["effects", name]) => out.push(self.line(flow, &["effects", name])),
+                    // a binding's `effects` names an effect, else the action a state invokes
+                    Kind::Effect if self.binding_effect(f, name) => out = self.actions(f, name),
                     _ => {}
                 }
             }
@@ -150,6 +173,15 @@ impl Graphs {
                     }
                 }
             }
+            Kind::Action if self.binding_effect(f, name) => {
+                let flow = self.flow_of(f).and_then(|flow| self.values.get(flow));
+                match flow {
+                    Some(v) if has(v, &["effects", name]) => {
+                        out.push(self.line(self.flow_of(f).unwrap(), &["effects", name]))
+                    }
+                    _ => out = self.actions(f, name),
+                }
+            }
             Kind::Action | Kind::Entity => {
                 let section = if s.kind == Kind::Action { "actions" } else { "entities" };
                 for d in self.domain_of(f).into_iter().flatten() {
@@ -170,8 +202,15 @@ impl Graphs {
             }
             Kind::Page | Kind::Frame => {
                 let section = if s.kind == Kind::Page { "pages" } else { "frames" };
-                if self.value(f).is_some_and(|v| has(v, &[section, name])) {
-                    out.push(self.line(f, &[section, name]));
+                for nav in self.nav_of(f) {
+                    if self.value(&nav).is_some_and(|v| has(v, &[section, name])) {
+                        out.push(self.line(&nav, &[section, name]));
+                    }
+                }
+            }
+            Kind::Nav => {
+                for nav in self.navs.get(name).into_iter().flatten() {
+                    out.push(self.line(nav, &["id"]));
                 }
             }
             Kind::Flow => {
@@ -186,6 +225,17 @@ impl Graphs {
             }
         }
         out
+    }
+
+    /// where the domain a file's flow names gives an action
+    fn actions(&self, f: &str, name: &str) -> Vec<(String, usize)> {
+        let has = |v: &Value| v.get_object("actions").is_some_and(|a| a.get(name).is_some());
+        self.domain_of(f)
+            .into_iter()
+            .flatten()
+            .filter(|d| has(&self.values[*d]))
+            .map(|d| self.line(d, &["actions", name]))
+            .collect()
     }
 }
 
@@ -237,7 +287,9 @@ fn held(root: &str) -> Held {
                     s.role
                 ));
             }
-            if found.is_empty() {
+            if found.is_empty() && s.role == Role::Words {
+                // plain words, where the nav's catalog gives no such key
+            } else if found.is_empty() {
                 let rel = path.strip_prefix(root).unwrap_or(path).trim_start_matches('/');
                 *out.nowhere.entry(format!("{} {} ({rel})", s.kind.as_str(), s.name)).or_default() += 1;
             } else if s.role != Role::Definition {

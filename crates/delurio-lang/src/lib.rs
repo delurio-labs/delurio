@@ -14,6 +14,8 @@
 //! - `outline`: a file's names, each inside the one it is written in.
 //! - `complete`: what may be written at the caret: ids in scope, the keys and values the schema allows there, catalog
 //!   keys, WAI-ARIA roles; `schema` reads what a file's schema allows at a place.
+//! - `rename`: every place that names an id alone, given the new name, or why not (an expression or a read-only file
+//!   names it).
 
 // delurio-core's error, which carries its place, is returned as it is there, not boxed
 #![allow(clippy::result_large_err)]
@@ -25,6 +27,7 @@ pub mod hover;
 pub mod index;
 pub mod outline;
 pub mod pos;
+pub mod rename;
 pub mod schema;
 pub mod t0;
 pub mod workspace;
@@ -36,5 +39,6 @@ pub use hover::Hover;
 pub use index::{Index, Kind, Role, Scope, Symbol};
 pub use outline::Outline;
 pub use pos::{Encoding, LineIndex, Place, Position, Range};
+pub use rename::{Refusal, Rename};
 pub use t0::T0;
 pub use workspace::{Change, Document, Snapshot, Workspace};

@@ -8,7 +8,7 @@
 //! for the regex crate.
 
 mod ajv;
-mod regexp;
+pub mod regexp;
 
 use std::collections::HashSet;
 use std::sync::LazyLock;

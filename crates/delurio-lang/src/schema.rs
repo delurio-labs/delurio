@@ -124,6 +124,56 @@ pub(crate) fn words(kind: SchemaKind, held: &[Held]) -> Option<String> {
 
 const FALSE: Value = Value::Bool(false);
 
+/// whether a name may be given at a path of keys of a file of a kind, as the schemas that hold there for certain say:
+/// as a key of the map at the path (its `propertyNames`), or as the value at the path (its own `pattern`, `minLength`,
+/// `maxLength` and `not: { enum }`). The words of the first rule it breaks, with the rule's description
+pub(crate) fn name_allowed(kind: SchemaKind, path: &[Step], key: bool, name: &str) -> Result<(), String> {
+    let root = schemas::root(kind);
+    let mut undecided = false;
+    for (s, sure) in at(kind, path, &[], &mut undecided) {
+        if !sure {
+            continue;
+        }
+        let mut rule = if key { s.get("propertyNames") } else { Some(s) };
+        for _ in 0..DEPTH {
+            let Some(r) = rule else { break };
+            name_holds(r, name).map_err(|why| match description(root, r) {
+                Some(d) => format!("{why}: {d}"),
+                None => why,
+            })?;
+            rule = r.get_str("$ref").and_then(|x| resolve(root, x));
+        }
+    }
+    Ok(())
+}
+
+/// whether a name holds to one schema's rules for a string
+fn name_holds(r: &'static Value, name: &str) -> Result<(), String> {
+    if let Some(p) = r.get_str("pattern") {
+        let re = schemas::regexp::compile(p)?;
+        if !re.is_match(name) {
+            return Err(format!("`{name}` is not of the form {p}"));
+        }
+    }
+    let units = name.encode_utf16().count();
+    if let Some(min) = r.get("minLength").and_then(Value::as_f64)
+        && (units as f64) < min
+    {
+        return Err(format!("`{name}` is shorter than {min}"));
+    }
+    if let Some(max) = r.get("maxLength").and_then(Value::as_f64)
+        && (units as f64) > max
+    {
+        return Err(format!("`{name}` is longer than {max}"));
+    }
+    if let Some(not) = r.get("not").and_then(|n| n.get_array("enum"))
+        && not.iter().any(|v| v.as_str() == Some(name))
+    {
+        return Err(format!("`{name}` is a word the format keeps"));
+    }
+    Ok(())
+}
+
 /// a schema's `description`, or the one of the schema its `$ref` names
 fn description(root: &'static Value, s: &'static Value) -> Option<String> {
     let mut s = s;

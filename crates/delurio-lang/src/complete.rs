@@ -507,6 +507,10 @@ impl Cx<'_> {
                 let siblings = self.place.siblings.clone();
                 let before = self.items.len();
                 self.given(&kinds_of(kind), &scope);
+                // a binding's `effects` is by effect, or by the action a state invokes (SPEC.md §7)
+                if file == FileKind::Binding && self.place.path == [Step::Key("effects".to_string())] {
+                    self.given(&[Kind::Action], &scope);
+                }
                 let mut i = before;
                 while i < self.items.len() {
                     if siblings.contains(&self.items[i].label) {
@@ -535,7 +539,7 @@ impl Cx<'_> {
                 for located in index.named_in(kind, &scope) {
                     let (p, s) = located;
                     if self.typed_here(&located)
-                        || s.role == Role::Definition
+                        || matches!(s.role, Role::Definition | Role::Words)
                         || seen.contains(&&*s.name)
                         || !index.resolve(s).is_empty()
                     {
@@ -555,6 +559,8 @@ impl Cx<'_> {
                 self.word("opener", "the node that opened the dialog (SPEC.md §4)");
             }
             Says::Guard | Says::Expression => self.expression(&folder()),
+            // a nav's words: its catalog's keys are offered, and plain words are the person's own
+            Says::KeyOrWords => self.given(&[Kind::CatalogKey], &folder()),
             Says::EntityField => self.entity_field(),
             Says::PageOrFrame => {
                 if self.place.before.ends_with("frame:") {
