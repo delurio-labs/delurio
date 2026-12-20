@@ -24,8 +24,12 @@ use std::sync::Arc;
 
 use delurio_core::js::Value;
 use delurio_core::nodepath;
-use delurio_core::schemas::SchemaKind;
+use delurio_core::schemas::{SchemaKind, schema_kind_of};
+use delurio_core::sources;
 use delurio_core::yaml::{self, Node, Scalar};
+
+use crate::t0::T0;
+use crate::workspace::Snapshot;
 
 /// what a name is
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -727,6 +731,35 @@ fn lex(src: &str) -> Vec<Token> {
     out
 }
 
+/// a kind as `resolve` reads it: a guard, a context variable and a name an expression reads are one
+fn family(kind: Kind) -> Kind {
+    match kind {
+        Kind::Name | Kind::Guard | Kind::Variable => Kind::Name,
+        k => k,
+    }
+}
+
+/// every file of a workspace the index reads, in path order: the graph files `delurio check` reads (`graph_files`,
+/// through the snapshot's buffers, with its skips) but bindings and gaps, and each flow's tutorial.yaml
+pub fn files(snap: &Snapshot) -> Vec<String> {
+    snap.reading(|| {
+        let mut all = Vec::new();
+        delurio_core::check::graph_files(snap.root(), &mut all);
+        let mut out = Vec::new();
+        for f in all {
+            let flow = nodepath::basename(&f) == "flow.yaml";
+            let tutorial = flow.then(|| nodepath::join2(&nodepath::dirname(&f), "tutorial.yaml"));
+            if FileKind::of(&f, schema_kind_of(&f)).is_some() {
+                out.push(f);
+            }
+            out.extend(tutorial.filter(|t| sources::is_file(t)));
+        }
+        out.sort();
+        out.dedup();
+        out
+    })
+}
+
 /// the symbols of every file of a workspace, by file, and where each name is given
 #[derive(Clone, Debug, Default)]
 pub struct Index {
@@ -741,6 +774,19 @@ pub type Located<'a> = (&'a str, &'a Symbol);
 impl Index {
     pub fn new() -> Index {
         Index::default()
+    }
+
+    /// every file of the snapshot the index reads (`files`), its symbols as T0 gives them: the index a server starts
+    /// with, before a buffer is opened; a file it no longer finds is dropped
+    pub fn read_all(&mut self, t0: &mut T0, snap: &Snapshot) {
+        let files = files(snap);
+        let gone: Vec<String> = self.files.keys().filter(|f| files.binary_search(f).is_err()).cloned().collect();
+        for f in gone {
+            self.set(&f, Vec::new());
+        }
+        for f in &files {
+            self.set(f, t0.symbols(snap, f));
+        }
     }
 
     /// a file's symbols, given again (as T0 gives them: `T0::symbols`); none drops the file
@@ -820,6 +866,34 @@ impl Index {
             }
             _ => None,
         }
+    }
+
+    /// whether two places name one thing: the same name, of one kind (a guard, a context variable and a name an
+    /// expression reads are one kind here, as `resolve` reads them), in one namespace: the same folder, the workspace,
+    /// or one domain, which a flow names and a domain's folder holds. A name given nowhere is one thing in its scope:
+    /// a misspelt state's places are each other's
+    pub fn same_thing(&self, a: &Symbol, b: &Symbol) -> bool {
+        family(a.kind) == family(b.kind)
+            && a.name == b.name
+            && (a.scope == b.scope
+                || matches!(
+                    (&a.scope, &b.scope),
+                    (Scope::DomainIn(_) | Scope::DomainOf(_), Scope::DomainIn(_) | Scope::DomainOf(_))
+                ) && self.domain_folder(&a.scope).is_some_and(|d| Some(d) == self.domain_folder(&b.scope)))
+    }
+
+    /// every place that names what a symbol names, in the order of their files and places: where it is named alone
+    /// and where an expression reads it, and with `given` where it is given too. The same places from any of them
+    /// (`same_thing`), and the definitions among them are `resolve`'s
+    pub fn references(&self, symbol: &Symbol, given: bool) -> Vec<Located<'_>> {
+        let mut out: Vec<Located> = self
+            .all()
+            .filter(|(_, s)| {
+                s.name == symbol.name && (given || s.role != Role::Definition) && self.same_thing(s, symbol)
+            })
+            .collect();
+        out.sort_by(|(p, s), (q, t)| p.cmp(q).then(s.bytes.start.cmp(&t.bytes.start)));
+        out
     }
 
     /// whether a definition's scope is the one a name of `scope` lives in
