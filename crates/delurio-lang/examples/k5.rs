@@ -7,6 +7,9 @@
 //! - `key`: a new key and its value typed on a new line there, `note: …`, which leaves the text no YAML until its
 //!   colon is typed.
 //!
+//! Each key's time is what an editor waits for: T0's findings of the file, each placed on its range
+//! (`T0::diagnostics`), and on a flow.yaml its folder's load placed too.
+//!
 //! cargo run --release -p delurio-lang --example k5 -- <file>... [--runs N] [--slow]
 //!
 //! With `--slow`, each key over 10 ms is named on stderr: its kind, its number, what was typed so far on the line, how
@@ -19,6 +22,7 @@
 
 use std::time::Instant;
 
+use delurio_lang::diag::{Age, Tier};
 use delurio_lang::pos::{Encoding, Position, Range};
 use delurio_lang::t0::{Read, T0};
 use delurio_lang::workspace::{Change, Workspace};
@@ -65,7 +69,8 @@ fn keys(text: &str) -> Vec<String> {
     text.chars().map(String::from).collect()
 }
 
-/// one key typed at `at` (an LSP position), and T0 run on the file and, for a flow.yaml, its folder: the time T0 took
+/// one key typed at `at` (an LSP position), and T0 run on the file and, for a flow.yaml, its folder, its findings
+/// placed on their ranges: the time T0 took
 fn key(
     ws: &mut Workspace,
     t0: &mut T0,
@@ -80,12 +85,15 @@ fn key(
     let cpu = cpu_now();
     let started = Instant::now();
     let snap = ws.snapshot();
-    let found = t0.file(&snap, path);
-    if flow {
-        t0.load(&snap, dir);
+    let placed = t0.diagnostics(&snap, path);
+    if flow && let Some(finding) = t0.load(&snap, dir).finding {
+        t0.place(&snap, finding, Tier::T0, Age::of(&snap));
     }
     let wall = started.elapsed().as_micros();
-    (wall, cpu.zip(cpu_now()).map(|(a, b)| b - a), found.read)
+    std::hint::black_box(placed);
+    // the file was read just now: asking again reads nothing, and says how it was read
+    let read = t0.last_read(path).unwrap_or(Read::Unchanged);
+    (wall, cpu.zip(cpu_now()).map(|(a, b)| b - a), read)
 }
 
 /// the caret after a key: on its line, or at the next line's start after a Return

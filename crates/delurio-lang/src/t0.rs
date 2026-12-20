@@ -28,6 +28,8 @@ use delurio_core::nodepath;
 use delurio_core::schemas::{self, FORMAT, SchemaKind};
 use delurio_core::yaml;
 
+use crate::diag::{Age, Diagnostic, Tier, Tokens};
+use crate::pos::{LineIndex, Place};
 use crate::workspace::{Snapshot, key};
 
 /// how T0 read a file this time
@@ -61,14 +63,15 @@ pub struct Loaded {
     pub finding: Option<CheckResult>,
 }
 
-/// one part of a file read alone: its path of keys (one or two), its value, and its findings with their lines counted
-/// from the part's first
+/// one part of a file read alone: its path of keys (one or two), its value, its findings with their lines counted
+/// from the part's first, and its tokens in bytes from the part's first (to place a finding's end)
 struct Part {
     text: Arc<str>,
     parent: Option<String>,
     key: String,
     value: Value,
     failures: Vec<(usize, usize, String, String)>,
+    tokens: Tokens,
 }
 
 /// a finding about the keys (the frame), kept with the part it is placed in: its path, and its line from the part's
@@ -95,6 +98,11 @@ struct Known {
     in_parts: bool,
     /// the text is no YAML, as T0 found in one part: what `read_yaml` says of it (`T0::load` gives it for flow.yaml)
     broken: Option<Broken>,
+    /// where each part starts in the text, in bytes, and its hash, when the text was read in parts (`in_parts`)
+    layout: Layout,
+    /// a text's tokens, when it was not read in parts: read whole with findings, or parsed once to place a finding
+    /// in it (none of a text with a part that is no YAML: its findings are placed by the word)
+    tokens: Option<(Arc<str>, Arc<Tokens>)>,
 }
 
 /// what `read_yaml` says of a text T0 found no YAML in one part: the part's first byte, and the refusal or the first
@@ -159,7 +167,7 @@ impl T0 {
         }
         let beside = self.ids_beside(snap, &path);
         let known = self.files.entry(path.clone()).or_default();
-        let found = snap.reading(|| check_file(&path, text.as_deref(), known, &beside));
+        let found = snap.reading(|| check_file(&path, text.as_ref(), known, &beside));
         known.text = text;
         known.found = Some(found.clone());
         found
@@ -284,6 +292,61 @@ impl T0 {
         };
         Loaded { dir, finding }
     }
+
+    /// how T0 read the file the last time it read it (`Found::read`); None when it holds nothing of it
+    pub fn last_read(&self, path: &str) -> Option<Read> {
+        self.files.get(&key(path))?.found.as_ref().map(|f| f.read.clone())
+    }
+
+    /// the file's T0 findings (`file`), each placed on its range: tier T0, of the snapshot
+    pub fn diagnostics(&mut self, snap: &Snapshot, path: &str) -> Vec<Diagnostic> {
+        let age = Age::of(snap);
+        let found = self.file(snap, path);
+        found.schema.into_iter().map(|f| self.place(snap, f, Tier::T0, age)).collect()
+    }
+
+    /// a finding placed on its range in its file's text in the snapshot, the one its check read: its end from the
+    /// tokens of the part it is in when T0 holds the text in parts, else from the text's tokens, read once and kept
+    /// with the text
+    pub fn place(&mut self, snap: &Snapshot, finding: CheckResult, tier: Tier, age: Age) -> Diagnostic {
+        let path = key(&finding.file);
+        let Some(text) = snap.text(&path) else {
+            return Diagnostic::new(finding, tier, age, "", &LineIndex::new(""), None);
+        };
+        let owned;
+        let lines = match snap.document(&path) {
+            Some(doc) if Arc::ptr_eq(&doc.text, &text) => &doc.lines,
+            _ => {
+                owned = LineIndex::new(&text);
+                &owned
+            }
+        };
+        let at = lines.place_offset(&text, Place::new(finding.line, finding.column));
+        let tokens = self.tokens_at(&path, &text, at);
+        Diagnostic::new(finding, tier, age, &text, lines, tokens.as_deref())
+    }
+
+    /// the tokens to find the end of the one at `at` in the file's text, in the text's bytes: the part's that holds
+    /// `at`, when T0 holds the text in parts, else the text's
+    fn tokens_at(&mut self, path: &str, text: &Arc<str>, at: usize) -> Option<Arc<Tokens>> {
+        let fresh = |t: &Arc<str>| Arc::ptr_eq(t, text) || **t == **text;
+        if let Some(known) = self.files.get(path) {
+            if known.in_parts && known.found.is_some() && known.text.as_ref().is_some_and(fresh) {
+                let i = known.layout.partition_point(|&(start, _)| start <= at).checked_sub(1)?;
+                let (start, h) = known.layout[i];
+                let part = known.parts.get(&h)?;
+                return Some(Arc::new(part.tokens.moved(start)));
+            }
+            if let Some((t, tokens)) = &known.tokens
+                && fresh(t)
+            {
+                return Some(tokens.clone());
+            }
+        }
+        let tokens = Arc::new(Tokens::of_file(path, text)?);
+        self.files.entry(path.to_string()).or_default().tokens = Some((text.clone(), tokens.clone()));
+        Some(tokens)
+    }
 }
 
 fn result(rule: &str, file: &str, at: At, message: String, graph: &str, element: &str) -> CheckResult {
@@ -326,11 +389,13 @@ fn graph_beside(beside: &Beside, broken: Option<&str>) -> Option<String> {
 }
 
 /// the file read again, inside the snapshot's `reading`
-fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside) -> Found {
+fn check_file(path: &str, text: Option<&Arc<str>>, known: &mut Known, beside: &Beside) -> Found {
     let done = |schema: Vec<CheckResult>, read: Read| Found { path: path.to_string(), schema, read };
     // what T0 held of the text before is not of this one
     known.broken = None;
     known.in_parts = false;
+    known.layout.clear();
+    known.tokens = None;
     let Some(kind) = schemas::schema_kind_of(path) else {
         known.parts.clear();
         known.value = None;
@@ -344,12 +409,15 @@ fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside
     let mut kept: HashMap<u64, Part> = HashMap::new();
     let read = in_parts(path, kind, text, known, &mut kept, beside);
     match read {
-        Ok((schema, read, keep_old)) => {
-            // a text that is no YAML for now keeps the parts it no longer has, for when it is again
+        Ok((schema, read, keep_old, layout)) => {
+            // a text that is no YAML for now keeps the parts it no longer has, for when it is again; its findings are
+            // placed by the word, not by a tree of it
             if keep_old {
                 known.parts.extend(kept);
+                known.tokens = Some((text.clone(), Arc::default()));
             } else {
                 known.parts = kept;
+                known.layout = layout;
             }
             known.in_parts = !keep_old;
             known.value = None;
@@ -359,8 +427,14 @@ fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside
             known.parts.extend(kept);
             known.frame = None;
             known.value = None;
-            let mut found: Vec<CheckResult> =
-                schemas::validate_file(path).into_iter().map(|f| schema_result(path, f)).collect();
+            // the text parsed once, for its findings and the tokens that place them
+            let (mut found, tokens) = yaml::parsing_once(|| {
+                let found: Vec<CheckResult> =
+                    schemas::validate_file(path).into_iter().map(|f| schema_result(path, f)).collect();
+                let tokens = (!found.is_empty()).then(|| Tokens::of(text));
+                (found, tokens)
+            });
+            known.tokens = tokens.map(|t| (text.clone(), Arc::new(t)));
             found.sort_by_key(|f| (f.line, f.column));
             done(found, Read::Whole(why))
         }
@@ -371,6 +445,11 @@ fn check_file(path: &str, text: Option<&str>, known: &mut Known, beside: &Beside
 fn schema_result(path: &str, f: schemas::SchemaFinding) -> CheckResult {
     let graph = f.graph.unwrap_or_else(|| path.to_string());
     result("schema", path, At { line: f.line, column: f.column }, f.message, &graph, &f.element)
+}
+
+/// where a slice of a text starts in it, in bytes
+fn offset_in(text: &str, slice: &str) -> usize {
+    slice.as_ptr() as usize - text.as_ptr() as usize
 }
 
 /// a part of the text, before it is read: its text, its first line, the key above it
@@ -617,7 +696,7 @@ fn no_yaml(
     let line = place.line.max(1) - 1 - lines_before;
     // what `read_yaml` says: what delurio does not read, wherever it is, before any YAML error; when that is not in the
     // part, it is not T0's to say
-    let start = piece.text.as_ptr() as usize - text.as_ptr() as usize;
+    let start = offset_in(text, piece.text);
     let thrown = match (refused, first) {
         (Some(u), _) if (from..to).contains(&u.offset) => {
             let line = piece.line + u.line.max(1) - 1 - lines_before;
@@ -657,11 +736,16 @@ fn read_part(kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> Result<Part,
             })
             .collect()
     };
-    Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures })
+    let tokens = Tokens::of_document(piece.text, &parsed.doc);
+    Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures, tokens })
 }
 
+/// where each part starts in the text, in bytes, and its hash
+type Layout = Vec<(usize, u64)>;
+
 /// the file's schema findings from its parts, each read again only when its text changed: the findings, how it was
-/// read, and whether the parts T0 held before are to be kept beside the ones read now (the text is no YAML for now)
+/// read, whether the parts T0 held before are to be kept beside the ones read now (the text is no YAML for now), and
+/// where the parts are
 fn in_parts(
     path: &str,
     kind: SchemaKind,
@@ -669,11 +753,12 @@ fn in_parts(
     known: &mut Known,
     kept: &mut HashMap<u64, Part>,
     beside: &Beside,
-) -> Result<(Vec<CheckResult>, Read, bool), &'static str> {
+) -> Result<(Vec<CheckResult>, Read, bool, Layout), &'static str> {
     if !schemas::splits(kind, None) {
         return Err("its kind's schema does not check its keys apart");
     }
     let pieces = pieces(kind, text)?;
+    let layout: Layout = pieces.iter().map(|p| (offset_in(text, p.text), hash_of(p.parent, p.text))).collect();
     // each part's hash, first line, and whether it opens a value read in parts
     let mut order: Vec<(u64, usize, bool)> = Vec::with_capacity(pieces.len());
     let mut parsed = 0;
@@ -721,7 +806,7 @@ fn in_parts(
                         let at = At { line: piece.line + line, column };
                         let found = result("schema", path, at, said, &graph, &format!("{own_file}#"));
                         known.broken = broken;
-                        return Ok((vec![found], Read::Parts { parsed, of: pieces.len() }, true));
+                        return Ok((vec![found], Read::Parts { parsed, of: pieces.len() }, true, Layout::new()));
                     }
                 }
             }
@@ -772,7 +857,7 @@ fn in_parts(
     // a file written for another format is left to the format check
     let top = |k: &str| order.iter().map(|(h, _, _)| &kept[h]).find(|p| p.parent.is_none() && p.key == k);
     if top("schema").and_then(|p| p.value.as_str()).is_some_and(|s| s != FORMAT) {
-        return Ok((Vec::new(), Read::Parts { parsed, of: order.len() }, false));
+        return Ok((Vec::new(), Read::Parts { parsed, of: order.len() }, false, layout));
     }
     let part_line = |part: &(Option<String>, String)| {
         order.iter().find(|(h, _, _)| kept[h].parent == part.0 && kept[h].key == part.1).map(|&(_, line, _)| line)
@@ -832,7 +917,7 @@ fn in_parts(
         }
         out.sort_by_key(|f| (f.line, f.column));
     }
-    Ok((out, read, false))
+    Ok((out, read, false, layout))
 }
 
 /// whether a name is given twice

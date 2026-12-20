@@ -3,12 +3,14 @@
 // from the files. On the CLI's examples as they are, on files made to be read in parts (a domain of many actions,
 // findings about the keys, Turkish and Japanese keys, CRLF line ends), after edits of every kind laid as buffers,
 // each read by one T0 that keeps what it read before; and, run by hand, on the folder DELURIO_T0_ROOT names
-// (delurio's own graphs) with random edits on its largest files.
+// (delurio's own graphs) with random edits on its largest files. Each finding T0 places on its range from the tokens of
+// the part it is in is placed where the whole text's tokens place it.
 
 use delurio_core::check::CheckResult;
 use delurio_core::graph::load;
 use delurio_core::nodepath::{join2, normalize};
 use delurio_core::schemas::validate_file;
+use delurio_lang::diag::{Age, Diagnostic, Tier};
 use delurio_lang::t0::{Read, T0, value_of_parts};
 use delurio_lang::workspace::{Snapshot, Workspace};
 
@@ -30,16 +32,25 @@ fn whole(snap: &Snapshot, path: &str) -> Vec<Said> {
     out
 }
 
-fn of_t0(t0: &mut T0, snap: &Snapshot, path: &str) -> (Vec<Said>, Read) {
+fn of_t0(t0: &mut T0, snap: &Snapshot, path: &str) -> (Vec<Said>, Read, Vec<CheckResult>) {
     let found = t0.file(snap, path);
     let mut out: Vec<Said> = found.schema.iter().map(said).collect();
     out.sort();
-    (out, found.read)
+    (out, found.read, found.schema)
 }
 
-/// T0's findings of the file are the whole check's; how T0 read it
+/// T0 places the finding where the whole text's tokens place it
+fn placed_holds(t0: &mut T0, snap: &Snapshot, finding: CheckResult, what: &str) {
+    let age = Age::of(snap);
+    let ours = t0.place(snap, finding.clone(), Tier::T0, age);
+    let theirs = Diagnostic::in_snapshot(finding, Tier::T0, age, snap);
+    assert_eq!(ours.bytes, theirs.bytes, "{what}: {} placed", theirs.finding.message);
+    assert!(ours.bytes.start <= ours.bytes.end);
+}
+
+/// T0's findings of the file are the whole check's, and placed as the whole text's tokens place them; how T0 read it
 fn holds(t0: &mut T0, snap: &Snapshot, path: &str, what: &str) -> Read {
-    let (t, read) = of_t0(t0, snap, path);
+    let (t, read, found) = of_t0(t0, snap, path);
     let w = whole(snap, path);
     if t != w
         && let Ok(dump) = std::env::var("DELURIO_T0_DUMP")
@@ -48,12 +59,19 @@ fn holds(t0: &mut T0, snap: &Snapshot, path: &str, what: &str) -> Read {
         let _ = std::fs::write(dump, &*text);
     }
     assert_eq!(t, w, "{what}: {path} read {read:?}");
+    for f in found {
+        placed_holds(t0, snap, f, what);
+    }
     read
 }
 
 /// the load T0 gives a flow's folder is the folder's load read from the files
 fn load_holds(t0: &mut T0, snap: &Snapshot, dir: &str, what: &str) {
-    let ours = t0.load(snap, dir).finding.map(|r| (r.rule, r.file, r.line, r.column, r.message));
+    let finding = t0.load(snap, dir).finding;
+    if let Some(f) = finding.clone() {
+        placed_holds(t0, snap, f, what);
+    }
+    let ours = finding.map(|r| (r.rule, r.file, r.line, r.column, r.message));
     let theirs = snap.reading(|| match load(dir) {
         Ok(_) => None,
         Err(err) => {
