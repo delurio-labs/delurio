@@ -9,3 +9,7 @@ repository.workspace = true
 
 [dependencies]
 delurio-core = { path = "../delurio-core" }
+
+[dev-dependencies]
+# examples/k5.rs reads the thread's own CPU time (clock_gettime); the same libc the lockfile holds already
+libc = "0.2.191"
