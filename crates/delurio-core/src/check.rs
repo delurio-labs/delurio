@@ -51,9 +51,10 @@ pub const CHECK_USAGE: &str = "  delurio check <graphs folder>... [--strict] [--
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const FORMAT: &str = "delurio-graph/0";
-const SKIP: [&str; 5] = ["viz", "video", "recording", "node_modules", ".git"];
+/// the folders the check does not look into, beside any whose name starts with a dot
+pub(crate) const SKIP: [&str; 5] = ["viz", "video", "recording", "node_modules", ".git"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Error,
@@ -72,7 +73,7 @@ impl Level {
 }
 
 /// a place and what is there: a finding's note
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Note {
     pub file: String, // as given on the command line's side: relative to the working directory
     pub line: usize,
@@ -80,7 +81,7 @@ pub struct Note {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BaselineState {
     New,
@@ -97,7 +98,7 @@ impl BaselineState {
 }
 
 /// a finding of the check, in the order of the TypeScript object's keys
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckResult {
     pub rule: String,
@@ -293,7 +294,7 @@ fn graph_dirs_into(root: &str, out: &mut Vec<String>) {
 
 // every file under root that a schema covers (flow, ui, nav, nav.extracted, domain, catalog, needs, gaps, binding), in
 // path order
-fn graph_files(root: &str, out: &mut Vec<String>) {
+pub(crate) fn graph_files(root: &str, out: &mut Vec<String>) {
     for name in sorted_names(root) {
         if SKIP.contains(&name.as_str()) || name.starts_with('.') {
             continue;
@@ -1516,58 +1517,72 @@ fn each_checked(dirs: &[String]) -> Vec<Checked> {
     done.into_iter().zip(dirs).map(|(c, d)| c.unwrap_or_else(|| check_one(d, &mut domains))).collect()
 }
 
+/// what a check found, before anything is written: `delurio check` prints it as GNU error lines or as SARIF, and an
+/// editor takes it as it is (a unit's check, `units::check_unit`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// the findings, in the order `delurio check` gives them: by file, line, column, rule and message
+    pub results: Vec<CheckResult>,
+    /// a graph cannot be loaded, or is written for a newer format: exit 1, whatever --strict says
+    pub broken: bool,
+    /// how many graphs were checked
+    pub graphs: usize,
+    /// the needs files read, the needs they list, and the gaps among those (SPEC.md §13)
+    pub needs_files: usize,
+    pub needs: usize,
+    pub gaps: usize,
+    /// what was not looked for without the application's code, said once rather than as a finding each (SPEC.md §10)
+    pub said: Vec<String>,
+}
+
+impl Report {
+    /// `delurio check`'s exit code: 1 when a graph is broken, 2 under --strict when an error is found (one new since the
+    /// baseline, once findings are marked by one), else 0
+    pub fn exit_code(&self, strict: bool) -> i32 {
+        let failing = self.results.iter().any(|r| {
+            r.level == Level::Error
+                && !BREAKING.contains(&r.rule.as_str())
+                && r.baseline_state.is_none_or(|b| b == BaselineState::New)
+        });
+        if self.broken {
+            1
+        } else if strict && failing {
+            2
+        } else {
+            0
+        }
+    }
+}
+
+/// findings in the order `delurio check` gives them: by file, line, column, rule and message, as Node's `localeCompare`
+/// orders the texts
+pub(crate) fn in_check_order(results: &mut [CheckResult]) {
+    results.sort_by(|a, b| {
+        js::locale_compare(&a.file, &b.file)
+            .then(a.line.cmp(&b.line))
+            .then(a.column.cmp(&b.column))
+            .then_with(|| js::locale_compare(&a.rule, &b.rule))
+            .then_with(|| js::locale_compare(&a.message, &b.message))
+    });
+}
+
 pub fn check_main(args: &[String]) -> i32 {
     parsing_once(|| check_run(args))
 }
 
-fn check_run(args: &[String]) -> i32 {
-    let flag = |name: &str| -> Option<&str> {
-        let i = args.iter().position(|a| a == name)?;
-        args.get(i + 1).map(String::as_str)
-    };
-    let with_value = ["--baseline", "--format", "--output", "--app"];
-    let dirs: Vec<&String> = args
-        .iter()
-        .enumerate()
-        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && with_value.contains(&args[i - 1].as_str())))
-        .map(|(_, a)| a)
-        .collect();
-    if dirs.is_empty() {
-        eprintln!("usage:\n{CHECK_USAGE}");
-        return 1;
-    }
-    if let Some(not_folder) = dirs.iter().find(|d| !is_dir(d)) {
-        eprintln!("{not_folder} is not a folder\nusage:\n{CHECK_USAGE}");
-        return 1;
-    }
+/// what `delurio check <dirs>` finds, each graph and file once though one folder holds another: `app` is the
+/// application's repository root (`--app`), None for `--no-app`. It reads through the thread's sources (an editor's
+/// buffers, under `sources::reading`) and parses each text once (`parsing_once`); it prints nothing, and no baseline
+/// marks its findings.
+pub fn check_folders(dirs: &[String], app: Option<&str>) -> Report {
+    parsing_once(|| found(dirs, app))
+}
+
+fn found(dirs: &[String], app: Option<&str>) -> Report {
     // every folder given, each graph and file once though one folder holds another
     let roots: Vec<String> = dirs.iter().map(|d| resolve1(d)).collect();
     let dirs_of_graphs: IndexSet<String> = roots.iter().flat_map(|r| graph_dirs(r)).collect();
-    let strict = args.iter().any(|a| a == "--strict");
-    let format = flag("--format").unwrap_or("text");
-    let output = flag("--output");
-    let baseline = flag("--baseline");
-    if format != "text" && format != "sarif" {
-        eprintln!("--format is text or sarif, not {format}");
-        return 1;
-    }
-    let app_given = flag("--app");
-    if let Some(app) = app_given
-        && !is_dir(app)
-    {
-        eprintln!("--app {app} is not a folder\nusage:\n{CHECK_USAGE}");
-        return 1;
-    }
-    // --no-app: the graphs are here without the application's code, so what they name of it is not looked for (SPEC.md §10)
-    let no_app = args.iter().any(|a| a == "--no-app");
-    if no_app && app_given.is_some() {
-        eprintln!(
-            "--app names the application's code and --no-app says it is not here: give one of them\nusage:\n{CHECK_USAGE}"
-        );
-        return 1;
-    }
-    let app = if no_app { None } else { Some(resolve1(app_given.unwrap_or("."))) };
-
+    let app = app.map(resolve1);
     let mut results: Vec<CheckResult> = Vec::new();
     let mut kits: IndexSet<String> = IndexSet::new(); // the kits whose own findings are given
     let mut broken = false;
@@ -1651,30 +1666,11 @@ fn check_run(args: &[String]) -> i32 {
         let at = At { line: p.line, column: p.column };
         results.push(result(p.rule, &p.file, at, p.message.clone(), &p.graph, p.element.clone()));
     }
-    results.sort_by(|a, b| {
-        js::locale_compare(&a.file, &b.file)
-            .then(a.line.cmp(&b.line))
-            .then(a.column.cmp(&b.column))
-            .then_with(|| js::locale_compare(&a.rule, &b.rule))
-            .then_with(|| js::locale_compare(&a.message, &b.message))
-    });
+    in_check_order(&mut results);
 
-    if let Some(baseline) = baseline {
-        let prints = match baseline_prints(baseline) {
-            Ok(p) => p,
-            Err(message) => {
-                eprintln!("error: {message}");
-                return 1;
-            }
-        };
-        for r in &mut results {
-            r.baseline_state =
-                Some(if prints.contains(&fingerprint(r)) { BaselineState::Unchanged } else { BaselineState::New });
-        }
-    }
     // what --no-app did not look for, said once rather than as a finding each (SPEC.md §10)
     let mut said: Vec<String> = Vec::new();
-    if no_app {
+    if app.is_none() {
         let of = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let mut what = vec![
             count(anchors.anchors, "source anchor"),
@@ -1691,21 +1687,83 @@ fn check_run(args: &[String]) -> i32 {
             what.join(", ")
         ));
     }
-    let failing = results.iter().filter(|r| {
-        r.level == Level::Error
-            && !BREAKING.contains(&r.rule.as_str())
-            && r.baseline_state.is_none_or(|b| b == BaselineState::New)
-    });
-    let exit_code = if broken {
-        1
-    } else if strict && failing.count() > 0 {
-        2
-    } else {
-        0
+    Report {
+        results,
+        broken,
+        graphs: dirs_of_graphs.len(),
+        needs_files: needs.files,
+        needs: needs.needs,
+        gaps: needs.gaps,
+        said,
+    }
+}
+
+fn check_run(args: &[String]) -> i32 {
+    let flag = |name: &str| -> Option<&str> {
+        let i = args.iter().position(|a| a == name)?;
+        args.get(i + 1).map(String::as_str)
     };
+    let with_value = ["--baseline", "--format", "--output", "--app"];
+    let dirs: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && !(*i > 0 && with_value.contains(&args[i - 1].as_str())))
+        .map(|(_, a)| a)
+        .collect();
+    if dirs.is_empty() {
+        eprintln!("usage:\n{CHECK_USAGE}");
+        return 1;
+    }
+    if let Some(not_folder) = dirs.iter().find(|d| !is_dir(d)) {
+        eprintln!("{not_folder} is not a folder\nusage:\n{CHECK_USAGE}");
+        return 1;
+    }
+    let strict = args.iter().any(|a| a == "--strict");
+    let format = flag("--format").unwrap_or("text");
+    let output = flag("--output");
+    let baseline = flag("--baseline");
+    if format != "text" && format != "sarif" {
+        eprintln!("--format is text or sarif, not {format}");
+        return 1;
+    }
+    let app_given = flag("--app");
+    if let Some(app) = app_given
+        && !is_dir(app)
+    {
+        eprintln!("--app {app} is not a folder\nusage:\n{CHECK_USAGE}");
+        return 1;
+    }
+    // --no-app: the graphs are here without the application's code, so what they name of it is not looked for (SPEC.md §10)
+    let no_app = args.iter().any(|a| a == "--no-app");
+    if no_app && app_given.is_some() {
+        eprintln!(
+            "--app names the application's code and --no-app says it is not here: give one of them\nusage:\n{CHECK_USAGE}"
+        );
+        return 1;
+    }
+    let app = if no_app { None } else { Some(app_given.unwrap_or(".")) };
+    let dirs: Vec<String> = dirs.into_iter().cloned().collect();
+    let mut report = check_folders(&dirs, app);
+
+    if let Some(baseline) = baseline {
+        let prints = match baseline_prints(baseline) {
+            Ok(p) => p,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return 1;
+            }
+        };
+        for r in &mut report.results {
+            r.baseline_state =
+                Some(if prints.contains(&fingerprint(r)) { BaselineState::Unchanged } else { BaselineState::New });
+        }
+    }
+    let exit_code = report.exit_code(strict);
+    let results = &report.results;
+    let said = &report.said;
 
     if format == "sarif" {
-        let text = format!("{}\n", js::stringify_pretty(&sarif(&results, exit_code, &said), 2));
+        let text = format!("{}\n", js::stringify_pretty(&sarif(results, exit_code, said), 2));
         match output {
             None => {
                 let mut stdout = std::io::stdout().lock();
@@ -1722,7 +1780,7 @@ fn check_run(args: &[String]) -> i32 {
     }
     if format == "text" || output.is_some() {
         let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
-        for r in &results {
+        for r in results {
             let _ = writeln!(
                 stdout,
                 "{}:{}:{}: {}: {} [{}]",
@@ -1739,17 +1797,17 @@ fn check_run(args: &[String]) -> i32 {
         }
         let _ = stdout.flush();
         drop(stdout);
-        let graphs = dirs_of_graphs.len();
+        let graphs = report.graphs;
         let errors = results.iter().filter(|r| printed_level(r) == Level::Error).count();
         let warnings = results.iter().filter(|r| printed_level(r) == Level::Warning).count();
         // the gaps, once a flow has needs: every need that is missing, listed or not, and those the base run did not have
         let fresh =
             results.iter().filter(|r| r.rule == "need-gap" && r.baseline_state == Some(BaselineState::New)).count();
-        let gaps = if needs.files == 0 {
+        let gaps = if report.needs_files == 0 {
             String::new()
         } else {
             let new = if fresh > 0 { format!(" ({fresh} new)") } else { String::new() };
-            format!(", {} of {}{new}", count(needs.gaps, "gap"), count(needs.needs, "need"))
+            format!(", {} of {}{new}", count(report.gaps, "gap"), count(report.needs, "need"))
         };
         // the changes notes that writing flows say are missing (SPEC.md §4), once there is one
         let notes: Vec<&CheckResult> = results.iter().filter(|r| r.rule == "changes-note-gap").collect();
@@ -1760,7 +1818,7 @@ fn check_run(args: &[String]) -> i32 {
             let new = if new_notes > 0 { format!(" ({new_notes} new)") } else { String::new() };
             format!(", {}{new}", count(notes.len(), "missing changes note"))
         };
-        for s in &said {
+        for s in said {
             eprintln!("delurio check: note: {s}");
         }
         eprintln!(
