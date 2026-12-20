@@ -248,7 +248,9 @@ const configurations = explore(new Model(g.flow)).configs.length;
 
 The entry points are `graph`, `model`, `story`, `wireframe`, `kit`, `edges`, `html`, `nav`, `expr`, `spine`, `yaml` and `needs`, each with its types. They run the checker's Rust code in a native addon: values go in and come out as plain JavaScript objects, callbacks (`load`'s readers, `explore`'s `keep`, `evaluate`'s lookup, the warnings) are called as the code reaches them, and errors are real `GraphError`, `ModelError` and `KitError` instances. `renderSpine` lays the diagram out with the package's own elkjs. Under Node's permission model a process that imports them needs `--allow-addons`, and a bundler must leave `@delurio/cli` (and `@delurio/cli-*`) external. `yaml` reads a graph file's text as the CLI does (`readYaml`), refusing what SPEC.md §1 rules out before the text is resolved; a server that reads graphs it was sent should read them with it. `needs` reads a flow's needs (`readNeeds`) and gives the states and nodes that only missing needs are drawn as (`planned`), which a tool that walks the flow on the app leaves out. While the version is 0.x their API may change in any minor release: pin an exact version.
 
-The Rust crates are the same code for a Rust program: `delurio-core` (the graph, the model, every rule of `check`, `diff`, and the selection of `affected`, which takes the changed paths and the files of each side, so a program without a checkout can use it), `delurio-page` (the page) and `delurio` (the command line).
+The Rust crates are the same code for a Rust program: `delurio-core` (the graph, the model, every rule of `check`, its
+findings as data (`check_folders`) and a folder checked in parts, each graph folder alone (`units`), all of it reading
+an editor's unsaved buffers over the folder where it is given them (`sources`); `diff`, and the selection of `affected`, which takes the changed paths and the files of each side, so a program without a checkout can use it), `delurio-page` (the page) and `delurio` (the command line).
 
 ## Licence
 

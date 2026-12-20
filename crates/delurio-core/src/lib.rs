@@ -44,6 +44,7 @@ pub mod story;
 pub mod then;
 pub mod tutorial_check;
 pub mod ui_check;
+pub mod units;
 pub mod walks;
 pub mod wireframe;
 pub mod yaml;
