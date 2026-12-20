@@ -25,6 +25,7 @@ mod schema;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub use doc::document::Document;
 pub use errors::YamlIssue;
@@ -198,6 +199,22 @@ enum Kept {
 thread_local! {
     static READ: RefCell<Option<Read>> = const { RefCell::new(None) };
     static WARNINGS: RefCell<Vec<YamlIssue>> = const { RefCell::new(Vec::new()) };
+    static KNOWN: RefCell<Vec<(Arc<str>, Value)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `run`, with `read_yaml` giving each of `known`'s values for its text without reading the text again: an editor
+/// that holds a buffer's value already (delurio-lang's T0 builds it from the parts it parsed) lends it, so a load of
+/// the buffer's folder parses only the files it does not hold. A value lent is the one `read_yaml` gives for its text
+/// (delurio-lang's tests hold it to that); the values lent before are back once `run` returns.
+pub fn knowing<T>(known: Vec<(Arc<str>, Value)>, run: impl FnOnce() -> T) -> T {
+    struct Back(Vec<(Arc<str>, Value)>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            KNOWN.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _back = Back(KNOWN.replace(known));
+    run()
 }
 
 /// `run`, with every text it reads through `read_yaml`, `key_at` or `parse_document` parsed once; the same as `run`
@@ -221,6 +238,10 @@ pub fn parsing_once<T>(run: impl FnOnce() -> T) -> T {
 /// `parsing_once` each call gets its own copy, so a reader that changes the value changes no other reader's. A text
 /// that is not YAML, or holds what delurio does not read, is an error of kind Yaml at the place the parser gave.
 pub fn read_yaml(text: &str) -> Result<Value> {
+    let known = KNOWN.with_borrow(|k| k.iter().find(|(t, _)| **t == *text).map(|(_, v)| v.clone()));
+    if let Some(known) = known {
+        return Ok(known);
+    }
     let kept = READ.with_borrow(|r| {
         r.as_ref().and_then(|r| match r.values.get(text)? {
             Kept::Value(v) => Some(Ok(v.clone())),

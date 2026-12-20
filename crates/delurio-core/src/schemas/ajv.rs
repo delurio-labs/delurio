@@ -896,9 +896,71 @@ impl Validator {
 
     /// Every error Ajv gives for the value, in Ajv's order; empty when it is valid.
     pub fn validate<'a>(&self, data: &'a Value) -> Vec<AjvError<'a>> {
-        let mut run = Run { v: self, errors: Vec::new() };
+        let mut run = Run { v: self, errors: Vec::new(), descend: None };
         run.schema(self.root, At { data: Data::Value(data), path: "", sp: "#", prop: None });
         run.errors
+    }
+
+    /// The errors Ajv gives for the value, but for the properties and items whose instance path `descend` refuses:
+    /// those are not validated, and count as valid. Where every schema above a refused path is `separable`, the
+    /// errors are exactly `validate`'s that are not at or under a refused path (delurio-lang's T0 checks a large file
+    /// in parts so: its top-level keys here, each part's value on its own).
+    pub fn validate_pruned<'a>(&self, data: &'a Value, descend: &dyn Fn(&str) -> bool) -> Vec<AjvError<'a>> {
+        let mut run = Run { v: self, errors: Vec::new(), descend: Some(descend) };
+        run.schema(self.root, At { data: Data::Value(data), path: "", sp: "#", prop: None });
+        run.errors
+    }
+
+    /// Whether the errors the schema gives at an object, its own, never hang on whether the object's properties are
+    /// valid: the schema, the ones it refers to and the ones in its allOf have no not, anyOf, oneOf, if or
+    /// unevaluatedProperties (each of which asks whether another schema passed). Then an object's errors are its own
+    /// and those of each property apart, and a property's are the same whatever its siblings are.
+    pub fn separable(&self, id: SchemaId) -> bool {
+        self.separable_within(id, 0)
+    }
+
+    fn separable_within(&self, id: SchemaId, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let Some(o) = self.obj(id) else { return true };
+        o.not.is_none()
+            && o.any_of.is_none()
+            && o.one_of.is_none()
+            && o.if_.is_none()
+            && o.unevaluated_properties.is_none()
+            && o.reference.as_ref().is_none_or(|r| self.separable_within(r.target, depth + 1))
+            && o.all_of.iter().flatten().all(|&a| self.separable_within(a, depth + 1))
+    }
+
+    /// The schemas that validate the property `key` of an object the schema validates: its properties' entry for
+    /// the key, its patternProperties that match it, else its additionalProperties; through its $ref and its allOf.
+    /// None when one of them cannot be told without the object (an `if`, an `anyOf`, … on the way: not `separable`).
+    pub fn property_schemas(&self, id: SchemaId, key: &str) -> Option<Vec<SchemaId>> {
+        let mut out = Vec::new();
+        self.property_schemas_into(id, key, &mut out, 0).then_some(out)
+    }
+
+    fn property_schemas_into(&self, id: SchemaId, key: &str, out: &mut Vec<SchemaId>, depth: usize) -> bool {
+        if depth > 32 || !self.separable_within(id, 0) {
+            return false;
+        }
+        let Some(o) = self.obj(id) else { return true };
+        let named = o.properties.iter().flatten().filter(|(n, _)| *n == key).map(|&(_, s)| s);
+        let patterned = o
+            .pattern_properties
+            .iter()
+            .flatten()
+            .filter(|(p, _)| self.regex(p).is_some_and(|r| r.is_match(key)))
+            .map(|&(_, s)| s);
+        let mine: Vec<SchemaId> = named.chain(patterned).collect();
+        if mine.is_empty() {
+            out.extend(o.additional_properties);
+        } else {
+            out.extend(mine);
+        }
+        o.reference.as_ref().is_none_or(|r| self.property_schemas_into(r.target, key, out, depth + 1))
+            && o.all_of.iter().flatten().all(|&a| self.property_schemas_into(a, key, out, depth + 1))
     }
 }
 
@@ -913,6 +975,8 @@ struct At<'a, 's> {
 struct Run<'v, 'a> {
     v: &'v Validator,
     errors: Vec<AjvError<'a>>,
+    // the instance paths validated; None: every one (`validate_pruned`)
+    descend: Option<&'v dyn Fn(&str) -> bool>,
 }
 
 impl<'a> Run<'_, 'a> {
@@ -946,6 +1010,9 @@ impl<'a> Run<'_, 'a> {
     // a subschema at a property or an item of the value
     fn child(&mut self, id: SchemaId, at: At<'a, '_>, data: &'a Value, step: &str, sp: &str) -> bool {
         let path = format!("{}/{}", at.path, escape(step));
+        if self.descend.is_some_and(|descend| !descend(&path)) {
+            return true;
+        }
         self.schema(id, At { data: Data::Value(data), path: &path, sp, prop: at.prop })
     }
 
