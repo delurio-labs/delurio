@@ -69,7 +69,7 @@ test("the folder's own install at the pinned version runs only once the folder i
   fs.writeFileSync(path.join(root, 'node_modules/@delurio/cli/package.json'), '{"version":"0.27.0"}');
   const missing = server.choose({ folder: root, trusted: true, env, platform: 'linux' });
   assert.equal(missing.command, undefined);
-  assert.match(missing.missing, /^delurio\.yaml pins delurio 0\.28\.0, which is not on this machine: run `delurio check`/);
+  assert.match(missing.missing, /^delurio\.yaml pins delurio 0\.28\.0, which is not on this machine: run `pnpm dlx @delurio\/cli check`/);
 });
 
 test('with no pin: the trusted folder\'s own install, else the PATH\'s; a user\'s setting comes first', () => {
