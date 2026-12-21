@@ -5,24 +5,84 @@
 //   DELURIO_TEST_SERVER=<a delurio that has lsp> [DELURIO_TEST_FOLDER=<a graphs folder>] [DELURIO_TEST_FLOW=<its flow.yaml>] \
 //     node headless/run.js
 //
-// DELURIO_TEST_FOLDER is the CLI's examples/notes unless given (delurio's own graphs: ~/delurio/graphs). VS Code
-// 1.150.0 is fetched once into .vscode-test/. On Linux with no display, it draws to Xvfb where `xvfb-run` is on the
-// PATH (`xvfb-run -a node headless/run.js`), else to Chromium's headless platform (`--ozone-platform=headless`).
+// DELURIO_TEST_FOLDER is the CLI's examples/notes unless given (delurio's own graphs: ~/delurio/graphs). A folder no
+// delurio.yaml pins is copied as the graphs of a repository pinned to the server's release, as `delurio init` would
+// pin it, and nothing else of it is written. VS Code 1.150.0 and the YAML extension (redhat.vscode-yaml 2.0.0, from
+// Open VSX, its bytes checked) are fetched once into .vscode-test/. On Linux with no display, it draws to Xvfb where
+// `xvfb-run` is on the PATH (`xvfb-run -a node headless/run.js`), else to Chromium's headless platform
+// (`--ozone-platform=headless`). DELURIO_TEST_CODE=<a VS Code or Cursor binary> runs that editor instead, and
+// DELURIO_TEST_CODE_CLI=<its command line> installs the YAML extension where it is not VS Code's `bin/code` (Cursor's
+// `bin/cursor`).
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runTests } = require('@vscode/test-electron');
+const { spawnSync } = require('node:child_process');
+const { runTests, downloadAndUnzipVSCode, resolveCliPathFromVSCodeExecutablePath } = require('@vscode/test-electron');
+const server = require('../server');
+const schemas = require('../schemas');
 
 /** a release a week old or more, as the repository's supply-chain rule asks of what it pins */
 const VSCODE = '1.150.0';
 
+/** the YAML extension the schemas are given to: its last release, 16 Oct 2026, and its bytes */
+const YAML = {
+  version: '2.0.0',
+  url: 'https://open-vsx.org/api/redhat/vscode-yaml/2.0.0/file/redhat.vscode-yaml-2.0.0.vsix',
+  sha256: '4bba62ccda962b720dcb0829e85cf4109c94e86653dcd39fd7500c3687ad8c60',
+};
+
+/** the YAML extension's package, fetched once into .vscode-test/ and checked */
+async function yamlExtension() {
+  const file = path.join(__dirname, '..', '.vscode-test', `redhat.vscode-yaml-${YAML.version}.vsix`);
+  if (!fs.existsSync(file)) {
+    const res = await fetch(YAML.url);
+    if (!res.ok) throw new Error(`${YAML.url}: ${res.status}`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.part`, Buffer.from(await res.arrayBuffer()));
+    fs.renameSync(`${file}.part`, file);
+  }
+  const sum = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  if (sum !== YAML.sha256) throw new Error(`${file}: sha256 ${sum}, not ${YAML.sha256}`);
+  return file;
+}
+
+/** the folder to open: as given where a delurio.yaml pins it, else a pinned repository with a copy of it as graphs */
+function pinnedFolder(folder, serverBinary, profile) {
+  if (server.findPin(folder)) return folder;
+  const release = schemas.schemasOf(serverBinary, path.join(profile, 'release')).release;
+  if (!release) throw new Error(`${serverBinary} gives no release: a delurio from 0.27.0 on`);
+  const repo = path.join(profile, 'repo');
+  fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(repo, server.FILE), `delurio: ${release}\ngraphs: [graphs]\n`);
+  fs.cpSync(folder, path.join(repo, 'graphs'), { recursive: true });
+  return path.join(repo, 'graphs');
+}
+
 async function main() {
   const server = process.env.DELURIO_TEST_SERVER;
   if (!server) throw new Error('DELURIO_TEST_SERVER=<a delurio that has lsp> (cargo build -p delurio: target/debug/delurio)');
-  const folder = path.resolve(process.env.DELURIO_TEST_FOLDER ?? path.join(__dirname, '../../../examples/notes'));
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'delurio-vscode-'));
+  const given = path.resolve(process.env.DELURIO_TEST_FOLDER ?? path.join(__dirname, '../../../examples/notes'));
+  const folder = pinnedFolder(given, path.resolve(server), profile);
+  // the YAML extension, alone in the profile's extensions
+  const code = process.env.DELURIO_TEST_CODE ?? (await downloadAndUnzipVSCode(VSCODE));
+  const cli = process.env.DELURIO_TEST_CODE_CLI ?? resolveCliPathFromVSCodeExecutablePath(code);
+  const installed = spawnSync(
+    cli,
+    [
+      `--user-data-dir=${path.join(profile, 'user')}`,
+      `--extensions-dir=${path.join(profile, 'extensions')}`,
+      '--install-extension',
+      await yamlExtension(),
+    ],
+    { encoding: 'utf8', shell: process.platform === 'win32' },
+  );
+  if (installed.status !== 0) {
+    throw new Error(`the YAML extension was not installed: ${installed.stderr || installed.stdout}`);
+  }
   // the user's settings: the server to start, and nothing saved behind the suite's back
   fs.mkdirSync(path.join(profile, 'user/User'), { recursive: true });
   fs.writeFileSync(
@@ -31,13 +91,12 @@ async function main() {
   );
   const display = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
   try {
-    const code = await runTests({
-      version: VSCODE,
+    const exit = await runTests({
+      vscodeExecutablePath: code,
       extensionDevelopmentPath: path.join(__dirname, '..'),
       extensionTestsPath: path.join(__dirname, 'suite.js'),
       launchArgs: [
         folder,
-        '--disable-extensions',
         `--user-data-dir=${path.join(profile, 'user')}`,
         `--extensions-dir=${path.join(profile, 'extensions')}`,
         ...(display ? ['--ozone-platform=headless', '--disable-gpu'] : []),
@@ -48,7 +107,7 @@ async function main() {
         ...(process.env.DELURIO_TEST_FLOW ? { DELURIO_TEST_FLOW: process.env.DELURIO_TEST_FLOW } : {}),
       },
     });
-    process.exitCode = code;
+    process.exitCode = exit;
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });
   }
