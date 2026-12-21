@@ -45,6 +45,13 @@ The YAML extension has to be installed; without it the output channel says so, a
 before. JSON catalogs are not covered (VS Code's JSON extension takes no schema from another extension): `delurio
 init` still writes their setting, and the settings for other editors, for those who want the files.
 
+## `delurio` in the terminals
+
+Where no `delurio` is on the PATH, the editor's terminals opened from then on get one: a command in the extension's
+storage that runs the binary serving the folder, which runs the release the repository pins. Outside the editor, with
+nothing installed, the command is `pnpm dlx @delurio/cli <command>` or `npx @delurio/cli <command>`: the package is
+`@delurio/cli`, not `delurio`.
+
 ## Running it
 
 ```sh
@@ -80,6 +87,7 @@ The headless test fetches VS Code 1.150.0 and the YAML extension (2.0.0, from Op
 `.vscode-test/`, opens the folder (the CLI's `examples/notes` unless given; a folder no `delurio.yaml` pins is copied
 as the graphs of a repository pinned to the server's release), and holds what the person sees: a state typed that no
 transition reaches is found by the unit's check where it was typed, a target goes to its state, a rename of it writes
-every place that names it, and a key no flow has is marked by the YAML extension from delurio's own schema with no
-`delurio init`. Its edits stay in the buffer, which it reverts: the folder's files are the same bytes at the end, and
-nothing is written beside `delurio.yaml`. With no display, VS Code draws to Chromium's headless platform.
+every place that names it, a key no flow has is marked by the YAML extension from delurio's own schema with no
+`delurio init`, and the terminals' `delurio` runs the server's binary. Its edits stay in the buffer, which it reverts:
+the folder's files are the same bytes at the end, and nothing is written beside `delurio.yaml`. With no display, VS
+Code draws to Chromium's headless platform.
