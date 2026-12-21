@@ -19,6 +19,8 @@ format; [README.md](README.md) is what the commands do.
 - `editors/vscode`: a dev extension that starts the pinned `delurio lsp` in VS Code (its README.md); never published.
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
+- `alias/`: the npm package `delurio`, @delurio/cli at the same version under its own name (`pnpm dlx delurio init`).
+  A release moves its version and its dependency with the others', and stages it after the main package.
 
 ## The bar a change passes
 
