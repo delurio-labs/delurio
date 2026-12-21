@@ -138,4 +138,14 @@ exports.run = async function run() {
   assert.deepEqual(beside(), besideBefore, 'no .delurio/ and no .vscode/settings.json written beside delurio.yaml');
   log(`nothing written beside ${path.join(root, 'delurio.yaml')}`);
 
+  // `delurio` in the editor's terminals, where the PATH has none: it runs the server's binary
+  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const onPath = dirs.some((d) => fs.existsSync(path.join(d, 'delurio')));
+  if (!onPath && process.platform !== 'win32') {
+    const shim = api.terminalCommand();
+    assert.ok(shim, 'the terminals get a delurio');
+    const help = require('node:child_process').spawnSync(shim, ['--help'], { encoding: 'utf8' });
+    assert.match(`${help.stdout}${help.stderr}`, /^\s*delurio lsp\b/m);
+    log(`the terminals' delurio is ${shim}`);
+  }
 };

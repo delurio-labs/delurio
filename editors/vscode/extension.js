@@ -9,8 +9,11 @@
 //   itself (F(lsp.serve) `PIN_CHANGED`). The editor's unsaved text stays either way.
 // - The YAML extension (redhat.vscode-yaml) takes the graphs' schemas from the delurio that serves the folder
 //   (schemas.js): no `delurio init`, and nothing written into the repository.
+// - Where no `delurio` is on the PATH, the editor's terminals get one: the binary that serves a folder, which runs the
+//   release the repository there pins (every delurio from 0.27.0 on does), from the extension's storage.
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const vscode = require('vscode');
 const { LanguageClient } = require('vscode-languageclient/node');
@@ -24,6 +27,10 @@ const CHECK_SETTINGS = ['pauseMs', 'unitMemoryMb', 'folderMemoryMb', 'folderThre
 const running = new Map();
 let output;
 let status;
+/** the extension's context: its storage, and the terminals' environment */
+let extension;
+/** the `delurio` the editor's terminals run, where one was given */
+let terminalShim;
 
 /** a line in the output channel "delurio", and in the extension host's log */
 function say(line) {
@@ -111,11 +118,36 @@ async function start(folder) {
     await client.start();
     const info = client.initializeResult?.serverInfo;
     if (info) say(`${where}: the server is ${info.name} ${info.version}`);
+    giveTerminalCommand(chosen.command);
   } catch (e) {
     say(`${where}: the server did not start: ${e?.message ?? e}`);
     running.delete(key);
     showStatus();
   }
+}
+
+/**
+ * `delurio` in the editor's terminals, where the PATH has none: a command in the extension's storage that runs
+ * `command`, put first on the PATH of the terminals opened from now on. A delurio on the PATH is left alone.
+ */
+function giveTerminalCommand(command) {
+  if (!extension || server.onPath()) return;
+  const bin = path.join(extension.globalStorageUri.fsPath, 'bin');
+  const win = process.platform === 'win32';
+  const shim = path.join(bin, win ? 'delurio.cmd' : 'delurio');
+  const text = win ? `@"${command}" %*\r\n` : `#!/bin/sh\nexec '${command.replaceAll("'", "'\\''")}' "$@"\n`;
+  try {
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(shim, text, { mode: 0o755 });
+  } catch (e) {
+    say(`no delurio for the terminals: ${shim} cannot be written: ${e.message}`);
+    return;
+  }
+  const env = extension.environmentVariableCollection;
+  env.description = 'delurio: the release the folder pins, as `delurio`';
+  env.prepend('PATH', bin + path.delimiter);
+  terminalShim = shim;
+  say(`the editor's terminals run ${command} as delurio (${shim})`);
 }
 
 async function stop(folder) {
@@ -191,6 +223,7 @@ async function giveSchemas(context) {
 }
 
 async function activate(context) {
+  extension = context;
   output = vscode.window.createOutputChannel('delurio', { log: true });
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   const watcher = vscode.workspace.createFileSystemWatcher(`**/${server.FILE}`);
@@ -220,6 +253,7 @@ async function activate(context) {
   return {
     running: () => [...running.entries()].map(([folder, r]) => ({ folder, command: r.command, client: r.client })),
     schemasGiven,
+    terminalCommand: () => terminalShim,
   };
 }
 
