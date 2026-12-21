@@ -2,6 +2,18 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.28.0 (2026-12-21)
+
+The whole check comes into an editor: `delurio lsp` is a language server over stdio, for any editor or agent that speaks the Language Server Protocol, and it serves a folder by the release its `delurio.yaml` pins. No rule and no schema changes: it judges no graph differently, and `check` prints what it printed. A new command and two new crates bump the minor.
+
+- `delurio lsp [--stdio]` serves the folder it is started in with its findings in three tiers: a file's own as one types (T0), the whole check of the graph folder being edited on a pause in typing (T1), and the folder's on save (T2). Each finding says its rule and its tier; a T1 or T2 finding older than the text says its age, and moves with the text it was found in.
+- It answers go to definition and references for every id a graph gives or names, across the folder's files, hover, a file's outline, completion (the ids in scope, the keys and values the schema allows, catalog keys, WAI-ARIA roles) and rename. A rename writes every place that names the id alone as one edit, and is refused, with the places named, where an expression names the id or a generated or read-only file does. `delurio/model` and `delurio/screens` give the flow at the caret and its screens as data, with the version of their shape.
+- Its release is the folder's. A folder whose `delurio.yaml` pins this release is served; one with no pin is served, and every finding says so; one that pins another release gets one message and one finding on the pin's line, which name the release to start, and nothing else. It runs no other release and fetches nothing, and reads the file again when it is edited or changes on the disk.
+- The checks of T1 and T2 run in child processes, so one that stops never takes the server down. On Linux each is held to its memory (a graph folder's 2,048 MB, the folder's 4,096 MB on two threads), and one that outgrows it says `CHECK_TOO_LARGE` in one finding, with the setting to raise. A graph folder whose last check took over 2 s, or ran out of memory, is checked on save only. The settings, given at `initialize`: `check.unitMemoryMb`, `check.folderMemoryMb`, `check.folderThreads`, `check.saveOnlyAfterMs`, `check.pauseMs`.
+- `editors/vscode`, in the repository and not published: a dev extension that starts the release a folder pins as its language server, from the user's cache of releases or, in a folder VS Code trusts, from the folder's own `@delurio/cli` at that version.
+- The Rust crates: `delurio-lang`, the language engine `delurio lsp` answers with (no I/O of its own), and `delurio-check`, an editor's whole check in a child process, are new. `delurio-core` gains `sources` (every read of a project's files, an editor's unsaved buffers laid over the disk where it is given them), `check::check_folders` (what `check` finds, as data) and `units` (a folder checked in parts, each graph folder alone, whose findings put together are the whole check's).
+- README.md: Write a graph in an editor says what `delurio lsp` gives, and As a library names what `delurio-core` gained.
+
 ## 0.27.0 (2026-12-18)
 
 A repository writes the release its graphs are held to, and how they are checked, in one file: `delurio.yaml` (SPEC.md §14). Every delurio from this one on runs the release that file pins, however it was installed, so npm is one way to install delurio among others and no longer the pin. A key the file's release does not know is a new error, `config`, which fails `--strict`, so it bumps the minor.
