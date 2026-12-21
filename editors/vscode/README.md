@@ -27,10 +27,29 @@ another release is stopped and the new one started. Unsaved text stays.
 
 What runs, and from where, is in the output channel **delurio** and on the status bar.
 
+## The schemas, with no `delurio init`
+
+In a repository with a `delurio.yaml`, the YAML extension (redhat.vscode-yaml) holds every YAML file under the
+`graphs` folders it names (default: `graphs`), every binding (`binding.yaml`, `binding.*.yaml`, `*.binding.yaml`) and
+`delurio.yaml` itself to the schemas of the delurio that serves the folder, so its completion, hover and marks come
+from them (in the headless test, a key no flow has was marked 0.5 to 1.4 s after it was typed). Nothing is run by
+hand and nothing is written into the repository:
+
+- the extension gives the YAML extension each file's schema through its API, which comes before the workspace's
+  `yaml.schemas` and SchemaStore's (so a `flow.yaml` is not held to Estuary Flow's catalog, and settings an earlier
+  `delurio init` wrote change nothing);
+- the schemas are that binary's own, written once into the extension's storage by `delurio init --no-switch` in a
+  scratch folder there (every release from 0.27.0 on has it), so they move when the pin moves.
+
+The YAML extension has to be installed; without it the output channel says so, and the language server works as
+before. JSON catalogs are not covered (VS Code's JSON extension takes no schema from another extension): `delurio
+init` still writes their setting, and the settings for other editors, for those who want the files.
+
 ## Running it
 
 ```sh
 cd editors/vscode && npm ci
+code --install-extension redhat.vscode-yaml       # the schemas (Cursor: cursor --install-extension redhat.vscode-yaml)
 code --extensionDevelopmentPath="$PWD" <a folder of graphs>
 ```
 
@@ -50,13 +69,17 @@ user's setting only: a folder's own settings cannot name a binary to start.
 ## Tests
 
 ```sh
-npm test                                                                        # which delurio it starts (server.js)
+npm test                                                                        # which delurio starts; a file's schema
+DELURIO_TEST_SERVER=../../target/debug/delurio npm test                         # and the schemas that binary writes
 DELURIO_TEST_SERVER=../../target/debug/delurio npm run test:headless            # in VS Code, with no screen
 DELURIO_TEST_SERVER=… DELURIO_TEST_FOLDER=~/delurio/graphs npm run test:headless # on delurio's own graphs
+DELURIO_TEST_SERVER=… DELURIO_TEST_CODE=<cursor binary> DELURIO_TEST_CODE_CLI=<its bin/cursor> npm run test:headless
 ```
 
-The headless test fetches VS Code 1.150.0 once into `.vscode-test/`, opens the folder (the CLI's `examples/notes`
-unless given), and holds what the person sees: a state typed that no transition reaches is found by the unit's check
-where it was typed, a target goes to its state, and a rename of it writes every place that names it. Its edits stay
-in the buffer, which it reverts: the folder's files are the same bytes at the end. With no display, VS Code draws to
-Chromium's headless platform.
+The headless test fetches VS Code 1.150.0 and the YAML extension (2.0.0, from Open VSX, its SHA-256 checked) once into
+`.vscode-test/`, opens the folder (the CLI's `examples/notes` unless given; a folder no `delurio.yaml` pins is copied
+as the graphs of a repository pinned to the server's release), and holds what the person sees: a state typed that no
+transition reaches is found by the unit's check where it was typed, a target goes to its state, a rename of it writes
+every place that names it, and a key no flow has is marked by the YAML extension from delurio's own schema with no
+`delurio init`. Its edits stay in the buffer, which it reverts: the folder's files are the same bytes at the end, and
+nothing is written beside `delurio.yaml`. With no display, VS Code draws to Chromium's headless platform.

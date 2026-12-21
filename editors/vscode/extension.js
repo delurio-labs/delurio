@@ -7,12 +7,15 @@
 // - When the pin changes (an edit of delurio.yaml, a pull, a branch switch), the folder's server is chosen again: a
 //   change that moves to another release stops the old server and starts the new one; else the server reads the pin
 //   itself (F(lsp.serve) `PIN_CHANGED`). The editor's unsaved text stays either way.
+// - The YAML extension (redhat.vscode-yaml) takes the graphs' schemas from the delurio that serves the folder
+//   (schemas.js): no `delurio init`, and nothing written into the repository.
 'use strict';
 
 const path = require('node:path');
 const vscode = require('vscode');
 const { LanguageClient } = require('vscode-languageclient/node');
 const server = require('./server');
+const schemas = require('./schemas');
 
 /** the settings `delurio lsp` takes at `initialize` (crates/delurio/src/lsp/mod.rs `Init`) */
 const CHECK_SETTINGS = ['pauseMs', 'unitMemoryMb', 'folderMemoryMb', 'folderThreads', 'saveOnlyAfterMs'];
@@ -150,6 +153,43 @@ async function repinned(uri) {
   }
 }
 
+/** the YAML extension's schema of each graph file, from the delurio that serves its folder (schemas.js) */
+async function giveSchemas(context) {
+  const yaml = vscode.extensions.getExtension('redhat.vscode-yaml');
+  if (!yaml) {
+    say(
+      "the YAML extension (redhat.vscode-yaml) is not installed: the graphs' keys have no completion or hover from " +
+        "delurio's schemas; install it, and they follow the release the folder pins",
+    );
+    return false;
+  }
+  const api = await yaml.activate();
+  const told = new Set();
+  const requestSchema = schemas.contributor({
+    storage: context.globalStorageUri.fsPath,
+    serving: (dir) => {
+      const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(dir));
+      const chosen = server.choose({
+        folder: dir,
+        setting: folder ? serverPath(folder) : undefined,
+        trusted: vscode.workspace.isTrusted,
+      });
+      return chosen.command;
+    },
+    said: (line) => {
+      if (!told.has(line)) say(line);
+      told.add(line);
+    },
+  });
+  const given = api?.registerContributor?.('delurio', requestSchema, () => undefined);
+  say(
+    given
+      ? "the YAML extension takes the graphs' schemas from the delurio that serves each folder"
+      : 'the YAML extension took no schema contributor',
+  );
+  return Boolean(given);
+}
+
 async function activate(context) {
   output = vscode.window.createOutputChannel('delurio', { log: true });
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
@@ -171,9 +211,16 @@ async function activate(context) {
       await Promise.all(e.added.map(start));
     }),
   );
+  const schemasGiven = await giveSchemas(context).catch((e) => {
+    say(`the YAML extension took no schemas: ${e?.message ?? e}`);
+    return false;
+  });
   await Promise.all((vscode.workspace.workspaceFolders ?? []).map(start));
-  // for the headless test (test/headless): what runs for each folder
-  return { running: () => [...running.entries()].map(([folder, r]) => ({ folder, command: r.command, client: r.client })) };
+  // for the headless test (test/headless): what runs for each folder, and whether the YAML extension takes the schemas
+  return {
+    running: () => [...running.entries()].map(([folder, r]) => ({ folder, command: r.command, client: r.client })),
+    schemasGiven,
+  };
 }
 
 async function deactivate() {

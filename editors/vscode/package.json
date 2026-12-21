@@ -71,7 +71,7 @@
     }
   },
   "scripts": {
-    "test": "node --test test/server.test.js",
+    "test": "node --test test/server.test.js test/schemas.test.js",
     "test:headless": "node headless/run.js"
   },
   "dependencies": {

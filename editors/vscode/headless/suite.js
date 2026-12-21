@@ -1,7 +1,8 @@
 // What the person sees in VS Code with the extension on a folder of graphs (run.js starts it): the server the user's
 // setting names runs; a state typed that no transition reaches is found by the unit's check (T1) where it was typed;
-// a target goes to its state; a rename of it writes every place that names it, as one edit. The edits stay in the
-// buffer: it is reverted, and the file on the disk is the same bytes at the end.
+// a target goes to its state; a rename of it writes every place that names it, as one edit; a key no flow has is
+// found by the YAML extension, held to the server's own schemas with no `delurio init`. The edits stay in the buffer:
+// it is reverted, the file on the disk is the same bytes at the end, and nothing is written beside the project file.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -47,6 +48,11 @@ function log(line) {
 exports.run = async function run() {
   const folder = process.env.DELURIO_TEST_FOLDER;
   const api = await vscode.extensions.getExtension('delurio-labs.delurio-dev').activate();
+  // the repository's root, where `delurio init` would write .delurio/ and .vscode/settings.json
+  let root = folder;
+  while (!fs.existsSync(path.join(root, 'delurio.yaml')) && path.dirname(root) !== root) root = path.dirname(root);
+  const beside = () => ['.delurio', '.vscode/settings.json'].map((f) => fs.existsSync(path.join(root, f)));
+  const besideBefore = beside();
   const file = flowToOpen(folder);
   const before = fs.readFileSync(file);
   log(`${path.relative(folder, file)} in ${folder}`);
@@ -108,4 +114,28 @@ exports.run = async function run() {
     'the finding goes once the text is reverted',
   );
   log('reverted; the file is unchanged');
+
+  // the schemas with no `delurio init`: a key no flow has, typed at the top, is found by the YAML extension, held to
+  // the schemas the server itself wrote into the extension's storage, not to SchemaStore's flow.yaml
+  assert.equal(api.schemasGiven, true, 'the YAML extension takes the schemas');
+  const key = 'headlessNoSuchKey';
+  const keyTypedAt = Date.now();
+  await editor.edit((e) => e.insert(new vscode.Position(0, 0), `${key}: 1\n`));
+  const bySchema = await until(
+    () =>
+      vscode.languages
+        .getDiagnostics(doc.uri)
+        .find((d) => String(d.source).startsWith('yaml-schema') && d.message.includes(key)),
+    "the YAML extension holds the flow to delurio's schema",
+    shown,
+  );
+  assert.equal(bySchema.range.start.line, 0);
+  assert.match(String(bySchema.source), /delurio/);
+  assert.doesNotMatch(String(bySchema.source), /schemastore/i);
+  log(`schema finding "${bySchema.message}" (${bySchema.source}) ${Date.now() - keyTypedAt} ms after the key`);
+  await vscode.commands.executeCommand('workbench.action.files.revert');
+  assert.ok(fs.readFileSync(file).equals(before), 'the file on the disk is unchanged');
+  assert.deepEqual(beside(), besideBefore, 'no .delurio/ and no .vscode/settings.json written beside delurio.yaml');
+  log(`nothing written beside ${path.join(root, 'delurio.yaml')}`);
+
 };
