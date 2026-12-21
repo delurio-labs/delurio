@@ -18,9 +18,9 @@ read it.
 | pins none | no | the `delurio` on the PATH |
 
 It fetches nothing, and starts no other release for a pinned folder: where the pinned one is not on the machine, it
-says how to get it (`delurio check` in the folder once, with any delurio from 0.27.0 on, keeps it in the cache). A
-release older than `delurio lsp` is not started: its `--help` names no `delurio lsp`, and the extension says so. With no
-pin, the server says on every finding that there is none and which version gave it.
+says how to get it (`pnpm dlx @delurio/cli check` in the folder once, or any delurio from 0.27.0 on, keeps it in the
+cache). A release older than `delurio lsp` is not started: its `--help` names no `delurio lsp`, and the extension says
+so. With no pin, the server says on every finding that there is none and which version gave it.
 
 When `delurio.yaml` changes (an edit, a pull, a branch switch), the folder's server is chosen again: one that moves to
 another release is stopped and the new one started. Unsaved text stays.

@@ -124,8 +124,9 @@ function choose({ folder, setting, trusted, env = process.env, platform = proces
     return {
       pin,
       missing:
-        `${path.basename(pin.file)} pins delurio ${pin.version}, which is not on this machine: run \`delurio check\` ` +
-        `in the folder once with any delurio from 0.27.0 on (it keeps the pinned release in ${cache ?? 'the user cache'}), ` +
+        `${path.basename(pin.file)} pins delurio ${pin.version}, which is not on this machine: run ` +
+        `\`pnpm dlx @delurio/cli check\` (or \`npx @delurio/cli check\`) in the folder once (any delurio from ` +
+        `0.27.0 on keeps the pinned release in ${cache ?? 'the user cache'}), ` +
         `or install @delurio/cli ${pin.version} in it`,
     };
   }
