@@ -49,8 +49,8 @@ init` still writes their setting, and the settings for other editors, for those 
 
 Where no `delurio` is on the PATH, the editor's terminals opened from then on get one: a command in the extension's
 storage that runs the binary serving the folder, which runs the release the repository pins. Outside the editor, with
-nothing installed, the command is `pnpm dlx @delurio/cli <command>` or `npx @delurio/cli <command>`: the package is
-`@delurio/cli`, not `delurio`.
+nothing installed, the command is `pnpm dlx @delurio/cli <command>` or `npx @delurio/cli <command>`, and from the
+first release after 0.28.0 also `pnpm dlx delurio <command>` (the npm package `delurio`, the same command line).
 
 ## Running it
 

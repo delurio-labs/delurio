@@ -75,3 +75,18 @@ jobs:
           node --test tests/node/
           npx delurio --help
           node node_modules/@delurio/cli/js/cli.js check examples --strict
+      # the npm name `delurio`, packed as it is published: a project with it alone runs @delurio/cli through its bin
+      # (here the packed one, in place of the registry's at that version)
+      - name: The alias delurio, installed alone, runs the same command line
+        run: |
+          cp LICENSE NOTICE alias/
+          npm pack ./alias --pack-destination "$RUNNER_TEMP/packs"
+          tar -tzf "$RUNNER_TEMP/packs/delurio-0"*.tgz | sort
+          app="$RUNNER_TEMP/alias-app"
+          mkdir -p "$app" && cd "$app"
+          main=$(ls "$RUNNER_TEMP/packs/"delurio-cli-0*.tgz)
+          echo "{ \"name\": \"alias-app\", \"private\": true, \"overrides\": { \"@delurio/cli\": \"file:$main\" } }" > package.json
+          npm install --ignore-scripts --omit=optional --no-audit --no-fund "$RUNNER_TEMP/packs/"delurio-0*.tgz "$RUNNER_TEMP/packs/"delurio-cli-linux-x64-gnu-*.tgz
+          cp -r "$GITHUB_WORKSPACE/examples" .
+          npx delurio --help 2>&1 | grep -q '^  delurio check'
+          npx delurio check examples --strict

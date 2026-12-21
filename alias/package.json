@@ -1,0 +1,14 @@
+{
+  "name": "delurio",
+  "version": "0.28.0",
+  "description": "delurio's command line under its own name: @delurio/cli at the same version, which runs the release a repository's delurio.yaml pins. pnpm dlx delurio init; npx delurio check.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": { "type": "git", "url": "git+https://github.com/delurio-labs/delurio.git", "directory": "alias" },
+  "homepage": "https://delur.io",
+  "bugs": "https://github.com/delurio-labs/delurio/issues",
+  "bin": { "delurio": "cli.js" },
+  "files": ["cli.js", "README.md", "LICENSE", "NOTICE"],
+  "dependencies": { "@delurio/cli": "0.28.0" },
+  "engines": { "node": ">=26" }
+}

@@ -1,7 +1,7 @@
 # A tag vX.Y.Z releases that version from one build per platform: the `delurio` binary and the Node addon of the npm
-# package. The binaries go to the GitHub release with their checksums. To npm, every platform package and the main
-# package are staged with provenance (trusted publishing, no token): each goes live only when a maintainer approves it
-# on npmjs.com, with 2FA. As a container image (the static musl binary, amd64 and arm64) it goes to GHCR, signed with
+# package. The binaries go to the GitHub release with their checksums. To npm, every platform package, the main
+# package and the alias `delurio` (alias/) are staged with provenance (trusted publishing, no token): each goes live
+# only when a maintainer approves it on npmjs.com, with 2FA. As a container image (the static musl binary, amd64 and arm64) it goes to GHCR, signed with
 # cosign and attested.
 name: release
 
@@ -150,8 +150,9 @@ jobs:
       - name: The tag is the version of every package
         run: |
           test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
-          for d in npm/*/; do test "v$(node -p "require('./$d/package.json').version")" = "$GITHUB_REF_NAME"; done
+          for d in npm/*/ alias/; do test "v$(node -p "require('./$d/package.json').version")" = "$GITHUB_REF_NAME"; done
           node -e 'const p = require("./package.json"); for (const [n, v] of Object.entries(p.optionalDependencies)) if (v !== p.version) throw new Error(`${n} is at ${v}`)'
+          node -e 'const v = require("./package.json").version, a = require("./alias/package.json").dependencies["@delurio/cli"]; if (a !== v) throw new Error(`alias/ depends on @delurio/cli ${a}`)'
       # npm ci refuses a lockfile that cannot hold the platform packages of the version being built (they are
       # published with it); npm install --no-save installs every other package at the version the lockfile pins
       - run: npm install --no-save --ignore-scripts --omit=optional --no-audit --no-fund
@@ -176,6 +177,11 @@ jobs:
         run: |
           for d in npm/*/; do (cd "$d" && npm stage publish --access public); done
           npm stage publish --access public
+      # `delurio`, the npm name: @delurio/cli at this version under its own name (alias/), approved after it
+      - name: Stage the alias delurio
+        run: |
+          cp LICENSE NOTICE alias/
+          cd alias && npm stage publish --access public
 
   image:
     needs: build
