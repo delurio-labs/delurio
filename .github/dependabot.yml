@@ -26,6 +26,12 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # napi-rs: the code its macros write calls functions of the napi crate that a given release has, and the crates'
+      # own requirements do not say which; crates/delurio-node/Cargo.toml pins them with `=`. Dependabot moves each
+      # alone (#78: napi-derive 3.8.0 beside napi 3.16.2, which does not compile), so they move by hand, in one
+      # change. Security updates still come.
+      - dependency-name: "napi*"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
 
   # .github/workflows: the commit SHA of each `uses:` and the version in the comment beside it
   - package-ecosystem: "github-actions"
