@@ -1,0 +1,39 @@
+# Weekly version updates, in one pull request: every ecosystem below is in the group `weekly`, so the crates and the
+# actions move together, on Monday morning in Tokyo. Nothing younger than 7 days (the rule ci.yml's supply-chain job
+# holds Cargo.lock to) and no majors: a new major is a change of its own. Nothing here merges anything.
+# The Dockerfile has no block: its base is `scratch`, which has no version to move.
+version: 2
+
+multi-ecosystem-groups:
+  weekly:
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Asia/Tokyo"
+    # `deps: bump …`, the `<area>: …` subject of AGENTS.md; a group's prefix is set here, never in a block
+    commit-message:
+      prefix: "deps"
+
+updates:
+  # the workspace root: Cargo.toml, crates/* and Cargo.lock
+  - package-ecosystem: "cargo"
+    directory: "/"
+    multi-ecosystem-group: "weekly"
+    patterns: ["*"]
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # .github/workflows: the commit SHA of each `uses:` and the version in the comment beside it
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    multi-ecosystem-group: "weekly"
+    patterns: ["*"]
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
