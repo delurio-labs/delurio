@@ -20,8 +20,8 @@ delurio = { path = "../delurio" }
 delurio-core = { path = "../delurio-core" }
 delurio-page = { path = "../delurio-page" }
 indexmap = "2.14.2"
-napi = { version = "=3.16.1", default-features = false, features = ["napi9"] }
-napi-derive = { version = "=3.7.0", default-features = false, features = ["type-def"] }
+napi = { version = "=3.16.2", default-features = false, features = ["napi9"] }
+napi-derive = { version = "=3.8.0", default-features = false, features = ["type-def"] }
 serde = "1.0.229"
 # the values the addon hands JavaScript, written as JSON (the version napi-rs itself locks)
 serde_json = "1.0.154"
@@ -34,4 +34,4 @@ mimalloc-safe = { version = "=0.1.71", features = ["local_dynamic_tls", "skip_co
 libmimalloc-sys2 = { version = "=0.1.67", default-features = false, features = ["extended"] }
 
 [build-dependencies]
-napi-build = "=2.6.0"
+napi-build = "=2.7.0"
