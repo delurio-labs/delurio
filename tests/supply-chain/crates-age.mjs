@@ -22,10 +22,42 @@ const packages = [...lock.matchAll(/\[\[package\]\]\nname = "([^"]+)"\nversion =
 const week = 7 * 24 * 3600 * 1000;
 const now = Date.now();
 let young = 0;
-for (const { name, version } of packages) {
-  const res = await fetch(`https://crates.io/api/v1/crates/${name}/${version}`, { headers: { 'User-Agent': 'delurio-ci (supply-chain age check)' } });
-  if (!res.ok) throw new Error(`${name} ${version}: crates.io answered ${res.status}`);
-  const created = Date.parse((await res.json()).version.created_at);
+// The registry's index says when each version was published (`pubtime`, which Cargo's own publish-age rule reads). It
+// is made to be asked for every crate; crates.io's API answers 429 to a lockfile of hundreds.
+const indexPath = (name) => {
+  const n = name.toLowerCase();
+  if (n.length <= 2) return `${n.length}/${n}`;
+  return n.length === 3 ? `3/${n[0]}/${n}` : `${n.slice(0, 2)}/${n.slice(2, 4)}/${n}`;
+};
+// a dropped connection or a busy server is asked again, five times in all
+const ask = async (url) => {
+  for (let attempt = 1; ; attempt++) {
+    let why;
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': 'delurio-ci (supply-chain age check)' } });
+      if (res.ok) return await res.text();
+      why = new Error(`${url} answered ${res.status}`);
+      if (res.status !== 429 && res.status < 500) attempt = 5;
+    } catch (cause) {
+      why = new Error(`${url} did not answer`, { cause });
+    }
+    if (attempt >= 5) throw why;
+    await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
+  }
+};
+const publishedAt = async ({ name, version }) => {
+  const lines = (await ask(`https://index.crates.io/${indexPath(name)}`)).split('\n').filter((l) => l !== '');
+  // the index leaves a version's build metadata in; the lockfile does too
+  const created = Date.parse(lines.map((l) => JSON.parse(l)).find((v) => v.vers === version)?.pubtime);
+  if (Number.isNaN(created)) throw new Error(`${name} ${version}: the index does not say when it was published`);
+  return created;
+};
+const published = [];
+for (let i = 0; i < packages.length; i += 16) {
+  published.push(...(await Promise.all(packages.slice(i, i + 16).map(publishedAt))));
+}
+for (const [i, { name, version }] of packages.entries()) {
+  const created = published[i];
   const days = (now - created) / (24 * 3600 * 1000);
   if (now - created >= week) continue;
   const why = allowed.get(`${name} ${version}`);
@@ -35,7 +67,6 @@ for (const { name, version } of packages) {
   }
   young++;
   console.log(`${name} ${version}: published ${days.toFixed(1)} days ago; a version waits 7 days`);
-  await new Promise((r) => setTimeout(r, 250));
 }
 console.log(`${packages.length} crates, ${young} younger than 7 days`);
 process.exit(young === 0 ? 0 : 1);
