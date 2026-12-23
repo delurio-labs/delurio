@@ -26,7 +26,7 @@ pub mod uri;
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, select, unbounded};
+use crossbeam_channel::{Receiver, Sender, select, unbounded};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response, ResponseError};
 use serde_json::{Value, json};
 
@@ -36,7 +36,7 @@ use delurio_check::child::{
     FOLDER_MEMORY_SETTING, FOLDER_THREADS_SETTING, Limits, Outcome, Program, SAVE_ONLY_SETTING, UNIT_MEMORY_SETTING,
     thousands,
 };
-use delurio_check::plan::{Part, Plan};
+use delurio_check::plan::{Part, Plan, Reads};
 use delurio_check::request::{Buffers, Request as CheckRequest, Settings};
 use delurio_core::check::VERSION;
 use delurio_core::nodepath::{basename, cwd, dirname, join2};
@@ -62,6 +62,8 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// the least memory a check child is given: under it the child cannot even be started (the kernel ends an `execve`
 /// that cannot map the binary with SIGSEGV), so a setting below it is not taken
 pub const MIN_MEMORY_MB: u64 = 256;
+/// the stack of the thread that prepares a check: it reads YAML as the check does, on the check's stack
+const STACK: usize = 256 * 1024 * 1024;
 /// the positions the server speaks: LSP's default (F(lsp.serve) `starting`)
 const ENC: Encoding = Encoding::Utf16;
 
@@ -211,8 +213,35 @@ struct Pending {
     file: String,
 }
 
+/// what a check is asked with, a pause's (T1) or a save's (T2): on a large folder that reads and hashes hundreds of
+/// files, so a thread of its own does it (`Server::prepare`) and no key waits for it
+struct Prepared {
+    /// which of the checks being prepared it is (`Server::preparing`)
+    id: u64,
+    asked: Asked,
+    snap: Snapshot,
+    age: Age,
+    file: String,
+}
+
+enum Asked {
+    /// T1: how the folder is checked as its buffers are, and the part that gives the file's findings, what its check
+    /// reads, its request and its key; None where the file is of no part
+    Part(Plan, Option<(Part, Reads, CheckRequest, Key)>),
+    /// T2: the request and the key of the folder's check on its saved files
+    Folder(CheckRequest, Key),
+}
+
+/// a check being prepared
+struct Preparing {
+    tier: Tier,
+    /// the files whose text changed since it began
+    changed: BTreeSet<String>,
+}
+
 enum Event {
     Message(Message),
+    Prepared(Box<Prepared>),
     Done(Done),
     Pause,
     Gone,
@@ -241,6 +270,10 @@ struct Server<'c> {
     pending: HashMap<u64, Pending>,
     /// the file a pause in typing checks, and when
     pause: Option<(Instant, String)>,
+    /// the checks being prepared, by id
+    preparing: HashMap<u64, Preparing>,
+    next_prepared: u64,
+    prepared: (Sender<Box<Prepared>>, Receiver<Box<Prepared>>),
     findings: Findings,
     /// the parts already told to run on save only, and why
     said_save_only: HashMap<Part, SaveOnly>,
@@ -271,6 +304,9 @@ impl<'c> Server<'c> {
             cache: Cache::default(),
             pending: HashMap::new(),
             pause: None,
+            preparing: HashMap::new(),
+            next_prepared: 0,
+            prepared: unbounded(),
             findings: Findings::new(cwd()),
             said_save_only: HashMap::new(),
             not_taken: init.said,
@@ -312,6 +348,7 @@ impl<'c> Server<'c> {
             let event = select! {
                 recv(self.connection.receiver) -> m => m.map_or(Event::Gone, Event::Message),
                 recv(self.done) -> d => d.map_or(Event::Gone, Event::Done),
+                recv(self.prepared.1) -> p => p.map_or(Event::Gone, Event::Prepared),
                 default(wait) => Event::Pause,
             };
             match event {
@@ -322,6 +359,7 @@ impl<'c> Server<'c> {
                     }
                 }
                 Event::Done(done) => self.finished(done),
+                Event::Prepared(prepared) => self.prepared(*prepared),
                 Event::Message(Message::Request(request)) => match self.connection.handle_shutdown(&request) {
                     Ok(true) => return 0,
                     Ok(false) => self.request(request),
@@ -391,6 +429,7 @@ impl<'c> Server<'c> {
         let (checks, done) = Server::checks(&self.program, &self.limits);
         (self.checks, self.done) = (checks, done);
         self.pending.clear();
+        self.preparing.clear();
         self.cache.clear();
         self.pause = None;
         self.said_save_only.clear();
@@ -479,7 +518,7 @@ impl<'c> Server<'c> {
                 if self.served.is_none() {
                     return;
                 }
-                self.checks.changed(&path);
+                self.text_changed(&path);
                 if !self.in_root(&path) {
                     return;
                 }
@@ -540,7 +579,7 @@ impl<'c> Server<'c> {
                 }
                 let snap = self.ws.snapshot();
                 for path in &paths {
-                    self.checks.changed(path);
+                    self.text_changed(path);
                     if !self.in_root(path) {
                         // what a check reads outside the folder is not in its key
                         self.cache.clear();
@@ -609,27 +648,83 @@ impl<'c> Server<'c> {
 
     // T1 and T2 (F(lsp.serve) `checkingUnit`, `checkingFolder`)
 
+    /// a file's text changed: the checks that read it are of an older text, those running and those being prepared
+    fn text_changed(&mut self, path: &str) {
+        self.checks.changed(path);
+        for preparing in self.preparing.values_mut() {
+            preparing.changed.insert(path.to_string());
+        }
+    }
+
+    /// a check asked for by `file`, prepared by `read` on a thread of its own; it comes back to `prepared`
+    fn prepare(&mut self, tier: Tier, file: &str, read: impl FnOnce(&Snapshot, &str) -> Asked + Send + 'static) {
+        let snap = self.ws.snapshot();
+        let age = Age::of(&snap);
+        self.next_prepared += 1;
+        let id = self.next_prepared;
+        let (tx, file) = (self.prepared.0.clone(), file.to_string());
+        let run = move || {
+            let asked = read(&snap, &file);
+            // the server may have ended meanwhile
+            let _ = tx.send(Box::new(Prepared { id, asked, snap, age, file }));
+        };
+        match std::thread::Builder::new().name("delurio-prepare".to_string()).stack_size(STACK).spawn(run) {
+            Ok(_) => {
+                self.preparing.insert(id, Preparing { tier, changed: BTreeSet::new() });
+            }
+            Err(e) => self.log(&format!("{}: the check could not be started: {e}", tier.as_str())),
+        }
+    }
+
+    /// a check is prepared: a pause's or a save's, unless the pin it was asked under changed, or a later save asked
+    /// again
+    fn prepared(&mut self, prepared: Prepared) {
+        let Prepared { id, asked, snap, age, file } = prepared;
+        let Some(preparing) = self.preparing.remove(&id) else { return };
+        match asked {
+            Asked::Part(plan, check) => {
+                if preparing.changed.is_empty() {
+                    self.plan = Some(plan);
+                }
+                // one whose files changed meanwhile is not started, as a running one is killed by such a change
+                // (`Checks::changed`): the pause after that change asks again
+                if let Some((part, reads, request, key)) = check
+                    && !preparing.changed.iter().any(|path| reads.holds(path))
+                {
+                    self.check_part(part, reads, &request, Pending { key, snap, age, file });
+                }
+            }
+            Asked::Folder(request, key) => self.check_folder(&request, Pending { key, snap, age, file }),
+        }
+    }
+
     /// a pause in typing: T1, the check of the part being edited
     fn paused(&mut self, file: &str) {
         let Some((root, settings)) = self.served.clone() else { return };
-        let snap = self.ws.snapshot();
-        let sources = snap.sources();
-        let plan = Plan::of(&root, &sources);
-        let Some(part) = plan.part_of(file) else { return };
-        let reads = plan.reads(&part, &sources);
-        let buffers: Buffers = snap.documents().map(|d| (d.path.clone(), Some(d.text.clone()))).collect();
-        let request = CheckRequest::part(&plan, &part, &reads, &buffers, &settings);
-        let key = Key::of(&request, &reads, &sources);
-        self.plan = Some(plan);
-        let age = Age::of(&snap);
-        if let Some(outcome) = self.cache.get(&key) {
-            self.found(Tiered::part(part), outcome, &snap, age, file);
+        self.prepare(Tier::T1, file, move |snap, file| {
+            let sources = snap.sources();
+            let plan = Plan::of(&root, &sources);
+            let check = plan.part_of(file).map(|part| {
+                let reads = plan.reads(&part, &sources);
+                let buffers: Buffers = snap.documents().map(|d| (d.path.clone(), Some(d.text.clone()))).collect();
+                let request = CheckRequest::part(&plan, &part, &reads, &buffers, &settings);
+                let key = Key::of(&request, &reads, &sources);
+                (part, reads, request, key)
+            });
+            Asked::Part(plan, check)
+        });
+    }
+
+    /// T1 of a part, prepared: its findings where they are kept, else a child for them
+    fn check_part(&mut self, part: Part, reads: Reads, request: &CheckRequest, pending: Pending) {
+        let Some((root, _)) = self.served.clone() else { return };
+        if let Some(outcome) = self.cache.get(&pending.key) {
+            self.found(Tiered::part(part), outcome, &pending.snap, pending.age, &pending.file);
             return;
         }
-        match self.checks.part(&part, reads, &request, Why::Paused) {
+        match self.checks.part(&part, reads, request, Why::Paused) {
             Ok(Started::Running(id)) => {
                 self.said_save_only.remove(&part);
-                let pending = Pending { key, snap, age, file: file.to_string() };
                 self.pending.insert(id, pending);
             }
             Ok(Started::SaveOnly(why)) => {
@@ -657,22 +752,28 @@ impl<'c> Server<'c> {
         }
     }
 
-    /// a save: T2, the folder's check on its saved files
+    /// a save: T2, the folder's check on its saved files; a save being prepared is of the files before this one
     fn saved(&mut self, file: &str) {
         let Some((root, settings)) = self.served.clone() else { return };
-        let disk: std::sync::Arc<dyn Sources> = std::sync::Arc::new(Disk);
-        let plan = Plan::of(&root, &disk);
-        let request = CheckRequest::folder(&plan, &settings);
-        let key = Key::of(&request, &plan.reads(&Part::Whole, &disk), &disk);
-        let snap = self.ws.snapshot();
-        let age = Age::of(&snap);
-        if let Some(outcome) = self.cache.get(&key) {
-            self.found(Tiered::folder(), outcome, &snap, age, file);
+        self.preparing.retain(|_, p| p.tier != Tier::T2);
+        self.prepare(Tier::T2, file, move |_, _| {
+            let disk: std::sync::Arc<dyn Sources> = std::sync::Arc::new(Disk);
+            let plan = Plan::of(&root, &disk);
+            let request = CheckRequest::folder(&plan, &settings);
+            let key = Key::of(&request, &plan.reads(&Part::Whole, &disk), &disk);
+            Asked::Folder(request, key)
+        });
+    }
+
+    /// T2, prepared: its findings where they are kept, else a child for them
+    fn check_folder(&mut self, request: &CheckRequest, pending: Pending) {
+        if let Some(outcome) = self.cache.get(&pending.key) {
+            self.found(Tiered::folder(), outcome, &pending.snap, pending.age, &pending.file);
             return;
         }
-        match self.checks.folder(&request) {
+        match self.checks.folder(request) {
             Ok(Started::Running(id)) => {
-                self.pending.insert(id, Pending { key, snap, age, file: file.to_string() });
+                self.pending.insert(id, pending);
             }
             Ok(_) => {}
             Err(e) => self.log(&format!("T2: the check could not be started: {e}")),
@@ -691,7 +792,8 @@ impl<'c> Server<'c> {
                 self.found(Tiered::part(part), outcome, &pending.snap, pending.age, &pending.file);
             }
             Finished::Folder { outcome, stale, again, .. } => {
-                if !stale {
+                // a save being prepared came while it ran, as one that queued did
+                if !stale && !self.preparing.values().any(|p| p.tier == Tier::T2) {
                     self.cache.put(pending.key, &outcome);
                 }
                 self.found(Tiered::folder(), outcome, &pending.snap, pending.age, &pending.file);
