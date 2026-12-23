@@ -1,0 +1,22 @@
+[package]
+name = "delurio-desktop-source"
+description = "The folders of graphs the desktop editor opens: their files, the language engine over them, and how they are checked"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+delurio-check.workspace = true
+delurio-core.workspace = true
+delurio-lang.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

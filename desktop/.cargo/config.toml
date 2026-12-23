@@ -1,0 +1,10 @@
+# Read by every cargo run started in desktop/.
+
+# A cold build's memory follows the number of jobs: one job a thread took over 9 GB on a 32-thread laptop.
+[build]
+jobs = 8
+
+# The resolver skips versions published less than 7 days ago, the rule tests/supply-chain/crates-age.mjs holds the
+# lockfile to in CI.
+[registry]
+global-min-publish-age = "7 days"

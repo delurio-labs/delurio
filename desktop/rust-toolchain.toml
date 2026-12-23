@@ -1,0 +1,5 @@
+# The desktop's own toolchain: GPUI follows the latest stable Rust. The CLI's workspace keeps its own.
+[toolchain]
+channel = "1.100"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

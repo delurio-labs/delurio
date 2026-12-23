@@ -1,0 +1,141 @@
+# The desktop editor's own bar (desktop/, a workspace of its own): format, clippy, docs, the headless UI tests and a
+# build on Linux, macOS and Windows, cargo-deny, each crate's age, and what a published build may not have among its
+# features. It runs when desktop/ changes or something its build reads does: the crates it takes by path, the root
+# manifest they inherit from and the schemas delurio-core embeds. A change to the CLI alone (crates/delurio) does not
+# start it, so none of its jobs can be a required check. No secrets.
+name: desktop
+
+on:
+  pull_request:
+    paths:
+      - desktop/**
+      - crates/delurio-core/**
+      - crates/delurio-lang/**
+      - crates/delurio-check/**
+      - schemas/**
+      - Cargo.toml
+      - tests/supply-chain/crates-age.mjs
+      - .github/workflows/desktop.yml
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - crates/delurio-core/**
+      - crates/delurio-lang/**
+      - crates/delurio-check/**
+      - schemas/**
+      - Cargo.toml
+      - tests/supply-chain/crates-age.mjs
+      - .github/workflows/desktop.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: desktop
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The toolchain desktop/rust-toolchain.toml names
+        run: rustup toolchain install
+      - name: GPUI's build libraries
+        run: ci/linux-libraries.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Formatted
+        run: cargo fmt --all --check
+      # not CARGO_BUILD_WARNINGS=deny: Cargo holds the CLI's crates, taken by path, to this workspace's [lints] and warns
+      - name: Clippy, warnings as errors
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Docs, warnings as errors
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+  # what a published build is made of: its features, its crates' licences, advisories and sources, and their age
+  supply-chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+      - name: The toolchain desktop/rust-toolchain.toml names
+        run: rustup toolchain install
+      - name: A published build has neither driver nor test-support
+        run: ci/published-features.sh
+      # the check itself, held to the two features it is there for: a build that asks for either must be refused (exit 1)
+      - name: And the check refuses a build that has one
+        run: |
+          for feature in driver test-support; do
+            code=0
+            ci/published-features.sh --features "gpui-kit/$feature" || code=$?
+            [ "$code" -eq 1 ] || { echo "::error::a build with $feature was not refused (exit $code)"; exit 1; }
+          done
+      - name: cargo-deny, the release its checksum names
+        env:
+          VERSION: 0.22.3
+          SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --remote-name \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $name.tar.gz" | sha256sum --check
+          tar -xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Advisories, licences, bans and sources
+        run: cargo deny --locked check
+      - name: Every crate the desktop's lockfile pins is a week old or more
+        run: node ../tests/supply-chain/crates-age.mjs Cargo.lock
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The toolchain desktop/rust-toolchain.toml names
+        run: rustup toolchain install
+      - name: GPUI's build libraries
+        if: runner.os == 'Linux'
+        run: ci/linux-libraries.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Tests, the headless UI tests among them
+        run: cargo test --workspace --locked
+      - name: The app, with the features a published build has
+        run: cargo build --locked --package delurio-desktop

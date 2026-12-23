@@ -1,0 +1,38 @@
+# cargo-deny over the desktop's own lockfile: advisories, licences, bans and sources, for the platforms it is built on.
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+all-features = false
+
+[advisories]
+yanked = "deny"
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# All permissive but one. MPL-2.0 is copyleft by the file: its crates are taken unmodified from crates.io, which asks
+# nothing of the app's own code.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"           # GPUI's tree brings several versions of many crates
+# Not "deny": the CLI's crates name each other by path with no version, which cargo-deny calls a wildcard in a crate
+# that is not `publish = false`, and it has no exception for one.
+wildcards = "warn"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

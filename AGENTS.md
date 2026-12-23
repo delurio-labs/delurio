@@ -15,7 +15,8 @@ format; [README.md](README.md) is what the commands do.
 - `crates/delurio-check` (new with the desktop editor): the whole check while an editor edits a folder, each in a child
   process: a unit's (T1) and the folder's (T2), given the editor's buffers that check reads, held to its memory
   (RLIMIT_DATA, `oom_score_adj`) and coalesced. The child is the binary's hidden `delurio __check`.
-- `desktop/` (to come): the desktop editor, a Cargo workspace of its own (below).
+- `desktop/`: the desktop editor, a Cargo workspace of its own (below): `app` draws the window and its views, `source`
+  opens a folder of graphs. Its workflow is `.github/workflows/desktop.yml`.
 - `editors/vscode`: a dev extension that starts the pinned `delurio lsp` in VS Code (its README.md); never published.
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
@@ -60,8 +61,9 @@ Proposed 20 Dec 2026, with the editor's first pull request, and approved 21 Dec 
   crates it uses): `cargo fmt --check`, clippy with warnings denied, `cargo test` with the headless UI tests, `cargo
   deny`, the editor corpus (`tests/editor-corpus/`, which the panel's tests run too), the feature check (a published
   build has neither `driver` nor `test-support`), the desktop's graphs checked, and a build on Linux, macOS and Windows.
-  A change to a crate the desktop uses passes both bars. The CLI's `ci.yml` and `release.yml` are not changed for it;
-  the desktop's releases are tagged `desktop-v<version>`.
+  A change to a crate the desktop uses passes both bars. `desktop/Cargo.lock` names those crates' versions, so a release
+  or a new dependency of theirs moves it too: `cargo update --workspace` in `desktop/`. The CLI's `ci.yml` and
+  `release.yml` are not changed for it; the desktop's releases are tagged `desktop-v<version>`.
 - **Citing the graphs.** Code cites a graph by name, never by line, so a line added to a graph moves no citation:
   `` F(<flow>) `<name>` `` a flow, and a state, event, guard or assertion of it (`` F(lsp.serve) `pinOther` ``);
   `N:desktop/<page>` a page of the desktop's navigation graph, `delurio.desktop` (`N:desktop/trustFolder`); a
