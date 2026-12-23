@@ -996,6 +996,19 @@ impl Index {
 
     /// a file's symbols, given again (as T0 gives them: `T0::symbols`); none drops the file
     pub fn set(&mut self, path: &str, symbols: Vec<Symbol>) {
+        // a key typed seldom gives or takes a name: then where the names are given stays
+        let given = |s: &&Symbol| s.role == Role::Definition;
+        if let Some(old) = self.files.get_mut(path)
+            && !symbols.is_empty()
+            && old
+                .iter()
+                .filter(given)
+                .map(|s| (s.kind, &s.name))
+                .eq(symbols.iter().filter(given).map(|s| (s.kind, &s.name)))
+        {
+            *old = symbols;
+            return;
+        }
         if let Some(old) = self.files.remove(path) {
             for s in old.iter().filter(|s| s.role == Role::Definition) {
                 let key = (s.kind, s.name.clone());
