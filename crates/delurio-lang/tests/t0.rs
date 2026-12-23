@@ -248,6 +248,44 @@ fn a_large_domain_is_read_in_parts_and_only_the_part_that_changed_again() {
     assert_eq!(Some(value), delurio_core::yaml::read_yaml(&moved).ok());
 }
 
+/// each key is read against the one before, in the part it changed alone where the parts are the same: what is typed at
+/// the start, the indent and the end of every line, and then deleted, is read as the whole text is
+#[test]
+fn what_is_typed_and_deleted_at_every_line_is_read_as_whole() {
+    let folder = Folder::new("typed");
+    let path = folder.file("domain.yaml");
+    let text = domain(4);
+    std::fs::write(&path, &text).expect("written");
+    let mut ws = Workspace::on_disk(&folder.dir());
+    let mut t0 = T0::new();
+    holds(&mut t0, &ws.snapshot(), &path, "as written");
+    let mut places = Vec::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        places.extend([start, start + indent, start + line.trim_end_matches('\n').len()]);
+        start += line.len();
+    }
+    places.push(text.len());
+    places.dedup();
+    let typed =
+        ["ğ", " ", ":", "\n", "\r", "\t", "#", "-", "---\n", "? ", "x: 1\n", "  x: 1\n", "    x: 1\n", "\n# ş\n"];
+    // three at each place, each in its turn: all of them at every place takes minutes
+    let mut turn = typed.iter().cycle();
+    let mut one = 0;
+    for &at in &places {
+        for with in turn.by_ref().take(3) {
+            let edited = format!("{}{with}{}", &text[..at], &text[at..]);
+            for (what, now) in [("typed", &edited), ("deleted", &text)] {
+                ws.open(&path, now.as_str(), 1);
+                let read = holds(&mut t0, &ws.snapshot(), &path, &format!("{with:?} {what} at {at}"));
+                one += usize::from(matches!(read, Read::Parts { parsed: 1, .. }));
+            }
+        }
+    }
+    assert!(one > places.len() * 3, "{one} read in one part");
+}
+
 #[test]
 fn findings_about_the_keys_are_placed_as_whole_and_move_with_their_part() {
     let folder = Folder::new("frame");
