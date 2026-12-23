@@ -260,7 +260,7 @@ What leaves the machine, and what comes in:
 - A value of a binding's `data` or `{env.NAME}` is sent only when a step asks for it by name, is masked in every report, and is not stored.
 - `--no-pictures` keeps the pictures of failed steps on this machine alone.
 
-`delurio login` opens the browser; on a server with none it prints an address to open elsewhere and takes the code that page shows. The sign-in is kept in the system's keychain, or where there is none in a file only you can read (`DELURIO_KEYCHAIN=off` always uses the file). `delurio whoami` says who is signed in, and `delurio logout` ends the sign-in.
+`delurio login` opens the browser; on a server with none it prints an address to open elsewhere and takes the code that page shows. The sign-in is kept in the system's keychain, or where there is none in a file only you can read (`DELURIO_KEYCHAIN=off` always uses the file). `delurio whoami` says who is signed in, and `delurio logout` removes it from the machine and asks the sign-in service to take it back, or says that it could not and where to end it.
 
 A CI job holds no secret of delurio's: it proves itself with the CI's own short-lived token. The project must be connected to the job's repository.
 
