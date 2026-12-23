@@ -1,4 +1,18 @@
 //! The desktop editor's views, drawn with GPUI. The binary only opens the window; the views live here, where the
 //! headless UI tests reach them.
 
+pub mod commands;
+mod docks;
+mod menu_bar;
+pub mod panels;
+pub mod theme;
 pub mod window;
+
+use gpui_kit::App;
+
+/// Readies the app: gpui-kit, delurio's theme, and the commands with their keys. Call it once, before a window opens.
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    theme::init(cx);
+    commands::init(cx);
+}

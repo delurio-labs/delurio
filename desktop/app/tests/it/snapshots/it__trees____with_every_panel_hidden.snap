@@ -1,0 +1,6 @@
+---
+source: app/tests/it/trees.rs
+expression: content(& mut desk)
+---
+Main "delurio" on_action=["Focus"] <- keyboard
+  Label "No file is open."

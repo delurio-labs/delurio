@@ -8,7 +8,7 @@ fn main() -> ExitCode {
     static FAILED: OnceLock<anyhow::Error> = OnceLock::new();
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
-        gpui_kit::init(cx);
+        delurio_desktop::init(cx);
         let opened = delurio_desktop::window::open(cx);
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {

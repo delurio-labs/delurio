@@ -1,0 +1,18 @@
+---
+source: app/tests/it/menus.rs
+expression: "desk.tree_of(\"Menu\")"
+---
+Menu "View" on_action=["Focus"] <- keyboard
+  MenuItem "File in front" on_action=["Click"] selected=false position_in_set=1 size_of_set=13
+  MenuItem "Files" on_action=["Click"] selected=false position_in_set=2 size_of_set=13
+  MenuItem "Outline" on_action=["Click"] selected=false position_in_set=3 size_of_set=13
+  MenuItem "References" on_action=["Click"] selected=false position_in_set=4 size_of_set=13
+  MenuItem "Problems" on_action=["Click"] selected=false position_in_set=5 size_of_set=13
+  MenuItem "Hide this panel" on_action=["Click"] selected=false position_in_set=6 size_of_set=13
+  MenuItem "Next file" on_action=["Click"] selected=false position_in_set=7 size_of_set=13
+  MenuItem "Previous file" on_action=["Click"] selected=false position_in_set=8 size_of_set=13
+  MenuItem "Next part of the window" on_action=["Click"] selected=false position_in_set=9 size_of_set=13
+  MenuItem "Previous part of the window" on_action=["Click"] selected=false position_in_set=10 size_of_set=13
+  MenuItem "System theme" on_action=["Click"] selected=false toggled="True" position_in_set=11 size_of_set=13
+  MenuItem "Light theme" on_action=["Click"] selected=false toggled="False" position_in_set=12 size_of_set=13
+  MenuItem "Dark theme" on_action=["Click"] selected=false toggled="False" position_in_set=13 size_of_set=13

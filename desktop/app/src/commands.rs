@@ -1,0 +1,183 @@
+//! What a person can tell the app to do, the keys for it, and the menus that list it. Every command is in a menu, so
+//! nothing needs a key learnt first.
+
+use gpui_kit::{
+    Action, App, KeyBinding, Menu, MenuItem, actions,
+    base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+};
+
+use crate::{
+    panels::Side,
+    theme::{self, Choice},
+};
+
+actions!(
+    delurio,
+    [
+        /// Closes the file in front.
+        CloseFile,
+        /// Closes the window.
+        CloseWindow,
+        /// Quits the app, with every window.
+        Quit,
+        /// Shows the next open file.
+        NextFile,
+        /// Shows the open file before this one.
+        PreviousFile,
+        /// Moves the keyboard to the next part of the window: a panel, or the file in front.
+        NextPart,
+        /// Moves the keyboard to the part of the window before this one.
+        PreviousPart,
+        /// Moves the keyboard to the file in front.
+        GoToFile,
+        /// Shows the files, and moves the keyboard there.
+        GoToFiles,
+        /// Shows the outline, and moves the keyboard there.
+        GoToOutline,
+        /// Shows the references, and moves the keyboard there.
+        GoToReferences,
+        /// Shows the problems, and moves the keyboard there.
+        GoToProblems,
+        /// Hides the panel the keyboard is in.
+        HidePanel,
+        /// Moves the keyboard to the menu bar.
+        GoToMenuBar,
+        /// Follows the system's light or dark theme.
+        UseSystemTheme,
+        /// Keeps the light theme.
+        UseLightTheme,
+        /// Keeps the dark theme.
+        UseDarkTheme,
+    ]
+);
+
+/// The key context of the window's content, which the app's own keys are bound in.
+pub(crate) const CONTEXT: &str = "Delurio";
+
+/// The key with the system's main modifier: Command on macOS, Ctrl elsewhere.
+macro_rules! main_key {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+
+pub(crate) fn init(cx: &mut App) {
+    let here = Some(CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new(main_key!("w"), CloseFile, here),
+        KeyBinding::new(main_key!("shift-w"), CloseWindow, here),
+        KeyBinding::new(main_key!("q"), Quit, None),
+        KeyBinding::new("ctrl-tab", NextFile, here),
+        KeyBinding::new("ctrl-shift-tab", PreviousFile, here),
+        KeyBinding::new("f6", NextPart, here),
+        KeyBinding::new("shift-f6", PreviousPart, here),
+        KeyBinding::new(main_key!("1"), GoToFile, here),
+        KeyBinding::new(main_key!("shift-e"), GoToFiles, here),
+        KeyBinding::new(main_key!("shift-o"), GoToOutline, here),
+        KeyBinding::new(main_key!("shift-r"), GoToReferences, here),
+        KeyBinding::new(main_key!("shift-m"), GoToProblems, here),
+        KeyBinding::new("shift-escape", HidePanel, here),
+        KeyBinding::new("f10", GoToMenuBar, here),
+    ]);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &UseSystemTheme, cx| choose_theme(Choice::System, cx));
+    cx.on_action(|_: &UseLightTheme, cx| choose_theme(Choice::Light, cx));
+    cx.on_action(|_: &UseDarkTheme, cx| choose_theme(Choice::Dark, cx));
+    set_system_menus(cx);
+}
+
+fn choose_theme(choice: Choice, cx: &mut App) {
+    theme::choose(choice, cx);
+    // the system's menu bar keeps the marks it was given
+    set_system_menus(cx);
+}
+
+/// A Mac draws the menus in its own bar; elsewhere the window draws them ([`crate::menu_bar`]).
+fn set_system_menus(cx: &App) {
+    if cfg!(target_os = "macos") {
+        cx.set_menus(menus(cx).into_iter().map(MenuModel::into_system));
+    }
+}
+
+/// One menu of the menu bar.
+pub(crate) struct MenuModel {
+    pub(crate) name: &'static str,
+    pub(crate) entries: Vec<Entry>,
+}
+
+/// A row of a menu.
+pub(crate) enum Entry {
+    Command(&'static str, Box<dyn Action>),
+    /// One of several, marked when it is the one in use.
+    Choice(&'static str, bool, Box<dyn Action>),
+    Separator,
+}
+
+impl MenuModel {
+    fn into_system(self) -> Menu {
+        Menu::new(self.name).items(self.entries.into_iter().map(|entry| match entry {
+            Entry::Command(name, action) => system_item(name, action, false),
+            Entry::Choice(name, checked, action) => system_item(name, action, checked),
+            Entry::Separator => MenuItem::separator(),
+        }))
+    }
+}
+
+fn system_item(name: &'static str, action: Box<dyn Action>, checked: bool) -> MenuItem {
+    MenuItem::Action { name: name.into(), action, os_action: None, checked, disabled: false }
+}
+
+/// The names of the menus, in the bar's order.
+pub(crate) const MENU_NAMES: [&str; 3] = ["File", "Edit", "View"];
+
+/// The menus as they are now, in [`MENU_NAMES`]' order.
+pub(crate) fn menus(cx: &App) -> [MenuModel; 3] {
+    fn command(name: &'static str, action: impl Action) -> Entry {
+        Entry::Command(name, Box::new(action))
+    }
+    let theme = |name, choice, action: Box<dyn Action>| Entry::Choice(name, theme::choice(cx) == choice, action);
+    let [file, edit, view] = MENU_NAMES;
+    [
+        MenuModel {
+            name: file,
+            entries: vec![
+                command("Close file", CloseFile),
+                command("Close window", CloseWindow),
+                Entry::Separator,
+                command("Quit", Quit),
+            ],
+        },
+        MenuModel {
+            name: edit,
+            entries: vec![
+                command("Undo", Undo),
+                command("Redo", Redo),
+                Entry::Separator,
+                command("Cut", Cut),
+                command("Copy", Copy),
+                command("Paste", Paste),
+                command("Select all", SelectAll),
+            ],
+        },
+        MenuModel {
+            name: view,
+            entries: vec![
+                command("File in front", GoToFile),
+                command(Side::Files.name(), GoToFiles),
+                command(Side::Outline.name(), GoToOutline),
+                command(Side::References.name(), GoToReferences),
+                command(Side::Problems.name(), GoToProblems),
+                command("Hide this panel", HidePanel),
+                Entry::Separator,
+                command("Next file", NextFile),
+                command("Previous file", PreviousFile),
+                command("Next part of the window", NextPart),
+                command("Previous part of the window", PreviousPart),
+                Entry::Separator,
+                theme("System theme", Choice::System, Box::new(UseSystemTheme)),
+                theme("Light theme", Choice::Light, Box::new(UseLightTheme)),
+                theme("Dark theme", Choice::Dark, Box::new(UseDarkTheme)),
+            ],
+        },
+    ]
+}

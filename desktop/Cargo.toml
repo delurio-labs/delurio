@@ -19,6 +19,8 @@ delurio-check = { path = "../crates/delurio-check" }
 delurio-core = { path = "../crates/delurio-core" }
 delurio-lang = { path = "../crates/delurio-lang" }
 gpui-kit = "1.0.0"
+insta = "1.49.0"
+serde_json = "1.0.157"
 tempfile = "3"
 thiserror = "2.0.21"
 
