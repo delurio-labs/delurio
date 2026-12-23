@@ -13,10 +13,8 @@ publish.workspace = true
 delurio-check.workspace = true
 delurio-core.workspace = true
 delurio-lang.workspace = true
-thiserror.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

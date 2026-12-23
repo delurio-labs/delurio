@@ -13,12 +13,18 @@ publish.workspace = true
 # `test-support`, which let another process drive the app.
 [dependencies]
 anyhow.workspace = true
+delurio-desktop-source.workspace = true
+futures.workspace = true
 gpui-kit.workspace = true
+interprocess.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 insta.workspace = true
-serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

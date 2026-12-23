@@ -4,6 +4,8 @@
 // a Mac and Windows always have a display to open on
 #[cfg(target_os = "linux")]
 mod binary;
+mod closing;
+mod instance;
 mod keyboard;
 // a Mac draws the menus in its own bar, which no test can open
 #[cfg(not(target_os = "macos"))]

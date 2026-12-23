@@ -10,7 +10,7 @@ use gpui_kit::{
     },
     component::{
         ActiveTheme as _,
-        input::{Editor, EditorState},
+        input::{Editor, EditorState, InputEvent, Rope},
     },
     div, px,
 };
@@ -59,8 +59,9 @@ impl Side {
         }
     }
 
-    fn empty(self) -> &'static str {
+    fn empty(self, in_folder: bool) -> &'static str {
         match self {
+            Self::Files if in_folder => "The folder's files are not listed yet.",
             Self::Files => "No folder is open.",
             Self::Outline => "No outline.",
             Self::References => "No references.",
@@ -72,6 +73,8 @@ impl Side {
 /// A side panel: a region with its heading and its list.
 pub(crate) struct SidePanel {
     side: Side,
+    /// Whether the window has a folder.
+    in_folder: bool,
     shown: bool,
     /// The dock's frame around the panel, no stop of Tab's. The dock tracks what [`Focusable`] gives it ahead of all
     /// that it draws: were that the list, Shift-Tab would stay on it, and in a file Tab would pass the tabs by.
@@ -81,10 +84,10 @@ pub(crate) struct SidePanel {
 }
 
 impl SidePanel {
-    pub(crate) fn new(side: Side, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(side: Side, in_folder: bool, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let frame = cx.focus_handle();
         let framed = cx.on_focus(&frame, window, |this, window, cx| this.list.focus(window, cx));
-        Self { side, shown: true, frame, list: cx.focus_handle().tab_stop(true), _framed: framed }
+        Self { side, in_folder, shown: true, frame, list: cx.focus_handle().tab_stop(true), _framed: framed }
     }
 
     /// What takes the keyboard in the panel: its list.
@@ -126,7 +129,7 @@ impl Panel for SidePanel {
 
 impl Render for SidePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let (name, empty) = (self.side.name(), self.side.empty());
+        let (name, empty) = (self.side.name(), self.side.empty(self.in_folder));
         div()
             .id(name)
             .role(Role::Region)
@@ -183,15 +186,29 @@ pub struct FilePanel {
     /// The dock's frame around the panel, its tabs included; see [`SidePanel::frame`].
     frame: FocusHandle,
     editor: Entity<EditorState>,
+    /// The text on disk, as far as this app knows.
+    saved: Rope,
     _framed: Subscription,
+    _edited: Subscription,
 }
+
+/// The person changed a file's text.
+pub(crate) struct Edited;
+
+impl EventEmitter<Edited> for FilePanel {}
 
 impl FilePanel {
     pub(crate) fn new(path: SharedString, text: SharedString, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let frame = cx.focus_handle();
         let framed = cx.on_focus(&frame, window, |this, window, cx| this.content(cx).focus(window, cx));
         let editor = cx.new(|cx| EditorState::new(window, cx).line_number(true).default_value(text));
-        Self { path, frame, editor, _framed: framed }
+        let edited = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.emit(Edited);
+            }
+        });
+        let saved = editor.read(cx).text().clone();
+        Self { path, frame, editor, saved, _framed: framed, _edited: edited }
     }
 
     /// What takes the keyboard in the panel: its text.
@@ -209,6 +226,18 @@ impl FilePanel {
     #[must_use]
     pub fn text(&self, cx: &App) -> SharedString {
         self.editor.read(cx).value()
+    }
+
+    /// Whether the text differs from the one on disk. An edit undone leaves none.
+    #[must_use]
+    pub fn is_edited(&self, cx: &App) -> bool {
+        *self.editor.read(cx).text() != self.saved
+    }
+
+    /// Takes note of the text now on disk.
+    pub(crate) fn set_saved(&mut self, text: &str, cx: &mut Context<'_, Self>) {
+        self.saved = Rope::from(text);
+        cx.notify();
     }
 
     pub(crate) fn tab_name(&self) -> SharedString {

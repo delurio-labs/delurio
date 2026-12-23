@@ -1,7 +1,12 @@
 //! The editor's window: the menu bar, the docks with the side panels, and the open files between them.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
+use delurio_desktop_source::Place;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
@@ -17,17 +22,18 @@ use gpui_kit::{
 };
 
 use crate::{
+    closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems, GoToReferences,
         HidePanel, NextFile, NextPart, PreviousFile, PreviousPart,
     },
     docks::Docks,
     menu_bar::MenuBar,
-    panels::{FilePanel, Side, SidePanel},
+    panels::{Edited, FilePanel, Side, SidePanel},
     theme,
 };
 
-/// The app's name: the window's title, and what a screen reader calls the window's content.
+/// The app's name. A window with no folder has it for its title, and a screen reader calls its content so.
 pub const NAME: &str = "delurio";
 
 /// The app's id, which a Linux desktop matches the window to its desktop entry by.
@@ -52,6 +58,9 @@ impl Way {
 
 /// The window's content.
 pub struct MainView {
+    folder: Option<PathBuf>,
+    /// The folder's name, or else the app's.
+    name: SharedString,
     /// Where the keyboard is when no part of the window has it, so that its keys still work.
     keyboard: FocusHandle,
     menu_bar: Entity<MenuBar>,
@@ -64,6 +73,8 @@ pub struct MainView {
     no_file: Rc<Cell<bool>>,
     /// Whether an Edit command is on its way to the file in front, which may send it back up.
     editing: bool,
+    /// Why a file was not saved, until the next edit.
+    not_saved: Option<SharedString>,
     _system_theme: Subscription,
 }
 
@@ -76,14 +87,14 @@ struct Part {
 }
 
 impl MainView {
-    fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    fn new(folder: Option<&Place>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let no_file = Rc::new(Cell::new(true));
         let view = cx.weak_entity();
         let docks = cx.new(|cx| {
             let look = Docks { edges: DockSkin::new(cx), view, no_file: no_file.clone() };
             DockArea::new("docks", None, window, cx).with_renderer(Rc::new(look))
         });
-        let sides = Side::ALL.map(|side| cx.new(|cx| SidePanel::new(side, window, cx)));
+        let sides = Side::ALL.map(|side| cx.new(|cx| SidePanel::new(side, folder.is_some(), window, cx)));
         docks.update(cx, |docks, cx| {
             let [files, outline, references, problems] = sides.clone();
             let alone = |panel| DockLayout::tabs().panel(panel);
@@ -100,6 +111,8 @@ impl MainView {
         sides[0].read(cx).content().focus(window, cx);
 
         Self {
+            folder: folder.map(|folder| folder.path().to_owned()),
+            name: name(folder),
             keyboard: cx.focus_handle(),
             menu_bar: cx.new(MenuBar::new),
             docks,
@@ -108,6 +121,7 @@ impl MainView {
             front: 0,
             no_file,
             editing: false,
+            not_saved: None,
             _system_theme: cx.observe_window_appearance(window, |_, window, cx| theme::follow_system(window, cx)),
         }
     }
@@ -125,6 +139,12 @@ impl MainView {
             return self.show_file(&open, window, cx);
         }
         let file = cx.new(|cx| FilePanel::new(path, text.into(), window, cx));
+        cx.subscribe_in(&file, window, |view, _, _: &Edited, window, cx| {
+            view.not_saved = None;
+            view.mark_edited(window, cx);
+        })
+        .detach();
+        cx.observe_in(&file, window, |view, _, window, cx| view.mark_edited(window, cx)).detach();
         self.files.push(file.clone());
         self.no_file.set(false);
         self.docks.update(cx, |docks, cx| docks.add_panel(file.clone(), DockPlacement::Center, None, window, cx));
@@ -140,8 +160,23 @@ impl MainView {
         cx.notify();
     }
 
-    /// Closes an open file. The one after it, or else the one before it, takes its place in front.
+    /// Closes an open file, once the person has said what becomes of its unsaved edits.
     pub fn close_file(&mut self, file: &Entity<FilePanel>, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if file.read(cx).is_edited(cx) {
+            // the question is about what is on screen
+            self.show_file(file, window, cx);
+        }
+        Self::close(Closing::File(file.clone()), window, cx);
+    }
+
+    /// Closes something of this window, once this view is free again to say what is not saved.
+    fn close(closing: Closing, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let view = cx.entity();
+        window.defer(cx, move |window, cx| closing::close(closing, &view, window, cx));
+    }
+
+    /// Takes a file out, edits and all. The one after it, or else the one before it, takes its place in front.
+    pub(crate) fn remove_file(&mut self, file: &Entity<FilePanel>, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(at) = self.files.iter().position(|open| open == file) else { return };
         let was_front = at == self.front;
         let had_keyboard = file.focus_handle(cx).contains_focused(window, cx);
@@ -158,6 +193,24 @@ impl MainView {
         if had_keyboard {
             self.go_to_file(window, cx);
         }
+        self.mark_edited(window, cx);
+    }
+
+    /// Marks the tabs, and on a Mac the window, that have unsaved edits.
+    fn mark_edited(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        window.set_window_edited(self.files.iter().any(|file| file.read(cx).is_edited(cx)));
+        self.docks.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// Where a file of the folder is on disk.
+    pub(crate) fn path_of(&self, file: &str) -> Option<PathBuf> {
+        self.folder.as_deref().map(|folder: &Path| folder.join(file))
+    }
+
+    /// Says that a file could not be saved, and why.
+    pub(crate) fn say_not_saved(&mut self, file: &str, why: &str, cx: &mut Context<'_, Self>) {
+        self.not_saved = Some(format!("{file} couldn't be saved: {why}. Your edits are kept here.").into());
         cx.notify();
     }
 
@@ -281,7 +334,7 @@ impl Render for MainView {
         div()
             .id("main")
             .role(Role::Main)
-            .aria_label(NAME)
+            .aria_label(self.name.clone())
             .test_support()
             .key_context(commands::CONTEXT)
             .track_focus(&self.keyboard)
@@ -290,7 +343,7 @@ impl Render for MainView {
                     this.close_file(&file, window, cx);
                 }
             }))
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| Self::close(Closing::Window, window, cx)))
             .on_action(cx.listener(|this, _: &NextFile, window, cx| this.step_file(Way::Next, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(Way::Previous, window, cx)))
             .on_action(cx.listener(|this, _: &NextPart, window, cx| this.step_part(Way::Next, window, cx)))
@@ -317,28 +370,36 @@ impl Render for MainView {
             .text_color(cx.theme().foreground)
             // a Mac has them in its own bar
             .children((!cfg!(target_os = "macos")).then(|| self.menu_bar.clone()))
+            .children(self.not_saved.as_ref().map(|text| closing::not_saved(text, cx)))
             .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
     }
 }
 
-/// Opens the editor's window, centred on the main display. The app is ready for it once [`crate::init`] has run.
-///
-/// # Errors
-///
-/// The task ends with GPUI's error when the platform gives no window: no display, or no usable graphics device.
-pub fn open(cx: &mut App) -> Task<anyhow::Result<(AnyWindowHandle, Entity<MainView>)>> {
+fn name(folder: Option<&Place>) -> SharedString {
+    folder.map_or_else(|| NAME.into(), |folder| folder.name().to_owned().into())
+}
+
+/// Opens a window for the folder, centred on the main display. [`crate::folders::open`] is the way in: it knows
+/// whether the folder has a window already.
+pub(crate) fn open(folder: Option<&Place>, cx: &mut App) -> Task<anyhow::Result<(AnyWindowHandle, Entity<MainView>)>> {
     // with no display named, GPUI on Linux starts without one and gives a window nobody can see or close
     if cx.compositor_name() == "headless" {
         return Task::ready(Err(anyhow::anyhow!("there is no display: neither WAYLAND_DISPLAY nor DISPLAY names one")));
     }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
-        titlebar: Some(TitlebarOptions { title: Some(NAME.into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions { title: Some(name(folder)), ..Default::default() }),
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
-    gpui_kit::open_window(options, cx, |window, cx| {
+    let folder = folder.cloned();
+    gpui_kit::open_window(options, cx, move |window, cx| {
         theme::follow_system(window, cx);
-        cx.new(|cx| MainView::new(window, cx))
+        let view = cx.new(|cx| MainView::new(folder.as_ref(), window, cx));
+        let content = view.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            content.upgrade().is_none_or(|view| closing::may_close(&view, window, cx))
+        });
+        view
     })
 }
