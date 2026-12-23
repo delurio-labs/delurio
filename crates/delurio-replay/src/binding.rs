@@ -414,7 +414,7 @@ impl Binding {
 
     /// Every map of its actions that `is` takes, in the order the file is read in with what it extends: a command and an
     /// attachment are named by their number in it, from 0. What only holds words (a var, an account) holds no action.
-    fn actions<'a>(&'a self, is: fn(&str, &Object) -> bool) -> Vec<&'a Object> {
+    fn actions(&self, is: fn(&str, &Object) -> bool) -> Vec<&Object> {
         fn walk<'a>(key: &str, v: &'a Value, is: fn(&str, &Object) -> bool, out: &mut Vec<&'a Object>) {
             match v {
                 Value::Array(list) => list.iter().for_each(|x| walk("", x, is, out)),

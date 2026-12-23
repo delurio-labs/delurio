@@ -95,7 +95,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = ready_address(&listener.local_addr().unwrap().to_string()).unwrap();
         tokio::spawn(async move {
-            for i in 0.. {
+            for i in 0..=usize::MAX {
                 let (mut c, _) = listener.accept().await.unwrap();
                 let _ = c.read(&mut [0; 1024]).await;
                 let status = if i < not_yet { "503 No" } else { "404 No" };
