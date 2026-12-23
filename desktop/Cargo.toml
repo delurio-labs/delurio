@@ -1,0 +1,54 @@
+# The desktop editor: a workspace of its own, with its own lockfile and toolchain. The CLI's workspace (`crates/*`)
+# never holds it, so a change to the CLI builds none of GPUI; it reaches the CLI's crates by path.
+[workspace]
+resolver = "3"
+members = ["app", "source"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/delurio-labs/delurio"
+homepage = "https://delur.io"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1.0.105"
+delurio-check = { path = "../crates/delurio-check" }
+delurio-core = { path = "../crates/delurio-core" }
+delurio-lang = { path = "../crates/delurio-lang" }
+gpui-kit = "1.0.0"
+tempfile = "3"
+thiserror = "2.0.21"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+allow_attributes_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+
+# Line tables alone: a backtrace names file and line, and a cold build stays within a laptop's memory.
+[profile.dev]
+debug = "line-tables-only"
+
+# GPUI and the text stack are too slow to use unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"
