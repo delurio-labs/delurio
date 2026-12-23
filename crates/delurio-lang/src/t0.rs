@@ -101,7 +101,7 @@ struct Known {
     in_parts: bool,
     /// the text is no YAML, as T0 found in one part: what `read_yaml` says of it (`T0::load` gives it for flow.yaml)
     broken: Option<Broken>,
-    /// where each part starts in the text, in bytes, and its hash, when the text was read in parts (`in_parts`)
+    /// where each part is in the text, when it was read in parts (`in_parts`)
     layout: Layout,
     /// a text's tokens, when it was not read in parts: read whole with findings, or parsed once to place a finding
     /// in it (none of a text with a part that is no YAML: its findings are placed by the word)
@@ -350,8 +350,8 @@ impl T0 {
         let Some(known) = self.files.get(&path) else { return Vec::new() };
         if !known.layout.is_empty() {
             let mut out = Vec::new();
-            for &(start, h) in &known.layout {
-                if let Some(part) = known.parts.get(&h) {
+            for &Held { start, hash, .. } in &known.layout {
+                if let Some(part) = known.parts.get(&hash) {
                     out.extend(
                         part.symbols
                             .iter()
@@ -391,9 +391,9 @@ impl T0 {
         let fresh = |t: &Arc<str>| Arc::ptr_eq(t, text) || **t == **text;
         if let Some(known) = self.files.get(path) {
             if known.in_parts && known.found.is_some() && known.text.as_ref().is_some_and(fresh) {
-                let i = known.layout.partition_point(|&(start, _)| start <= at).checked_sub(1)?;
-                let (start, h) = known.layout[i];
-                let part = known.parts.get(&h)?;
+                let i = known.layout.partition_point(|h| h.start <= at).checked_sub(1)?;
+                let Held { start, hash, .. } = known.layout[i];
+                let part = known.parts.get(&hash)?;
                 return Some(Arc::new(part.tokens.moved(start)));
             }
             if let Some((t, tokens)) = &known.tokens
@@ -450,6 +450,11 @@ fn graph_beside(beside: &Beside, broken: Option<&str>) -> Option<String> {
 /// the file read again, inside the snapshot's `reading`
 fn check_file(path: &str, text: Option<&Arc<str>>, known: &mut Known, beside: &Beside) -> Found {
     let done = |schema: Vec<CheckResult>, read: Read| Found { path: path.to_string(), schema, read };
+    if let (Some(kind), Some(text)) = (schemas::schema_kind_of(path), text)
+        && let Some((schema, read)) = in_one_part(path, kind, text, known, beside)
+    {
+        return done(schema, read);
+    }
     // what T0 held of the text before is not of this one
     known.broken = None;
     known.in_parts = false;
@@ -814,8 +819,156 @@ fn read_part(path: &str, kind: SchemaKind, piece: &Piece, parts_of: &[&str]) -> 
     Ok(Part { text: piece.text.into(), parent: piece.parent.map(String::from), key, value, failures, tokens, symbols })
 }
 
-/// where each part starts in the text, in bytes, and its hash
-type Layout = Vec<(usize, u64)>;
+/// where a part is in the text: its first byte, its first line, its hash (`hash_of`), and whether it opens a value read
+/// in parts
+#[derive(Clone, Copy)]
+struct Held {
+    start: usize,
+    line: usize,
+    hash: u64,
+    header: bool,
+}
+
+/// where each part is, in the text's order
+type Layout = Vec<Held>;
+
+/// how many bytes two texts share at their start, and how many of the rest at their end
+fn shared(a: &[u8], b: &[u8]) -> (usize, usize) {
+    // by blocks, then by bytes: on every key, over the whole file
+    const BLOCK: usize = 64;
+    let same = a.as_chunks::<BLOCK>().0.iter().zip(b.as_chunks::<BLOCK>().0).take_while(|(x, y)| x == y);
+    let blocks = same.count() * BLOCK;
+    let head = blocks + a[blocks..].iter().zip(&b[blocks..]).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[head..], &b[head..]);
+    let ends = a.as_rchunks::<BLOCK>().1.iter().rev().zip(b.as_rchunks::<BLOCK>().1.iter().rev());
+    let blocks = ends.take_while(|(x, y)| x == y).count() * BLOCK;
+    let (a, b) = (&a[..a.len() - blocks], &b[..b.len() - blocks]);
+    (head, blocks + a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count())
+}
+
+/// whether a text put in the place of a key of a value read in parts, whose keys stand `width` in, is one key there:
+/// the text around it is then cut as it was (`split_value`)
+fn one_key(text: &str, width: usize) -> bool {
+    lines(text).all(|(n, _, line)| {
+        let i = indent(line);
+        let first = line.as_bytes().get(i).copied();
+        if n == 1 {
+            return !idle(line) && i == width && !matches!(first, Some(b'-' | b'\t')) && !line[i..].starts_with("? ");
+        }
+        idle(line) || (i > width && first != Some(b'\t'))
+    })
+}
+
+/// the file's schema findings when its text changed in one part alone, which is still one part, of the key it had: the
+/// other parts are the ones T0 holds, where they were or moved, and the keys (the frame) are the same and had no
+/// finding. That is a key typed into a value, and costs its part, not the file. None, with nothing changed, wherever it
+/// cannot tell so: then the text is cut again (`in_parts`)
+fn in_one_part(
+    path: &str,
+    kind: SchemaKind,
+    text: &str,
+    known: &mut Known,
+    beside: &Beside,
+) -> Option<(Vec<CheckResult>, Read)> {
+    if !known.in_parts || known.found.is_none() || known.frame.is_some() {
+        return None;
+    }
+    let before = known.text.clone()?;
+    let (head, tail) = shared(before.as_bytes(), text.as_bytes());
+    let i = known.layout.partition_point(|h| h.start <= head).checked_sub(1)?;
+    let at = known.layout[i];
+    let last = i + 1 == known.layout.len();
+    let end = known.layout.get(i + 1).map_or(before.len(), |h| h.start);
+    if at.header || before.len() - tail > end {
+        return None;
+    }
+    let new_end = end + text.len() - before.len();
+    let (was, now) = (&before[at.start..end], text.get(at.start..new_end)?);
+    let old = known.parts.get(&at.hash)?;
+    let still_one = (last || now.ends_with('\n'))
+        && match &old.parent {
+            Some(_) => one_key(now, indent(was)),
+            None => {
+                // the first part holds the comments above its key; any other starts with its key
+                (i == 0 || !matches!(now.as_bytes().first(), None | Some(b' ' | b'\t' | b'#' | b'\r' | b'\n')))
+                    && matches!(pieces(kind, now).as_deref(), Ok([one]) if !one.header)
+            }
+        };
+    if !still_one {
+        return None;
+    }
+    let hash = hash_of(old.parent.as_deref(), now);
+    if known.parts.contains_key(&hash) {
+        return None;
+    }
+    let piece = Piece { text: now, line: at.line, parent: old.parent.as_deref(), header: false };
+    let parents: Vec<&str> = piece.parent.into_iter().collect();
+    let part = read_part(path, kind, &piece, &parents).ok()?;
+    // another key is another frame, and a file of another format has none
+    if part.key != old.key || (part.parent.is_none() && part.key == "schema" && part.value != old.value) {
+        return None;
+    }
+    let newlines = |t: &str| t.bytes().filter(|b| *b == b'\n').count();
+    let (lines_before, lines_now) = (newlines(was), newlines(now));
+    known.parts.remove(&at.hash);
+    known.parts.insert(hash, part);
+    known.layout[i].hash = hash;
+    for h in &mut known.layout[i + 1..] {
+        h.start = h.start - end + new_end;
+        h.line = h.line - lines_before + lines_now;
+    }
+    known.value = None;
+    known.tokens = None;
+    known.symbols = None;
+    known.broken = None;
+    let parts: Vec<(usize, &Part)> = known.layout.iter().map(|h| (h.line, &known.parts[&h.hash])).collect();
+    let schema = if of_another_format(&parts) { Vec::new() } else { findings(path, &parts, Vec::new(), beside) };
+    Some((schema, Read::Parts { parsed: 1, of: parts.len() }))
+}
+
+/// the value of a top-level key read as one part, of the parts with their first lines
+fn top<'p>(parts: &[(usize, &'p Part)], key: &str) -> Option<&'p Value> {
+    parts.iter().find(|(_, p)| p.parent.is_none() && p.key == key).map(|(_, p)| &p.value)
+}
+
+/// a file written for another format is left to the format check
+fn of_another_format(parts: &[(usize, &Part)]) -> bool {
+    top(parts, "schema").and_then(Value::as_str).is_some_and(|s| s != FORMAT)
+}
+
+/// a file's findings, in the order of their places: those about its keys (`frame`) and those of each part, given with
+/// its first line
+fn findings(
+    path: &str,
+    parts: &[(usize, &Part)],
+    frame: Vec<(usize, usize, String, String)>,
+    beside: &Beside,
+) -> Vec<CheckResult> {
+    let mut failures = frame;
+    for (first, part) in parts {
+        for (line, column, said, pointer) in &part.failures {
+            failures.push((first + line, *column, said.clone(), pointer.clone()));
+        }
+    }
+    let mut out: Vec<CheckResult> = Vec::new();
+    if failures.is_empty() {
+        return out;
+    }
+    let own_file = nodepath::basename(path);
+    let graph = top(parts, "id")
+        .and_then(|v| v.as_str().map(String::from))
+        .or_else(|| graph_beside(beside, None))
+        .unwrap_or_else(|| path.to_string());
+    for (line, column, said, pointer) in failures {
+        if out.iter().any(|r| r.line == line && r.column == column && r.message == said) {
+            continue;
+        }
+        let at = At { line, column };
+        out.push(result("schema", path, at, said, &graph, &format!("{own_file}#{pointer}")));
+    }
+    out.sort_by_key(|f| (f.line, f.column));
+    out
+}
 
 /// the file's schema findings from its parts, each read again only when its text changed: the findings, how it was
 /// read, whether the parts T0 held before are to be kept beside the ones read now (the text is no YAML for now), and
@@ -832,14 +985,21 @@ fn in_parts(
         return Err("its kind's schema does not check its keys apart");
     }
     let pieces = pieces(kind, text)?;
-    let layout: Layout = pieces.iter().map(|p| (offset_in(text, p.text), hash_of(p.parent, p.text))).collect();
+    let layout: Layout = pieces
+        .iter()
+        .map(|p| Held {
+            start: offset_in(text, p.text),
+            line: p.line,
+            hash: hash_of(p.parent, p.text),
+            header: p.header,
+        })
+        .collect();
     // each part's hash, first line, and whether it opens a value read in parts
     let mut order: Vec<(u64, usize, bool)> = Vec::with_capacity(pieces.len());
     let mut parsed = 0;
     // the parts read again this time, by their path of keys
     let mut read_again: Vec<(Option<String>, String)> = Vec::new();
-    for piece in &pieces {
-        let h = hash_of(piece.parent, piece.text);
+    for (piece, &Held { hash: h, .. }) in pieces.iter().zip(&layout) {
         if kept.contains_key(&h) {
             return Err("two parts with one text");
         }
@@ -928,9 +1088,8 @@ fn in_parts(
         stub.insert(k, Value::Object(o));
     }
     let stub = Value::Object(stub);
-    // a file written for another format is left to the format check
-    let top = |k: &str| order.iter().map(|(h, _, _)| &kept[h]).find(|p| p.parent.is_none() && p.key == k);
-    if top("schema").and_then(|p| p.value.as_str()).is_some_and(|s| s != FORMAT) {
+    let parts: Vec<(usize, &Part)> = order.iter().map(|&(h, line, _)| (line, &kept[&h])).collect();
+    if of_another_format(&parts) {
         return Ok((Vec::new(), Read::Parts { parsed, of: order.len() }, false, layout));
     }
     let part_line = |part: &(Option<String>, String)| {
@@ -968,30 +1127,8 @@ fn in_parts(
     } else {
         known.frame = None;
     }
-    let mut failures = frame;
-    for (h, first, _) in &order {
-        for (line, column, said, pointer) in &kept[h].failures {
-            failures.push((first + line, *column, said.clone(), pointer.clone()));
-        }
-    }
     let read = Read::Parts { parsed, of: order.len() };
-    let mut out: Vec<CheckResult> = Vec::new();
-    if !failures.is_empty() {
-        let own_file = nodepath::basename(path);
-        let graph = top("id")
-            .and_then(|p| p.value.as_str().map(String::from))
-            .or_else(|| graph_beside(beside, None))
-            .unwrap_or_else(|| path.to_string());
-        for (line, column, said, pointer) in failures {
-            if out.iter().any(|r| r.line == line && r.column == column && r.message == said) {
-                continue;
-            }
-            let at = At { line, column };
-            out.push(result("schema", path, at, said, &graph, &format!("{own_file}#{pointer}")));
-        }
-        out.sort_by_key(|f| (f.line, f.column));
-    }
-    Ok((out, read, false, layout))
+    Ok((findings(path, &parts, frame, beside), read, false, layout))
 }
 
 /// whether a name is given twice
