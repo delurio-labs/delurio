@@ -5,8 +5,8 @@ use gpui_kit::{AppContext as _, Role, TestAppContext};
 
 #[gpui_kit::test]
 async fn opens_with_its_content_found_by_role_and_name(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let window = cx.update(open).await.expect("a test window opens with no display");
+    cx.update(delurio_desktop::init);
+    let (window, _) = cx.update(open).await.expect("a test window opens with no display");
 
     cx.update_window(window, |_, window, cx| {
         use gpui_kit::test::TestWindowExt as _;

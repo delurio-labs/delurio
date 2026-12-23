@@ -1,0 +1,18 @@
+---
+source: app/tests/it/trees.rs
+expression: content(& mut desk)
+---
+Main "delurio" on_action=["Focus"]
+  Region "Files"
+    Heading "Files" level=2
+    Tree "Files" on_action=["Focus"] description="No folder is open." <- keyboard
+  Label "No file is open."
+  Region "Problems"
+    Heading "Problems" level=2
+    ListBox "Problems" on_action=["Focus"] description="No findings."
+  Region "Outline"
+    Heading "Outline" level=2
+    ListBox "Outline" on_action=["Focus"] description="No outline."
+  Region "References"
+    Heading "References" level=2
+    ListBox "References" on_action=["Focus"] description="No references."
