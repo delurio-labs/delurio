@@ -161,6 +161,42 @@ impl LineIndex {
         LineIndex { len: bytes.len(), lsp, lsp_end, core, core_ascii }
     }
 
+    /// the index after a change of its text: the bytes `old` of the text before are now `old.start..new_end` of `text`.
+    /// Only the lines the change touches are read; those after it move
+    pub(crate) fn change(&mut self, text: &str, old: std::ops::Range<usize>, new_end: usize) {
+        // from the start of the line the change starts in to the end of the one it ends in, both beside a `\n`, which
+        // ends a line of LSP's and of delurio-core's alike, whatever `\r` is near
+        let first = self.core.partition_point(|&s| s <= old.start) - 1;
+        let from = self.core[first];
+        let to = text.as_bytes()[new_end..].iter().position(|&b| b == b'\n').map(|i| new_end + i + 1);
+        let mut read = LineIndex::new(&text[from..to.unwrap_or(text.len())]);
+        if to.is_some() {
+            // what follows the last `\n` read is the first line kept
+            read.lsp.pop();
+            read.lsp_end.pop();
+            read.core.pop();
+            read.core_ascii.pop();
+        }
+        let kept = |starts: &[usize]| match to {
+            Some(to) => starts.partition_point(|&s| s < to - new_end + old.end),
+            None => starts.len(),
+        };
+        let core = first..kept(&self.core);
+        let lsp = self.lsp.partition_point(|&s| s < from)..kept(&self.lsp);
+        let put = |all: &mut Vec<usize>, lines: std::ops::Range<usize>, read: Vec<usize>| {
+            let after = lines.start + read.len();
+            all.splice(lines, read.into_iter().map(|at| at + from));
+            for at in &mut all[after..] {
+                *at = *at - old.end + new_end;
+            }
+        };
+        put(&mut self.core, core.clone(), read.core);
+        put(&mut self.lsp, lsp.clone(), read.lsp);
+        put(&mut self.lsp_end, lsp, read.lsp_end);
+        self.core_ascii.splice(core, read.core_ascii);
+        self.len = text.len();
+    }
+
     /// the text's length in bytes
     pub fn len(&self) -> usize {
         self.len
@@ -296,4 +332,30 @@ pub fn apply_change(text: &str, range: Range, with: &str, enc: Encoding) -> Stri
     out.push_str(with);
     out.push_str(&text[bytes.end..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LineIndex;
+
+    /// every change of every text here, at every place and of every length, leaves the index the changed text has
+    #[test]
+    fn a_changed_index_is_the_changed_texts() {
+        let texts = ["", "a", "\n", "\r\n", "ğ: ş\r\nb\r\r\n\n日本😀\nc", "a\r\nb\rc\n", "\n\r\n\r"];
+        let typed = ["", "x", "ı", "\n", "\r", "\r\n", "\n\r", "ğ\n日\r\nz\n"];
+        for before in texts {
+            let places = || (0..=before.len()).filter(|&i| before.is_char_boundary(i));
+            for start in places() {
+                for end in places().filter(|&e| e >= start) {
+                    for with in typed {
+                        let mut after = before.to_string();
+                        after.replace_range(start..end, with);
+                        let mut index = LineIndex::new(before);
+                        index.change(&after, start..end, start + with.len());
+                        assert_eq!(index, LineIndex::new(&after), "{before:?} {start}..{end} {with:?}");
+                    }
+                }
+            }
+        }
+    }
 }

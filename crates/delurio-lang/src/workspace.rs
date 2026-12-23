@@ -181,25 +181,28 @@ impl Workspace {
         self.generation += 1;
         let generation = self.generation;
         let mut text: String = doc.text.to_string();
+        let mut lines = doc.lines.clone();
         let mut edits = Vec::with_capacity(changes.len());
         for c in changes {
             text = match c.range {
                 Some(range) => {
-                    let bytes = LineIndex::new(&text).bytes(&text, range, enc);
+                    let bytes = lines.bytes(&text, range, enc);
                     let new_end = bytes.start + c.text.len();
                     edits.push(Edit { generation, start: bytes.start, old_end: bytes.end, new_end });
-                    text.replace_range(bytes, &c.text);
+                    text.replace_range(bytes.clone(), &c.text);
+                    lines.change(&text, bytes, new_end);
                     text
                 }
                 None => {
                     edits.extend(Edit::between(generation, &text, &c.text));
+                    lines = LineIndex::new(&c.text);
                     c.text.clone()
                 }
             };
         }
         let history = self.history_of(&path);
         edits.into_iter().filter(|e| e.old_end > e.start || e.new_end > e.start).for_each(|e| history.push(e));
-        let doc = Arc::new(Document::new(path.clone(), text.into(), version));
+        let doc = Arc::new(Document { path: path.clone(), text: text.into(), version, lines });
         Arc::make_mut(&mut self.docs).insert(path, doc);
         true
     }
