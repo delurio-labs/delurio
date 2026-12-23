@@ -260,10 +260,16 @@ fn wait_for_paste(state: &str) -> Result<String, LoginError> {
     }
 }
 
-fn revoke(panel: &Panel, realm: &Realm, token: &str) -> bool {
-    let Some(at) = &realm.revocation_endpoint else { return false };
+/// Takes a grant back at QAuth (RFC 7009), or says why it was not: no answer, or a refusal. QAuth 0.3.1 refuses every
+/// client with no secret, which this one is.
+fn revoke(panel: &Panel, realm: &Realm, token: &str) -> Result<(), String> {
+    let Some(at) = &realm.revocation_endpoint else { return Err(format!("{} has no way to", realm.issuer)) };
     let form = [("token", token), ("token_type_hint", "refresh_token"), ("client_id", &panel.client_id())];
-    panel.post_form(at, &form).is_ok_and(|a| a.is_ok())
+    match panel.post_form(at, &form) {
+        Ok(a) if a.is_ok() => Ok(()),
+        Ok(a) => Err(format!("{} refused with {}", realm.issuer, a.status)),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// The access token of the person signed in here: the refresh token is spent for it, and the next one kept.
@@ -347,12 +353,13 @@ fn sign_in(panel: &Panel, keep: &Keep, browser: bool) -> Result<String, LoginErr
             Ok(place) => place,
             Err(e) => {
                 // one that cannot be kept is not left standing at QAuth
-                revoke(panel, &realm, &refresh_token);
+                let _ = revoke(panel, &realm, &refresh_token);
                 return Err(e.into());
             }
         };
     if let Some(old) = before.filter(|b| b.issuer == realm.issuer) {
-        revoke(panel, &realm, &old.refresh_token);
+        // where QAuth does not, the older one runs out by itself: this machine has forgotten it
+        let _ = revoke(panel, &realm, &old.refresh_token);
     }
     Ok(format!("{} at {}\nkept in {place}", who(panel, &tokens.access_token), panel.origin))
 }
@@ -362,15 +369,16 @@ fn sign_out(panel: &Panel, keep: &Keep) -> Result<String, LoginError> {
     let Some(kept) = keep.get(&panel.origin) else {
         return Ok(format!("no sign-in to {} is kept on this machine", panel.origin));
     };
-    let taken_back = realm_at(panel, &kept.issuer).is_ok_and(|r| revoke(panel, &r, &kept.refresh_token));
+    let taken_back =
+        realm_at(panel, &kept.issuer).map_err(|e| e.to_string()).and_then(|r| revoke(panel, &r, &kept.refresh_token));
     keep.remove(&panel.origin)?;
-    if taken_back {
-        return Ok(format!("signed out of {}: no sign-in is kept on this machine", panel.origin));
+    match taken_back {
+        Ok(()) => Ok(format!("signed out of {}: no sign-in is kept on this machine", panel.origin)),
+        Err(why) => refused(format!(
+            "signed out on this machine, but the grant was not taken back ({why}) and may still stand until it runs out: to end it now, sign out everywhere at {}/ui/account",
+            kept.issuer.trim_end_matches('/')
+        )),
     }
-    refused(format!(
-        "signed out on this machine, but {} did not answer, so the grant may still stand: take it back on your account's page at {}",
-        kept.issuer, panel.origin
-    ))
 }
 
 /// `delurio login`'s usage
@@ -557,7 +565,9 @@ mod tests {
         assert_eq!((keep.get(&panel.origin), state.lock().unwrap().refresh), (None, None));
         keep.put(&panel.origin, &signed_in(&panel, &state)).unwrap();
         state.lock().unwrap().silent = true;
-        assert!(matches!(sign_out(&panel, &keep), Err(LoginError::Refused(w)) if w.contains("may still stand")));
+        // it answered, and says so: never "did not answer"
+        let Err(LoginError::Refused(why)) = sign_out(&panel, &keep) else { panic!("signed out at QAuth") };
+        assert!(why.contains("refused with 503") && why.contains("/ui/account"), "{why}");
         assert_eq!(keep.get(&panel.origin), None);
     }
 
