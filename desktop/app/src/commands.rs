@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    closing,
     panels::Side,
     theme::{self, Choice},
 };
@@ -79,7 +80,8 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("shift-escape", HidePanel, here),
         KeyBinding::new("f10", GoToMenuBar, here),
     ]);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    // the window it was pressed in can be asked about only once it is done with the key
+    cx.on_action(|_: &Quit, cx| cx.defer(closing::quit));
     cx.on_action(|_: &UseSystemTheme, cx| choose_theme(Choice::System, cx));
     cx.on_action(|_: &UseLightTheme, cx| choose_theme(Choice::Light, cx));
     cx.on_action(|_: &UseDarkTheme, cx| choose_theme(Choice::Dark, cx));

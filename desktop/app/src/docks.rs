@@ -119,6 +119,7 @@ impl TabGroupRenderer for Files {
             .track_scroll(&self.scroll)
             .children(files.into_iter().enumerate().map(|(ix, file)| {
                 let (name, path) = (file.read(cx).tab_name(), file.read(cx).path().clone());
+                let edited = file.read(cx).is_edited(cx);
                 let close = {
                     let (view, file) = (self.view.clone(), file.downgrade());
                     move |window: &mut Window, cx: &mut App| {
@@ -130,7 +131,10 @@ impl TabGroupRenderer for Files {
                 };
                 Tab::new()
                     .label(name)
-                    .aria_label(path.clone())
+                    .aria_label(if edited { format!("{path}, changed, not saved") } else { path.to_string() })
+                    .when(edited, |tab| {
+                        tab.prefix(div().ml_2().size_2().flex_none().rounded_full().bg(cx.theme().foreground))
+                    })
                     .selected(ix == shown)
                     .on_click({
                         let (view, file) = (self.view.clone(), file.downgrade());

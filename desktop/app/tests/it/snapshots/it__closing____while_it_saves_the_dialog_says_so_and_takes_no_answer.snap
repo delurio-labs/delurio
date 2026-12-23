@@ -1,0 +1,11 @@
+---
+source: app/tests/it/closing.rs
+expression: "shop.desk.tree_of(\"AlertDialog\")"
+---
+AlertDialog "Save your changes before closing?" on_action=["Focus"] description="1 file has edits that aren't saved. If you don't save them, they are lost."
+  Status "Saving…" value="Saving…"
+  Heading "Save your changes before closing?" level=2
+  Label "1 file has edits that aren't saved. If you don't save them, they are lost."
+  Button "Cancel"
+  Button "Don't save"
+  Button "Save" on_action=["Focus"] <- keyboard

@@ -3,16 +3,11 @@
 use delurio_desktop::panels::Side;
 use gpui_kit::TestAppContext;
 
-use crate::support::Desk;
+use crate::support::{Desk, main_key};
 
 const ORDER: &str = "cafe/order.yaml";
 const PAY: &str = "cafe/pay.yaml";
 const MENU: &str = "cafe/menu.yaml";
-
-/// Ctrl, or a Mac's Cmd.
-fn main_key(key: &str) -> String {
-    format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
-}
 
 fn front(desk: &mut Desk) -> Option<String> {
     desk.tabs().into_iter().find_map(|(name, front)| front.then_some(name))
@@ -133,7 +128,7 @@ async fn opening_an_open_file_shows_its_tab_and_keeps_its_edits(cx: &mut TestApp
 
     desk.open_file(PAY);
     desk.open_file(ORDER);
-    assert_eq!(desk.tabs(), [(ORDER.to_owned(), true), (PAY.to_owned(), false)]);
+    assert_eq!(desk.tabs(), [(format!("{ORDER}, changed, not saved"), true), (PAY.to_owned(), false)]);
     assert_eq!(text(&mut desk), edited);
 }
 

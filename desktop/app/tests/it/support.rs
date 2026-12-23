@@ -1,13 +1,20 @@
 //! The app's window as a test drives it: by keyboard, and read through its accessibility tree.
 
-use std::fmt::Write as _;
+use std::{fmt::Write as _, path::Path};
 
-use delurio_desktop::window::{MainView, open};
-use gpui_kit::{Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use delurio_desktop::{folders, window::MainView};
+use delurio_desktop_source::Place;
+use gpui_kit::{AnyWindowHandle, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use serde_json::Value;
+
+/// Ctrl, or a Mac's Cmd.
+pub fn main_key(key: &str) -> String {
+    format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
+}
 
 /// The app's real window, with no display, and a screen reader connected.
 pub struct Desk {
+    pub window: AnyWindowHandle,
     pub view: Entity<MainView>,
     pub cx: VisualTestContext,
 }
@@ -15,11 +22,18 @@ pub struct Desk {
 impl Desk {
     pub async fn open(cx: &mut TestAppContext) -> Self {
         cx.update(delurio_desktop::init);
-        let (window, view) = cx.update(open).await.expect("a test window opens with no display");
+        Self::open_folder(None, cx).await
+    }
+
+    /// Opens a folder in an app that is ready, in a window of its own or the one it is in.
+    pub async fn open_folder(folder: Option<&Path>, cx: &mut TestAppContext) -> Self {
+        let place = folder.map(|folder| Place::of(folder).expect("the folder is there"));
+        let (window, view) =
+            cx.update(|cx| folders::open(place, cx)).await.expect("a test window opens with no display");
         let mut cx = VisualTestContext::from_window(window, cx);
         cx.update(|window, _| window.activate_window());
         cx.simulate_accessibility_activation();
-        let mut desk = Self { view, cx };
+        let mut desk = Self { window, view, cx };
         desk.draw();
         desk
     }
@@ -50,6 +64,29 @@ impl Desk {
             self.cx.simulate_event(KeyUpEvent { keystroke });
             self.draw();
         }
+    }
+
+    /// Presses a key and draws what is there before any work it started goes on.
+    pub fn press_and_look(&mut self, key: &str) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        self.cx.update(|window, cx| {
+            let os = cx.platform_info().os;
+            let keystroke = Keystroke::parse_with_os(key, os).expect("a key as GPUI writes it");
+            window.dispatch_keystroke(keystroke, cx);
+            window.render_frame(cx);
+        });
+    }
+
+    /// Whether the window is open.
+    pub fn is_open(&mut self) -> bool {
+        self.cx.cx.windows().contains(&self.window)
+    }
+
+    /// The text of the file in front.
+    pub fn text(&mut self) -> String {
+        let view = self.view.clone();
+        self.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).text(cx).to_string())
     }
 
     pub fn draw(&mut self) {
