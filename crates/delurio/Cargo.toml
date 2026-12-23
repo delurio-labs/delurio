@@ -20,6 +20,7 @@ delurio-check = { path = "../delurio-check" }
 delurio-core = { path = "../delurio-core" }
 delurio-lang = { path = "../delurio-lang" }
 delurio-page = { path = "../delurio-page" }
+delurio-replay = { path = "../delurio-replay" }
 # `delurio lsp` (lsp.rs): the Language Server Protocol over stdio, its messages as rust-analyzer's server speaks them,
 # and the channel its loop waits on with the check children's ends
 crossbeam-channel = "0.5.15"

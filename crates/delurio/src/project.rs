@@ -14,6 +14,9 @@ use delurio_core::nodepath::{cwd, join2, relative, resolve1};
 /// the first release that reads the project's file: one older is given the file's settings as flags
 pub const READS_FILE_SINCE: (u64, u64, u64) = (0, 27, 0);
 
+/// the first release that replays from the command line
+pub const REPLAYS_SINCE: (u64, u64, u64) = (0, 29, 0);
+
 /// where the releases are: each release's assets under `v<version>/`. `DELURIO_RELEASES` names a mirror with the same
 /// layout, an HTTPS address or a folder: a mirror belongs to a machine or an organisation, not to a project.
 pub const RELEASES: &str = "https://github.com/delurio-labs/delurio/releases/download";
@@ -64,6 +67,9 @@ fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 pub fn start_folder(command: &str, args: &[String]) -> String {
     let given = if command == "affected" {
         value(args, "--graphs").or_else(|| value(args, "--repo")).map(str::to_string)
+    } else if command == "replay" {
+        // its words are flows, not folders
+        None
     } else {
         positionals(args).first().map(|s| s.to_string())
     };
@@ -255,7 +261,8 @@ pub fn pinned_binary(version: &str) -> Result<String, String> {
 
 /// What runs a command in a repository whose file pins `config.version`, where this release is not it: that release,
 /// with the arguments (`command` first), and its exit code; an older release than 0.27.0 is given the file's settings
-/// as flags. A release that cannot be had runs nothing: exit 1, and why.
+/// as flags. A release that cannot be had runs nothing: exit 1 (`replay`, whose 1 is a step that does not match: 2), and
+/// why.
 pub fn run_pinned(config: &Config, command: &str, rest: &[String]) -> i32 {
     let version = &config.version;
     let place = config.pin_place(".");
@@ -265,24 +272,32 @@ pub fn run_pinned(config: &Config, command: &str, rest: &[String]) -> i32 {
             eprintln!(
                 "{place} pins delurio {version}, which cannot be had: {why}. Nothing runs in its place: fetch it where it can be (it is then kept in the user's cache), or move the pin ({VERSION} runs here; {NO_SWITCH} runs it, not held to the pin)."
             );
-            return 1;
+            return not_run(command);
         }
     };
     let reads_file = numbers(version).is_some_and(|n| n >= READS_FILE_SINCE);
     let mut args: Vec<String> = vec![command.to_string()];
     args.extend(if reads_file { rest.to_vec() } else { with_settings(command, rest, config) });
-    let run = Command::new(&binary)
-        .args(&args)
+    let mut run = Command::new(&binary);
+    run.args(&args)
         .env(PINNED_RUN, version)
         .stdin(this_process(std::io::stdin()))
         .stdout(this_process(std::io::stdout()))
-        .stderr(this_process(std::io::stderr()))
-        .status();
-    match run {
+        .stderr(this_process(std::io::stderr()));
+    // a replay is interrupted, or cancelled by its CI, by a signal to this process: the release takes its place, so that
+    // the signal reaches the one that takes down what it started
+    #[cfg(unix)]
+    if command == "replay" {
+        use std::os::unix::process::CommandExt;
+        let e = run.exec();
+        eprintln!("{place} pins delurio {version}, and {binary} cannot be run: {e}");
+        return not_run(command);
+    }
+    match run.status() {
         Ok(status) => exit_code(status),
         Err(e) => {
             eprintln!("{place} pins delurio {version}, and {binary} cannot be run: {e}");
-            1
+            not_run(command)
         }
     }
 }
@@ -298,6 +313,11 @@ fn this_process(stream: impl std::os::fd::AsFd) -> std::process::Stdio {
 #[cfg(windows)]
 fn this_process(stream: impl std::os::windows::io::AsHandle) -> std::process::Stdio {
     stream.as_handle().try_clone_to_owned().map_or_else(|_| std::process::Stdio::inherit(), std::process::Stdio::from)
+}
+
+/// the exit code of a command that did not run at all
+pub fn not_run(command: &str) -> i32 {
+    if command == "replay" { 2 } else { 1 }
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {
@@ -350,7 +370,14 @@ pub fn before(command: &str, rest: &[String], no_switch: bool) -> Before {
             "delurio {VERSION} was run for {}, which pins {version}: the binary kept for {version} is not it. Remove it from the cache, and run again.",
             config.pin_place(".")
         );
-        return Before::Ran(1);
+        return Before::Ran(not_run(command));
+    }
+    if command == "replay" && numbers(version).is_some_and(|n| n < REPLAYS_SINCE) {
+        eprintln!(
+            "{} pins delurio {version}, which has no replay (0.29.0 and later): move the pin to {VERSION} or later, then run delurio replay again.",
+            config.pin_place(".")
+        );
+        return Before::Ran(not_run(command));
     }
     if command == "init" && numbers(version).is_some_and(|n| n < READS_FILE_SINCE) {
         eprintln!(
@@ -377,6 +404,7 @@ mod tests {
         assert_eq!(start_folder("page", &strings(&["--kit", "k", "--out", "o", "graphs/shop"])), "graphs/shop");
         assert_eq!(start_folder("affected", &strings(&["--base", "main", "--graphs", "specs"])), "specs");
         assert_eq!(start_folder("affected", &strings(&["--base", "main"])), ".");
+        assert_eq!(start_folder("replay", &strings(&["shop.pay", "--project", "p"])), ".");
     }
 
     fn config(dir: &str, text: &str) -> Config {
