@@ -86,7 +86,7 @@ pub fn run(args: &[String]) -> i32 {
         "coverage" => coverage_main(&rest),
         "openapi" => openapi_main(&rest),
         "page" => page_main(&rest),
-        "replay" => replay_main(&rest, file.as_ref()),
+        "replay" => replay_main(&rest, file.as_deref()),
         _ => init_main(&rest, no_switch),
     }
 }

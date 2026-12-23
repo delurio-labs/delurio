@@ -547,7 +547,6 @@ mod tests {
             Self { listener, url }
         }
         /// the next connection a CLI opens: the edge is HTTP/2's client on it
-        #[expect(clippy::result_large_err, reason = "the callback's type is tungstenite's")]
         async fn accept(&self) -> (Client, tokio::task::JoinHandle<()>) {
             use tungstenite::handshake::server::{Request, Response};
             let (tcp, _) = self.listener.accept().await.unwrap();
