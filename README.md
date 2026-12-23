@@ -2,7 +2,7 @@
 
 The open checker and page of **delurio-graph/0**, a format for writing a product's flows, screens and API as one graph that people review in words, that is checked against the code, replayed on the real app and turned into tutorials. The format is [SPEC.md](SPEC.md).
 
-`delurio` is the part a project's own CI runs. It reads graph files and nothing else: there is no account and no model, and no network but to fetch, once, the release a project pins. It is written in Rust and ships as a binary, a container image and an npm package, all built from the same tag. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
+`delurio` is the part a project's own CI runs. It reads graph files and nothing else: there is no account and no model, and no network but to fetch, once, the release a project pins. Only `delurio replay`, which has delurio's own engine walk the running app, needs delurio's service and a sign-in ([Replay the running app](#replay-the-running-app)); no other command does. It is written in Rust and ships as a binary, a container image and an npm package, all built from the same tag. [CHANGELOG.md](CHANGELOG.md) says what each release changed.
 
 ## Install
 
@@ -240,6 +240,46 @@ fixture.retry: 5 of 6 states, 10 of 11 transitions reached
 
 It exits 2 there, 0 when everything is reached, and 1 when a report is missing or is not one. Walks that reach everything come from `cover(m, 'all')` in `@delurio/cli/model`: a few short paths that together pass every state and take every transition, each listing what it covers, with why for anything no path can reach.
 
+## Replay the running app
+
+`check` holds the graphs to themselves; a replay holds the app to the graphs. `delurio replay` runs where the app runs, on a laptop or in a CI job, and has delurio's engine walk the app from there. It needs a project on [delur.io](https://delur.io); every other command stays free of any account.
+
+```sh
+delurio login
+delurio replay --project <id> --start "pnpm dev" --ready localhost:5173
+```
+
+It replays every flow that has a binding (SPEC.md §7), or the ones named (`delurio replay shop.pay`), from the working tree as it is, uncommitted changes too. `--start` brings the app up and takes it down after, with everything it started. The exit code is one a CI can gate on: 0 every step matched, 1 one did not, 2 it could not run or was refused, 130 it was interrupted. `replay.md`, `replay.json` and `coverage.json` of each flow are written under `.delurio/replay/`.
+
+What leaves the machine, and what comes in:
+
+- The machine only dials out, to `tunnel.delur.io` on 443, over TLS 1.3 with the X25519MLKEM768 key exchange or not at all. No port is opened on it.
+- Through that connection the engine's browser reaches the addresses of the bindings' `apps` and of each `--allow <host:port>`, at most 20, and nothing else. They are printed first. A link-local or cloud metadata address is refused even when it is listed.
+- The `flow.yaml`, `ui.yaml`, catalogs and bindings of the replayed flows are sent. A helper script or a data file never is.
+- A binding's commands run here, read from the checkout, with no shell: the engine names a command by its number and sends no word of it.
+- A value of a binding's `data` or `{env.NAME}` is sent only when a step asks for it by name, is masked in every report, and is not stored.
+- `--no-pictures` keeps the pictures of failed steps on this machine alone.
+
+`delurio login` opens the browser; on a server with none it prints an address to open elsewhere and takes the code that page shows. The sign-in is kept in the system's keychain, or where there is none in a file only you can read (`DELURIO_KEYCHAIN=off` always uses the file). `delurio whoami` says who is signed in, and `delurio logout` ends the sign-in.
+
+A CI job holds no secret of delurio's: it proves itself with the CI's own short-lived token. The project must be connected to the job's repository.
+
+```yaml
+# GitHub Actions
+permissions: { contents: read, id-token: write }
+steps:
+  - run: npx @delurio/cli replay --project <id> --start "pnpm start" --ready localhost:3000
+```
+
+```yaml
+# GitLab CI
+replay:
+  id_tokens: { DELURIO_ID_TOKEN: { aud: https://app.delur.io } }
+  script: npx @delurio/cli replay --project <id> --start "pnpm start" --ready localhost:3000
+```
+
+On Bitbucket Pipelines the step says `oidc: { audiences: [https://app.delur.io] }`; CircleCI needs nothing. A pull request from a fork is not replayed yet.
+
 ## As a library
 
 A tool built on the format can use the same loader and checker the CLI uses, from Node:
@@ -256,7 +296,7 @@ The entry points are `graph`, `model`, `story`, `wireframe`, `kit`, `edges`, `ht
 
 The Rust crates are the same code for a Rust program: `delurio-core` (the graph, the model, every rule of `check`, its
 findings as data (`check_folders`) and a folder checked in parts, each graph folder alone (`units`), all of it reading
-an editor's unsaved buffers over the folder where it is given them (`sources`); `diff`, and the selection of `affected`, which takes the changed paths and the files of each side, so a program without a checkout can use it), `delurio-page` (the page) and `delurio` (the command line).
+an editor's unsaved buffers over the folder where it is given them (`sources`); `diff`, and the selection of `affected`, which takes the changed paths and the files of each side, so a program without a checkout can use it), `delurio-page` (the page), `delurio-replay` (`login` and `replay`) and `delurio` (the command line).
 
 ## Licence
 

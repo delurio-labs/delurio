@@ -1,6 +1,7 @@
 //! delurio: the open checker and page of delurio-graph/0 (SPEC.md). Reads graph files and nothing else: no account, no
-//! model, and no network but to fetch, once, the release a project's file pins (project.rs). The port of cli.ts: `run`
-//! is the whole command line, for the binary and the npm package's bin.
+//! model, and no network but to fetch, once, the release a project's file pins (project.rs). Only `login`, `whoami`,
+//! `logout` and `replay` (delurio-replay) meet delurio's own service. The port of cli.ts: `run` is the whole command
+//! line, for the binary and the npm package's bin.
 
 pub mod affected;
 pub mod lsp;
@@ -14,7 +15,8 @@ use delurio_core::init::{init_main, keep_schemas};
 use delurio_core::openapi_export::openapi_main;
 use delurio_core::pin::package_note;
 use delurio_page::command::{page_main, usage};
-use project::{Before, NO_SWITCH, before, with_settings};
+use delurio_replay::{LOGIN_USAGE, REPLAY_USAGE, login_main, replay_main};
+use project::{Before, NO_SWITCH, before, not_run, with_settings};
 
 /// the hidden command an editor's check child runs (`delurio_check::child::Program::this`)
 const CHILD_CHECK: &str = "__check";
@@ -23,7 +25,11 @@ const CHILD_CHECK: &str = "__check";
 /// none; it runs no other release, and fetches none (F(lsp.serve) `refusing`)
 const LSP: &str = "lsp";
 
-const COMMANDS: [&str; 7] = ["check", "diff", "affected", "coverage", "openapi", "page", "init"];
+/// the sign-in of this machine, whatever project it is run in: they read no project's file, and no release it pins may
+/// stand between a person and their sign-in
+const SIGN_IN: [&str; 3] = ["login", "whoami", "logout"];
+
+const COMMANDS: [&str; 8] = ["check", "diff", "affected", "coverage", "openapi", "page", "init", "replay"];
 
 /// `delurio <args>`: the exit code. A command first reads the project's file, `delurio.yaml` (SPEC.md §14): where it
 /// pins another release, that release runs the command; where it pins this one, the command runs here, `check` and
@@ -37,14 +43,18 @@ pub fn run(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some(LSP) {
         return lsp::lsp_main(&args[1..], lsp::check_program(args));
     }
+    if let Some(command) = args.first().map(String::as_str).filter(|c| SIGN_IN.contains(c)) {
+        return login_main(command, &args[1..]);
+    }
     let Some(command) = args.first().map(String::as_str).filter(|c| COMMANDS.contains(c)) else {
-        eprintln!("{}\n{}", usage(), lsp::LSP_USAGE);
+        eprintln!("{}\n{}\n{LOGIN_USAGE}\n{REPLAY_USAGE}", usage(), lsp::LSP_USAGE);
         return if args.is_empty() || args.iter().any(|a| a == "--help") { 0 } else { 1 };
     };
     let no_switch = args.iter().any(|a| a == NO_SWITCH);
     let rest: Vec<String> = args[1..].iter().filter(|a| *a != NO_SWITCH).cloned().collect();
+    let mut file = None;
     let rest = match before(command, &rest, no_switch) {
-        Before::Broken => return 1,
+        Before::Broken => return not_run(command),
         Before::Ran(code) => return code,
         Before::NoFile => rest,
         Before::Here(config) => {
@@ -64,7 +74,9 @@ pub fn run(args: &[String]) -> i32 {
                     eprintln!("{line}");
                 }
             }
-            with_settings(command, &rest, &config)
+            let rest = with_settings(command, &rest, &config);
+            file = Some(config);
+            rest
         }
     };
     match command {
@@ -74,6 +86,7 @@ pub fn run(args: &[String]) -> i32 {
         "coverage" => coverage_main(&rest),
         "openapi" => openapi_main(&rest),
         "page" => page_main(&rest),
+        "replay" => replay_main(&rest, file.as_ref()),
         _ => init_main(&rest, no_switch),
     }
 }
