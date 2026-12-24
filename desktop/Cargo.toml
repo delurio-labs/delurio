@@ -3,6 +3,7 @@
 [workspace]
 resolver = "3"
 members = ["app", "source"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -37,6 +38,10 @@ similar = { version = "3.3.0", default-features = false, features = ["std"] }
 tempfile = "3"
 thiserror = "2.0.21"
 unicode-segmentation = "1.14.0"
+
+# What differs, why, and until when: vendor/README.md.
+[patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
