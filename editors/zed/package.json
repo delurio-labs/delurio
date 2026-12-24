@@ -1,0 +1,12 @@
+{
+  "name": "delurio-zed-dev",
+  "description": "The tests of delurio's Zed extension (README.md); the extension itself is Cargo.toml and extension.toml.",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test test/host.test.js",
+    "test:headless": "node headless/run.js"
+  }
+}

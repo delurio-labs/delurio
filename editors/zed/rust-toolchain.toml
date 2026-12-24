@@ -1,0 +1,6 @@
+# The CLI's Rust, with the target Zed builds an extension for: rustup installs both when Zed runs cargo here.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-wasip2"]
+profile = "minimal"

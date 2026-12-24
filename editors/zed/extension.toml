@@ -1,0 +1,23 @@
+id = "delurio"
+name = "delurio (dev)"
+description = "delurio lsp in Zed: the findings, definitions, references, outline, completion and rename of a folder's graphs, from the delurio release the repository pins. A dev extension: installed from this folder, never published."
+version = "0.0.0"
+schema_version = 1
+authors = ["delurio-labs"]
+repository = "https://github.com/delurio-labs/delurio"
+
+# the graphs are YAML and their catalogs JSON, both languages of Zed's own
+[language_servers.delurio]
+name = "delurio"
+languages = ["YAML", "JSON"]
+
+# Zed's Node runs host.js, and nothing else is run by the extension itself: these are the only words it is given
+[[capabilities]]
+kind = "process:exec"
+command = "*"
+args = ["*", "choose", "*"]
+
+[[capabilities]]
+kind = "process:exec"
+command = "*"
+args = ["*", "settings", "*", "*", "*", "*"]
