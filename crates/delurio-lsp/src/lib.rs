@@ -404,6 +404,11 @@ impl<'c> Server<'c> {
         self.notify("window/logMessage", json!({ "type": 3, "message": message }));
     }
 
+    /// a line there that says why no finding comes (error)
+    fn log_error(&self, message: &str) {
+        self.notify("window/logMessage", json!({ "type": 1, "message": message }));
+    }
+
     fn root(&self) -> Option<&str> {
         self.served.as_ref().map(|(root, _)| root.as_str())
     }
@@ -699,7 +704,7 @@ impl<'c> Server<'c> {
             Ok(_) => {
                 self.preparing.insert(id, Preparing { tier, changed: BTreeSet::new() });
             }
-            Err(e) => self.log(&format!("{}: the check could not be started: {e}", tier.as_str())),
+            Err(e) => self.log_error(&format!("{}: the check could not be started: {e}", tier.as_str())),
         }
     }
 
@@ -775,7 +780,7 @@ impl<'c> Server<'c> {
                 }
             }
             Ok(Started::Queued) => {}
-            Err(e) => self.log(&format!("T1: the check could not be started: {e}")),
+            Err(e) => self.log_error(&format!("T1: the check could not be started: {e}")),
         }
     }
 
@@ -803,7 +808,7 @@ impl<'c> Server<'c> {
                 self.pending.insert(id, pending);
             }
             Ok(_) => {}
-            Err(e) => self.log(&format!("T2: the check could not be started: {e}")),
+            Err(e) => self.log_error(&format!("T2: the check could not be started: {e}")),
         }
     }
 
