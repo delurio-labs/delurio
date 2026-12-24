@@ -45,6 +45,10 @@ actions!(
         GoToProblems,
         /// Hides the panel the keyboard is in.
         HidePanel,
+        /// Lists where the name at the caret is used.
+        FindReferences,
+        /// Gives the name at the caret another one, in every file.
+        Rename,
         /// Moves the keyboard to the menu bar.
         GoToMenuBar,
         /// Follows the system's light or dark theme.
@@ -86,6 +90,11 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("shift-escape", HidePanel, here),
         KeyBinding::new("f10", GoToMenuBar, here),
         KeyBinding::new("f12", GoToDefinition, here),
+        KeyBinding::new("shift-f12", FindReferences, here),
+        KeyBinding::new("f2", Rename, here),
+        // the editor binds them for itself; the history is the window's, and is reached from its panels too
+        KeyBinding::new(main_key!("z"), Undo, here),
+        KeyBinding::new(main_key!("shift-z"), Redo, here),
         KeyBinding::new(main_key!("i"), ShowHover, here),
         // on a Mac too: with Command it is the system's search
         KeyBinding::new("ctrl-space", ShowCompletions, here),
@@ -209,6 +218,8 @@ pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
                 command("Complete the name", ShowCompletions),
                 command("What is this name?", ShowHover),
                 command("Go to definition", GoToDefinition),
+                command("Find references", FindReferences),
+                command("Rename…", Rename),
             ],
         },
         MenuModel { name: "View", entries: view },

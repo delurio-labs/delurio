@@ -8,6 +8,7 @@ pub mod commands;
 mod disk;
 mod docks;
 pub mod folders;
+mod history;
 pub mod instance;
 pub mod journal;
 pub mod language;
@@ -15,6 +16,8 @@ mod menu_bar;
 pub mod panels;
 mod places;
 pub mod recents;
+mod rename;
+mod rows;
 mod saving;
 pub mod start;
 pub mod theme;
@@ -31,5 +34,6 @@ pub fn init(cx: &mut App) {
     journal::init(cx);
     recents::init(cx);
     start::init(cx);
+    panels::init(cx);
     commands::init(cx);
 }

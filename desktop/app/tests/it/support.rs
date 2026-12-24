@@ -180,6 +180,18 @@ impl Desk {
         (text[..at].matches('\n').count(), line.chars().count())
     }
 
+    /// What a side panel lists, a row each.
+    pub fn rows(&mut self, panel: &str) -> Vec<String> {
+        let tree = self.tree_of(&format!("ListBox \"{panel}\""));
+        let rows = tree.lines().filter_map(|line| line.strip_prefix("  ListBoxOption \""));
+        // a name is written as Rust writes a string: up to the first quote with no backslash before it
+        let name = |row: &str| {
+            let ends = row.match_indices('"').map(|(at, _)| at).find(|at| !row[..*at].ends_with('\\'));
+            row[..ends.unwrap_or(row.len())].replace("\\\"", "\"")
+        };
+        rows.map(name).collect()
+    }
+
     /// The name on each tab, and which one is in front.
     pub fn tabs(&mut self) -> Vec<(String, bool)> {
         let tree = self.tree();
@@ -288,11 +300,13 @@ impl<V: 'static> Desk<V> {
         text
     }
 
-    /// The part of the tree under the first node of this role.
+    /// The part of the tree under the first node of this role, or of this role and name.
     pub fn tree_of(&mut self, role: &str) -> String {
         let tree = self.tree();
         let depth = |line: &str| line.len() - line.trim_start().len();
-        let mut lines = tree.lines().skip_while(|line| line.split_whitespace().next() != Some(role));
+        let mut lines = tree.lines().skip_while(|line| {
+            line.trim_start().strip_prefix(role).is_none_or(|rest| !rest.is_empty() && !rest.starts_with(' '))
+        });
         let first = lines.next().unwrap_or_else(|| panic!("no {role} in the tree:\n{tree}"));
         let under = lines.take_while(|line| depth(line) > depth(first));
         let lines: Vec<_> = std::iter::once(first).chain(under).map(|line| &line[depth(first)..]).collect();

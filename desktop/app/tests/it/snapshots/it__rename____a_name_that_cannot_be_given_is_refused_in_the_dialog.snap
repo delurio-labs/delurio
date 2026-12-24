@@ -1,0 +1,12 @@
+---
+source: app/tests/it/rename.rs
+expression: "desk.tree_of(\"Dialog\")"
+---
+Dialog "Rename başla" on_action=["Focus"]
+  TextInput "New name" on_action=["Focus","SetValue"] value="paid" <- keyboard
+    TextRun value="paid"
+  Alert "Not renamed: the new name is given already: öde/flow.yaml:8."
+  Heading "Rename başla" level=2
+  Button "Cancel" on_action=["Click","Focus"]
+  Button "Rename" on_action=["Click","Focus"]
+  Button "Close" on_action=["Click","Focus"]
