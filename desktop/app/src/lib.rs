@@ -18,6 +18,7 @@ pub mod recents;
 mod saving;
 pub mod start;
 pub mod theme;
+mod tongue;
 pub mod window;
 
 use gpui_kit::App;
