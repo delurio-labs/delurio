@@ -11,6 +11,7 @@ on:
       - desktop/**
       - crates/delurio-core/**
       - crates/delurio-lang/**
+      - crates/delurio-lsp/**
       - crates/delurio-check/**
       - schemas/**
       - Cargo.toml
@@ -22,6 +23,7 @@ on:
       - desktop/**
       - crates/delurio-core/**
       - crates/delurio-lang/**
+      - crates/delurio-lsp/**
       - crates/delurio-check/**
       - schemas/**
       - Cargo.toml

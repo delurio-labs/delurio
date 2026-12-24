@@ -25,7 +25,7 @@ use delurio_lang::workspace::key;
 use delurio_lang::{Age, Diagnostic, LineIndex, Place, Snapshot, Tier};
 
 use super::{ENC, range};
-use crate::lsp::uri::uri_of;
+use crate::uri::uri_of;
 
 /// the rules whose findings T0 gives of a text: a file's schema, a flow folder's load
 const T0_FILE_RULE: &str = "schema";

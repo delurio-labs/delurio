@@ -4,7 +4,6 @@
 //! line, for the binary and the npm package's bin.
 
 pub mod affected;
-pub mod lsp;
 pub mod project;
 
 use affected::affected_main;
@@ -21,7 +20,7 @@ use project::{Before, NO_SWITCH, before, not_run, with_settings};
 /// the hidden command an editor's check child runs (`delurio_check::child::Program::this`)
 const CHILD_CHECK: &str = "__check";
 
-/// the language server (lsp.rs): it reads the project's file itself, and serves a folder pinned to this release or to
+/// the language server (delurio-lsp): it reads the project's file itself, and serves a folder pinned to this release or to
 /// none; it runs no other release, and fetches none (F(lsp.serve) `refusing`)
 const LSP: &str = "lsp";
 
@@ -41,13 +40,13 @@ pub fn run(args: &[String]) -> i32 {
         return delurio_check::request::child_main();
     }
     if args.first().map(String::as_str) == Some(LSP) {
-        return lsp::lsp_main(&args[1..], lsp::check_program(args));
+        return delurio_lsp::lsp_main(&args[1..], delurio_lsp::check_program(args));
     }
     if let Some(command) = args.first().map(String::as_str).filter(|c| SIGN_IN.contains(c)) {
         return login_main(command, &args[1..]);
     }
     let Some(command) = args.first().map(String::as_str).filter(|c| COMMANDS.contains(c)) else {
-        eprintln!("{}\n{}\n{LOGIN_USAGE}\n{REPLAY_USAGE}", usage(), lsp::LSP_USAGE);
+        eprintln!("{}\n{}\n{LOGIN_USAGE}\n{REPLAY_USAGE}", usage(), delurio_lsp::LSP_USAGE);
         return if args.is_empty() || args.iter().any(|a| a == "--help") { 0 } else { 1 };
     };
     let no_switch = args.iter().any(|a| a == NO_SWITCH);

@@ -12,6 +12,8 @@ format; [README.md](README.md) is what the commands do.
 - `crates/delurio`: the `delurio` binary. `crates/delurio-node`: the npm package's addon.
 - `crates/delurio-lang` (new with the desktop editor): the language engine behind `delurio lsp`; it does no I/O of its
   own and reads what it is given through `sources`.
+- `crates/delurio-lsp`: the language server, `delurio lsp` over stdio; the desktop editor runs the same server on a
+  thread of its own, so the two say the same of a folder.
 - `crates/delurio-check` (new with the desktop editor): the whole check while an editor edits a folder, each in a child
   process: a unit's (T1) and the folder's (T2), given the editor's buffers that check reads, held to its memory
   (RLIMIT_DATA, `oom_score_adj`) and coalesced. The child is the binary's hidden `delurio __check`.
@@ -54,8 +56,9 @@ Proposed 20 Dec 2026, with the editor's first pull request, and approved 21 Dec 
 - **Its toolchain is its own.** The CLI's workspace (`members = ["crates/*"]`) stays on `rust-toolchain.toml`'s Rust
   and its small lockfile, and builds static binaries for six platforms. `desktop/` is outside `crates/`, with its own
   `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml` (GPUI needs the latest stable Rust), and reaches
-  `delurio-core`, `delurio-page` and `delurio-lang` by path. GPUI and the desktop's crates never enter the root
-  workspace: every CLI change would build them, and its lockfile and supply-chain checks would carry them.
+  `delurio-core`, `delurio-page`, `delurio-lang`, `delurio-check` and `delurio-lsp` by path. GPUI and the desktop's
+  crates never enter the root workspace: every CLI change would build them, and its lockfile and supply-chain checks
+  would carry them.
 - **One cargo build at a time on a machine.** A cold build of the desktop peaks near 6 GB with 12 jobs, and two builds
   at once outgrow a laptop; `desktop/.cargo/config.toml` limits its jobs and its debug info.
 - **Its place in the bar.** A change to `desktop/` passes, on its own workflow (path-filtered to `desktop/` and the
