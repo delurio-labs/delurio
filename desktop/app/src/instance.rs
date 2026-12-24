@@ -87,17 +87,26 @@ struct Reply {
 /// The folder this person's processes meet in, by the environment.
 #[must_use]
 pub fn meeting_place() -> Option<PathBuf> {
-    let set = |name| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+    let runtime = if cfg!(any(windows, target_os = "macos")) { None } else { set("XDG_RUNTIME_DIR") };
+    runtime.map(|base| base.join("delurio")).or_else(state_folder)
+}
+
+/// The folder for what the app keeps from one run to the next, by the environment.
+pub(crate) fn state_folder() -> Option<PathBuf> {
+    let home = |folder: &str| std::env::home_dir().map(|home| home.join(folder));
     let base = if cfg!(windows) {
         set("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
-        std::env::home_dir().map(|home| home.join("Library/Application Support"))
+        home("Library/Application Support")
     } else {
-        set("XDG_RUNTIME_DIR")
-            .or_else(|| set("XDG_STATE_HOME"))
-            .or_else(|| std::env::home_dir().map(|home| home.join(".local/state")))
+        set("XDG_STATE_HOME").or_else(|| home(".local/state"))
     };
     base.map(|base| base.join("delurio"))
+}
+
+/// A folder that the environment names.
+fn set(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
 /// Becomes the first process, or has the first one open `folder` (absolute) and waits until it has.

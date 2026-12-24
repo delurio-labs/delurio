@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, collections::BTreeSet, io, path::PathBuf, rc::Rc};
 
-use delurio_desktop_source::{File, Place, ReadOnly, Watch};
+use delurio_desktop_source::{Edits, File, Place, ReadOnly, Watch};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    branch::Branch,
     closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems, GoToReferences,
@@ -25,6 +26,7 @@ use crate::{
     },
     disk,
     docks::Docks,
+    journal,
     menu_bar::MenuBar,
     panels::{Did, FilePanel, News, Side, SidePanel},
     saving, theme,
@@ -56,8 +58,9 @@ impl Way {
 /// The window's content.
 pub struct MainView {
     folder: Option<Place>,
-    /// The folder's name, or else the app's.
+    /// The folder's name and its branch, or else the app's name.
     name: SharedString,
+    branch: Branch,
     /// Where the keyboard is when no part of the window has it, so that its keys still work.
     keyboard: FocusHandle,
     menu_bar: Entity<MenuBar>,
@@ -120,7 +123,8 @@ impl MainView {
 
         Self {
             folder: folder.cloned(),
-            name: name(folder),
+            name: name(folder, None),
+            branch: Branch::default(),
             keyboard: cx.focus_handle(),
             menu_bar: cx.new(MenuBar::new),
             docks,
@@ -141,6 +145,7 @@ impl MainView {
             _activated: cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.look_at_disk(cx);
+                    view.look_at_branch(cx);
                 }
             }),
         }
@@ -181,7 +186,33 @@ impl MainView {
         if let Some(open) = self.files.iter().find(|file| *file.read(cx).path() == path).cloned() {
             return self.show_file(&open, window, cx);
         }
-        let file = file.into();
+        let file = self.add_file(path, file.into(), window, cx);
+        self.show_file(&file, window, cx);
+    }
+
+    /// Brings back edits that the journal kept of this folder's files, the last one's in front, and says so. The
+    /// keyboard stays where it is.
+    pub(crate) fn restore(&mut self, kept: Vec<(String, Edits)>, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(at) = kept.last().map(|(_, edits)| edits.at) else { return };
+        for (path, Edits { known, text, .. }) in kept {
+            let file = self.add_file(path.into(), known, window, cx);
+            file.update(cx, |file, cx| file.restore(&text, window, cx));
+            self.bring_forward(&file, window, cx);
+        }
+        self.mark_edited(window, cx);
+        self.say(journal::restored(at), cx);
+        // another program may have written them since
+        self.look_at_disk(cx);
+    }
+
+    /// Adds a file's tab after the others.
+    fn add_file(
+        &mut self,
+        path: SharedString,
+        file: File,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Entity<FilePanel> {
         let is_outside = file.read_only() == Some(ReadOnly::Outside);
         let file = cx.new(|cx| FilePanel::new(path, file, window, cx));
         cx.subscribe_in(&file, window, |view, file, did: &Did, window, cx| match did {
@@ -189,6 +220,7 @@ impl MainView {
                 view.not_saved = None;
                 view.said = None;
                 view.mark_edited(window, cx);
+                journal::follow(view.folder.as_ref(), file, cx);
                 let file = file.read(cx);
                 if file.is_in_question() && !file.is_edited(cx) {
                     // the edits it asked about are undone: the file on disk is the one to show
@@ -198,23 +230,34 @@ impl MainView {
             Did::Refused => view.say("This file is read-only. Nothing was changed.", cx),
         })
         .detach();
-        cx.observe_in(&file, window, |view, _, window, cx| view.mark_edited(window, cx)).detach();
+        cx.observe_in(&file, window, |view, file, window, cx| {
+            view.mark_edited(window, cx);
+            journal::follow(view.folder.as_ref(), &file, cx);
+        })
+        .detach();
         self.files.push(file.clone());
         self.no_file.set(false);
         self.docks.update(cx, |docks, cx| docks.add_panel(file.clone(), DockPlacement::Center, None, window, cx));
-        self.show_file(&file, window, cx);
         if is_outside {
             self.watch_outside(cx);
         }
+        file
     }
 
     /// Shows an open file, and moves the keyboard to its text.
     pub fn show_file(&mut self, file: &Entity<FilePanel>, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(at) = self.files.iter().position(|open| open == file) else { return };
+        if self.bring_forward(file, window, cx) {
+            file.read(cx).content(cx).focus(window, cx);
+        }
+    }
+
+    /// Shows an open file, the keyboard left where it is. False when it is not open.
+    fn bring_forward(&mut self, file: &Entity<FilePanel>, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
+        let Some(at) = self.files.iter().position(|open| open == file) else { return false };
         self.front = at;
         self.docks.update(cx, |docks, cx| docks.select_panel(file.entity_id().into(), window, cx));
-        file.read(cx).content(cx).focus(window, cx);
         cx.notify();
+        true
     }
 
     /// Closes an open file, once the person has said what becomes of its unsaved edits.
@@ -271,17 +314,43 @@ impl MainView {
         self.watch = Some(watch);
         self.watched.clear();
         self.watch_outside(cx);
+        // git's own folder is watched once it is known
+        self.look_at_branch(cx);
     }
 
     /// Watches the folders outside this one that the open files are in.
     fn watch_outside(&mut self, cx: &Context<'_, Self>) {
-        let (Some(folder), Some(watch)) = (&self.folder, &self.watch) else { return };
-        for file in &self.files {
-            if let Some(outside) = folder.folder_outside(file.read(cx).path())
-                && self.watched.insert(outside.clone())
-            {
-                watch.add(outside);
-            }
+        let Some(folder) = &self.folder else { return };
+        let outside = self.files.iter().filter_map(|file| folder.folder_outside(file.read(cx).path()));
+        for folder in outside.collect::<Vec<_>>() {
+            self.watch_folder(folder);
+        }
+    }
+
+    /// Watches the files of one more folder, when this one is watched.
+    pub(crate) fn watch_folder(&mut self, folder: PathBuf) {
+        if let Some(watch) = &self.watch
+            && self.watched.insert(folder.clone())
+        {
+            watch.add(folder);
+        }
+    }
+
+    pub(crate) fn branch(&mut self) -> &mut Branch {
+        &mut self.branch
+    }
+
+    pub(crate) fn window(&self) -> AnyWindowHandle {
+        self.window
+    }
+
+    /// Names the window after its folder and the folder's branch.
+    pub(crate) fn rename(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let name = name(self.folder.as_ref(), self.branch.name.as_ref());
+        if name != self.name {
+            window.set_window_title(&name);
+            self.name = name;
+            cx.notify();
         }
     }
 
@@ -393,7 +462,9 @@ impl MainView {
 
     /// Says that a file could not be saved, and why.
     pub(crate) fn say_not_saved(&mut self, file: &str, why: &str, cx: &mut Context<'_, Self>) {
-        self.not_saved = Some(format!("{file} couldn't be saved: {why}. Your edits are kept here.").into());
+        let kept =
+            if journal::holds(self.folder.as_ref(), file, cx) { "kept, here and in the journal" } else { "kept here" };
+        self.not_saved = Some(format!("{file} couldn't be saved: {why}. Your edits are {kept}.").into());
         cx.notify();
     }
 
@@ -573,8 +644,12 @@ impl Render for MainView {
     }
 }
 
-fn name(folder: Option<&Place>) -> SharedString {
-    folder.map_or_else(|| NAME.into(), |folder| folder.name().to_owned().into())
+fn name(folder: Option<&Place>, branch: Option<&SharedString>) -> SharedString {
+    match (folder, branch) {
+        (Some(folder), Some(branch)) => format!("{}, {branch}", folder.name()).into(),
+        (Some(folder), None) => folder.name().to_owned().into(),
+        (None, _) => NAME.into(),
+    }
 }
 
 /// Opens a window for the folder, centred on the main display. [`crate::folders::open`] is the way in: it knows
@@ -586,7 +661,7 @@ pub(crate) fn open(folder: Option<&Place>, cx: &mut App) -> Task<anyhow::Result<
     }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
-        titlebar: Some(TitlebarOptions { title: Some(name(folder)), ..Default::default() }),
+        titlebar: Some(TitlebarOptions { title: Some(name(folder, None)), ..Default::default() }),
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };

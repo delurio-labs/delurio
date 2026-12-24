@@ -197,11 +197,20 @@ pub struct FilePanel {
     changed: Option<File>,
     /// The question about that, and its first button.
     question: (FocusHandle, FocusHandle),
+    /// What the journal was last given: the file as known, and the text.
+    kept: Option<(File, Rope)>,
     saving: bool,
     /// Moves with every save's start and end: what was read of the disk before is then out of date.
     turn: u32,
     _framed: Subscription,
     _edited: Subscription,
+}
+
+/// What the journal does not know of a file yet.
+pub(crate) enum Unkept {
+    /// Its edits: the file as known on disk, and the text.
+    Edits(File, SharedString),
+    NoEdits,
 }
 
 /// What the person did to a file's text.
@@ -252,6 +261,7 @@ impl FilePanel {
             saved,
             changed: None,
             question: (cx.focus_handle(), cx.focus_handle()),
+            kept: None,
             saving: false,
             turn: 0,
             _framed: framed,
@@ -310,6 +320,33 @@ impl FilePanel {
     /// See [`FilePanel::turn`].
     pub(crate) fn turn(&self) -> u32 {
         self.turn
+    }
+
+    /// Brings back edits that the journal kept.
+    pub(crate) fn restore(&mut self, text: &str, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.show(text.to_owned(), window, cx);
+        self.kept = Some((self.disk.clone(), self.editor.read(cx).text().clone()));
+        cx.notify();
+    }
+
+    /// What the journal is to hold, when that is not what it was last given.
+    pub(crate) fn take_unkept(&mut self, cx: &App) -> Option<Unkept> {
+        let now = self.is_edited(cx).then(|| (self.disk.clone(), self.editor.read(cx).text().clone()));
+        let is_same = match (&now, &self.kept) {
+            (Some((known, text)), Some((kept, kept_text))) => {
+                known.is_on_disk() == kept.is_on_disk() && known.bytes() == kept.bytes() && text == kept_text
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if is_same {
+            return None;
+        }
+        self.kept = now;
+        Some(match &self.kept {
+            Some((known, _)) => Unkept::Edits(known.clone(), self.text(cx)),
+            None => Unkept::NoEdits,
+        })
     }
 
     /// The file's path, what a save writes over, and the text it writes. With the question on screen that is the file

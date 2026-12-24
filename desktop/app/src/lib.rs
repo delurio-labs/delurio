@@ -1,12 +1,14 @@
 //! The desktop editor's views, drawn with GPUI. The binary only opens the window; the views live here, where the
 //! headless UI tests reach them.
 
+mod branch;
 mod closing;
 pub mod commands;
 mod disk;
 mod docks;
 pub mod folders;
 pub mod instance;
+pub mod journal;
 mod menu_bar;
 pub mod panels;
 mod saving;
@@ -20,5 +22,6 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     theme::init(cx);
     folders::init(cx);
+    journal::init(cx);
     commands::init(cx);
 }

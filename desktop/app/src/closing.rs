@@ -1,5 +1,5 @@
-//! Closing a file, a window or the app: with edits not saved, a dialog asks first whether to save them, drop them or
-//! go back, and going back changes nothing.
+//! Closing a file or a window: with edits not saved, a dialog asks first whether to save them, drop them or go back,
+//! and going back changes nothing. Quitting asks only about edits that the journal does not hold.
 
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Div, Entity, FocusHandle, InteractiveElement as _, ParentElement as _, Role,
@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    folders,
+    folders, journal,
     panels::FilePanel,
     saving::{self, OpenFile},
     window::MainView,
@@ -26,7 +26,7 @@ use crate::{
 pub(crate) enum Closing {
     File(Entity<FilePanel>),
     Window,
-    /// Every window.
+    /// Every window, whose edits come back from the journal.
     App,
 }
 
@@ -68,10 +68,11 @@ pub(crate) fn may_close(view: &Entity<MainView>, window: &mut Window, cx: &mut A
     may
 }
 
-/// Quits, or asks in one window about the unsaved files of them all.
+/// Quits. The edits not saved stay in the journal; should it not hold them all, one window asks about the others.
 pub(crate) fn quit(cx: &mut App) {
+    journal::settle(cx);
     let windows = folders::all(cx);
-    let has_edits = |(_, view): &&folders::Opened| !unsaved(&Closing::Window, view, cx).is_empty();
+    let has_edits = |(_, view): &&folders::Opened| unsaved(&Closing::App, view, cx).iter().any(|(of, _)| of == view);
     let Some(edited) = windows.iter().find(has_edits) else { return folders::quit(cx) };
 
     let asked = windows.iter().find(|(window, _)| {
@@ -96,7 +97,11 @@ fn unsaved(closing: &Closing, view: &Entity<MainView>, cx: &App) -> Vec<OpenFile
         Closing::File(file) if file.read(cx).is_edited(cx) => vec![(view.clone(), file.clone())],
         Closing::File(_) => Vec::new(),
         Closing::Window => of(view),
-        Closing::App => folders::all(cx).iter().flat_map(|(_, view)| of(view)).collect(),
+        Closing::App => {
+            let mut files: Vec<_> = folders::all(cx).iter().flat_map(|(_, view)| of(view)).collect();
+            files.retain(|(view, file)| !journal::holds(view.read(cx).folder(), file.read(cx).path(), cx));
+            files
+        }
     }
 }
 
@@ -211,6 +216,9 @@ fn discard(question: &Entity<Question>, window: &mut Window, cx: &mut App) {
     // another window may have edits by now that this one did not ask about
     if files_of(&closing, &view, cx).iter().any(|file| !files.contains(file)) {
         return ask_again(question, window, cx);
+    }
+    for (view, file) in unsaved(&closing, &view, cx) {
+        journal::forget(&view, &file, cx);
     }
     window.close_dialog(cx);
     finish(&closing, &view, window, cx);

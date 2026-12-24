@@ -1,10 +1,11 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
 //! the parts its check runs in; a [`Place`] reads its files, saves them ([`File`]) and is watched for changes ([`Watch`]).
-//! [`git`] says what it knows of the folder.
+//! What is edited and not saved is kept in a [`Journal`], and [`git`] says what it knows of the folder.
 //! Nothing here draws, and opening a folder runs none of its code.
 
 mod file;
 pub mod git;
+mod journal;
 mod save;
 mod watch;
 
@@ -18,6 +19,7 @@ use delurio_core::sources::{Disk, Sources};
 use delurio_lang::Workspace;
 
 pub use file::{File, ReadOnly};
+pub use journal::{Edits, Journal};
 pub use save::SaveError;
 pub use watch::{Seen, Watch};
 

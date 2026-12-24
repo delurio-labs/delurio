@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, io};
 
-use delurio_desktop_source::Place;
+use delurio_desktop_source::{Edits, Journal, Place};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -89,4 +90,61 @@ fn a_save_cut_short_leaves_a_whole_file() -> Outcome {
         round += 1;
     }
     Ok(())
+}
+
+/// Not a test but the process that is killed: it keeps one edit after the other for as long as it lives.
+#[test]
+#[ignore = "started by `edits_outlive_a_process_that_is_killed`"]
+fn keeps_edits_until_it_is_killed() -> Outcome {
+    let Some(folder) = env::var_os(FOLDER) else { return Ok(()) };
+    let folder = Path::new(&folder);
+    let place = Place::of(&folder.join("shop"))?;
+    let journal = Journal::open(folder.join("journal"))?;
+    let known = place.read(FLOW)?;
+    let texts: [Arc<str>; 2] = [text('a').into(), text('b').into()];
+    for text in texts.iter().cycle() {
+        journal.keep(&place, FLOW, Edits { known: known.clone(), text: text.clone(), at: SystemTime::now() });
+        journal.settle(Duration::MAX);
+    }
+    Ok(())
+}
+
+#[test]
+fn edits_outlive_a_process_that_is_killed() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let journal = dir.path().join("journal");
+    fs::create_dir(dir.path().join("shop"))?;
+    fs::write(dir.path().join("shop").join(FLOW), "id: a\n")?;
+    let place = Place::of(&dir.path().join("shop"))?;
+
+    let until = Instant::now() + Duration::from_secs(180);
+    for round in 0..8 {
+        let mut keeper = Saver(
+            Command::new(env::current_exe()?)
+                .args(["--exact", "keeps_edits_until_it_is_killed", "--ignored"])
+                .env(FOLDER, dir.path())
+                .stdout(Stdio::null())
+                .spawn()?,
+        );
+        let has_entry = || fs::read_dir(&journal).is_ok_and(|mut entries| entries.any(|entry| is_entry(entry.ok())));
+        while !has_entry() {
+            assert!(keeper.0.try_wait()?.is_none(), "it ended by itself");
+            assert!(Instant::now() < until, "it keeps nothing in round {round}");
+        }
+        sleep(Duration::from_micros(700) * round);
+        drop(keeper);
+
+        let later = Journal::open(journal.clone())?;
+        let kept = later.kept(&place)?;
+        let [(file, edits)] = &kept[..] else { panic!("round {round}: {} entries", kept.len()) };
+        assert_eq!((file.as_str(), edits.known.text()), (FLOW, "id: a\n"));
+        assert!(['a', 'b'].map(text).iter().any(|text| **text == *edits.text), "round {round}: neither text");
+        later.forget(&place, FLOW);
+        assert!(later.settle(Duration::from_secs(60)));
+    }
+    Ok(())
+}
+
+fn is_entry(entry: Option<fs::DirEntry>) -> bool {
+    entry.is_some_and(|entry| entry.path().extension().is_some_and(|extension| extension == "edits"))
 }

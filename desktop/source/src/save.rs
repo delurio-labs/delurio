@@ -31,7 +31,7 @@ pub enum SaveError {
 }
 
 /// What the name of a file being written begins and ends with, until it is renamed.
-const NEW: (&str, &str) = (".delurio-", ".tmp");
+pub(crate) const NEW: (&str, &str) = (".delurio-", ".tmp");
 
 /// Whether the name is that of a file being written.
 pub(crate) fn is_new(name: &OsStr) -> bool {
@@ -194,7 +194,7 @@ fn take_after(new: &NamedTempFile, old: &fs::Metadata) -> io::Result<()> {
 const LEFT: Duration = Duration::from_secs(60);
 
 /// Removes what a process that died in a save left in the folder.
-fn sweep(folder: &Path) {
+pub(crate) fn sweep(folder: &Path) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let is_old = |file: &fs::File| {
             let changed = file.metadata().and_then(|metadata| metadata.modified());
