@@ -342,6 +342,13 @@ impl<V: 'static> Desk<V> {
         text
     }
 
+    /// How many nodes the system's accessibility was given so far.
+    pub fn sent(&mut self) -> u64 {
+        let json = self.cx.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is connected");
+        let tree: Value = serde_json::from_str(&json).expect("the tree is JSON");
+        tree["frame"]["nodes_sent"].as_u64().expect("a frame says how many")
+    }
+
     /// The text of the first node of this role, as the runs under it have it.
     pub fn said(&mut self, role: &str) -> String {
         let json = self.cx.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is connected");

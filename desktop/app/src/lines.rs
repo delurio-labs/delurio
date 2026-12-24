@@ -5,6 +5,7 @@
 
 use std::{
     ops::Range,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -27,28 +28,36 @@ const MOST: usize = u8::MAX as usize;
 const PATIENCE: Duration = Duration::from_millis(5);
 
 /// The lines of a text, as they were when it was last followed.
+#[derive(Default)]
 pub(crate) struct Lines {
     text: Rope,
+    /// None until a text is first followed, and from then on one a line.
     all: Vec<Line>,
-    /// The id of the next line that comes in.
+    /// The number of the next line that comes in.
     next: u64,
+    /// An id of the node the runs are under: theirs are made of its.
+    under: Option<NodeId>,
 }
 
 struct Line {
-    id: u64,
-    /// One, or more for a line of over [`MOST`] characters.
-    runs: Vec<Node>,
-}
-
-impl Default for Lines {
-    fn default() -> Self {
-        Self { text: Rope::from(""), all: vec![Line { id: 0, runs: runs_of("") }], next: 1 }
-    }
+    /// Its number, which goes with it.
+    number: u64,
+    /// One, or more for a line of over [`MOST`] characters. They are shared with the tree, which takes a run it has
+    /// already as no change without a look at its words.
+    runs: Vec<(NodeId, Arc<Node>)>,
 }
 
 impl Lines {
-    /// Takes the text as it is now.
-    pub(crate) fn follow(&mut self, now: &Rope) {
+    /// Takes the text as it is now. A run's id is made of its line's number and its place in the line.
+    fn follow(&mut self, now: &Rope, id: impl Fn(u64, usize) -> NodeId) {
+        let line = |number, words: &str| Line { number, runs: runs_of(words, |run| id(number, run)) };
+        if self.all.is_empty() {
+            let words = lines_in(now, &(0..now.lines_len()));
+            self.all = (self.next..).zip(&words).map(|(number, words)| line(number, words)).collect();
+            self.next += words.len() as u64;
+            self.text = now.clone();
+            return;
+        }
         let (old, new) = places::change(&self.text, now);
         if old.is_empty() && new.is_empty() {
             return;
@@ -74,11 +83,11 @@ impl Lines {
                 // a line written over is the same line, as far as there was one for it
                 let was = was.clone().nth(at).and_then(|was| left[was].take());
                 lines.push(match was {
-                    Some(line) if is_same => line,
-                    Some(line) => Line { id: line.id, runs: runs_of(&new[row]) },
+                    Some(was) if is_same => was,
+                    Some(was) => line(was.number, &new[row]),
                     None => {
                         next += 1;
-                        Line { id: next - 1, runs: runs_of(&new[row]) }
+                        line(next - 1, &new[row])
                     }
                 });
             }
@@ -89,52 +98,36 @@ impl Lines {
         debug_assert_eq!(self.all.len(), now.lines_len());
     }
 
-    /// Puts the runs under the node of the text, and on it the selection: the byte it began at, and the caret's.
-    pub(crate) fn push(&self, (anchor, focus): (usize, usize), builder: &mut A11ySubtreeBuilder<'_>) {
-        for (id, node) in self.nodes(|line, run| builder.synthetic_node_id(("line", line, run))).collect::<Vec<_>>() {
-            builder.push_child(id, node);
+    /// Takes the text as it is now and puts its runs under the node of it, and on that one the selection: the byte it
+    /// began at, and the caret's.
+    pub(crate) fn push(&mut self, now: &Rope, (anchor, focus): (usize, usize), builder: &mut A11ySubtreeBuilder<'_>) {
+        let under = Some(builder.synthetic_node_id("text"));
+        if self.under != under {
+            *self = Self { under, ..Self::default() };
         }
-        let place = |byte| {
-            let (line, run, character_index) = self.place(byte);
-            TextPosition { node: builder.synthetic_node_id(("line", line, run)), character_index }
-        };
-        let selection = TextSelection { anchor: place(anchor), focus: place(focus) };
+        self.follow(now, |line, run| builder.synthetic_node_id(("line", line, run)));
+        for (id, node) in self.all.iter().flat_map(|line| &line.runs) {
+            builder.push_shared_child(*id, node.clone());
+        }
+        let selection = TextSelection { anchor: self.place(anchor), focus: self.place(focus) };
         builder.parent_node().set_text_selection(selection);
     }
 
-    /// Every run, from the top, by the id it has as this run of this line.
-    fn nodes(&self, id: impl Fn(u64, usize) -> NodeId) -> impl Iterator<Item = (NodeId, Node)> {
-        self.all.iter().flat_map(move |line| {
-            let ids: Vec<_> = (0..line.runs.len()).map(|run| id(line.id, run)).collect();
-            let with_links = |(run, node): (usize, &Node)| {
-                let mut node = node.clone();
-                if let Some(before) = run.checked_sub(1) {
-                    node.set_previous_on_line(ids[before]);
-                }
-                if let Some(after) = ids.get(run + 1) {
-                    node.set_next_on_line(*after);
-                }
-                (ids[run], node)
-            };
-            line.runs.iter().enumerate().map(with_links).collect::<Vec<_>>()
-        })
-    }
-
-    /// The line and the run a byte of the text is in, and how many of the run's characters begin before it.
-    fn place(&self, byte: usize) -> (u64, usize, usize) {
+    /// The run a byte of the text is in, and how many of the run's characters begin before it.
+    fn place(&self, byte: usize) -> TextPosition {
         let place = self.text.offset_to_point(byte);
-        let line = &self.all[place.row];
+        let runs = &self.all[place.row].runs;
         let mut left = place.column;
-        for (run, node) in line.runs.iter().enumerate() {
-            for (character, length) in node.character_lengths().iter().enumerate() {
+        for (id, node) in runs {
+            for (character_index, length) in node.character_lengths().iter().enumerate() {
                 if left == 0 {
-                    return (line.id, run, character);
+                    return TextPosition { node: *id, character_index };
                 }
                 left = left.saturating_sub(usize::from(*length));
             }
         }
-        let last = line.runs.len() - 1;
-        (line.id, last, line.runs[last].character_lengths().len())
+        let (id, node) = runs.last().expect("a line has a run");
+        TextPosition { node: *id, character_index: node.character_lengths().len() }
     }
 }
 
@@ -152,8 +145,9 @@ fn lines_in(text: &Rope, rows: &Range<usize>) -> Vec<String> {
     lines
 }
 
-/// The runs of one line, given with its end. A character is a grapheme cluster, as the editor moves its caret.
-fn runs_of(line: &str) -> Vec<Node> {
+/// The runs of one line, given with its end, each by its id and linked to the ones beside it. A character is a grapheme
+/// cluster, as the editor moves its caret.
+fn runs_of(line: &str, id: impl Fn(usize) -> NodeId) -> Vec<(NodeId, Arc<Node>)> {
     let mut characters: Vec<(&str, bool)> = Vec::new();
     let mut is_after_space = true;
     for cluster in line.graphemes(true) {
@@ -168,20 +162,25 @@ fn runs_of(line: &str) -> Vec<Node> {
             rest = after;
         }
     }
-    let run = |characters: &[(&str, bool)]| {
+    // the caret needs a run to be in, on an empty line too
+    let count = characters.len().div_ceil(MOST).max(1);
+    let run = |at: usize| {
+        let characters = &characters[at * MOST..characters.len().min((at + 1) * MOST)];
         let mut node = Node::new(Role::TextRun);
         node.set_text_direction(TextDirection::LeftToRight);
         node.set_value(characters.iter().map(|(character, _)| *character).collect::<String>());
         node.set_character_lengths(characters.iter().map(|(character, _)| byte(character.len())).collect::<Vec<_>>());
         let starts = characters.iter().enumerate().filter(|(_, (_, starts_word))| *starts_word);
         node.set_word_starts(starts.map(|(at, _)| byte(at)).collect::<Vec<_>>());
-        node
+        if at > 0 {
+            node.set_previous_on_line(id(at - 1));
+        }
+        if at + 1 < count {
+            node.set_next_on_line(id(at + 1));
+        }
+        (id(at), Arc::new(node))
     };
-    if characters.is_empty() {
-        // the caret needs a run to be in
-        return vec![run(&[])];
-    }
-    characters.chunks(MOST).map(run).collect()
+    (0..count).map(run).collect()
 }
 
 /// A length or a place in a run, which holds no more than [`MOST`].
@@ -194,6 +193,7 @@ mod tests {
     use std::{
         collections::{HashMap, HashSet},
         hash::{DefaultHasher, Hash as _, Hasher as _},
+        sync::Arc,
     };
 
     use gpui_kit::{
@@ -205,32 +205,34 @@ mod tests {
 
     use super::Lines;
 
+    fn id(line: u64, run: usize) -> NodeId {
+        let mut hasher = DefaultHasher::new();
+        (line, run).hash(&mut hasher);
+        NodeId(hasher.finish())
+    }
+
     fn followed(text: &Rope) -> Lines {
         let mut lines = Lines::default();
-        lines.follow(text);
+        lines.follow(text, id);
         lines
     }
 
     /// The runs, from the top, as the tree has them.
-    fn nodes(lines: &Lines) -> Vec<(NodeId, Node)> {
-        let id = |line: u64, run: usize| {
-            let mut hasher = DefaultHasher::new();
-            (line, run).hash(&mut hasher);
-            NodeId(hasher.finish())
-        };
-        lines.nodes(id).collect()
+    fn nodes(lines: &Lines) -> Vec<(NodeId, Arc<Node>)> {
+        lines.all.iter().flat_map(|line| line.runs.clone()).collect()
     }
 
     fn joined(lines: &Lines) -> String {
         nodes(lines).iter().filter_map(|(_, node)| node.value()).collect()
     }
 
-    /// How many runs came in, went or changed.
-    fn differing(before: &[(NodeId, Node)], after: &[(NodeId, Node)]) -> usize {
+    /// How many runs came in, went or were made again.
+    fn differing(before: &[(NodeId, Arc<Node>)], after: &[(NodeId, Arc<Node>)]) -> usize {
         let (before, after): (HashMap<_, _>, HashMap<_, _>) =
             (before.iter().cloned().collect(), after.iter().cloned().collect());
         let gone = before.keys().filter(|id| !after.contains_key(id)).count();
-        gone + after.iter().filter(|(id, node)| before.get(id) != Some(node)).count()
+        let is_kept = |id: &NodeId, node: &Arc<Node>| before.get(id).is_some_and(|was| Arc::ptr_eq(was, node));
+        gone + after.iter().filter(|(id, node)| !is_kept(id, node)).count()
     }
 
     fn file_of(lines: usize) -> String {
@@ -239,19 +241,17 @@ mod tests {
 
     /// The text that the runs up to a place hold.
     fn before(lines: &Lines, byte: usize) -> String {
-        let (id, run, character) = lines.place(byte);
+        let place = lines.place(byte);
         let mut text = String::new();
-        for line in &lines.all {
-            for (at, node) in line.runs.iter().enumerate() {
-                let value = node.value().expect("a run has its text");
-                if (line.id, at) == (id, run) {
-                    let bytes: usize = node.character_lengths()[..character].iter().map(|n| usize::from(*n)).sum();
-                    return text + &value[..bytes];
-                }
-                text.push_str(value);
+        for (id, node) in nodes(lines) {
+            let value = node.value().expect("a run has its text");
+            if id == place.node {
+                let before = &node.character_lengths()[..place.character_index];
+                return text + &value[..before.iter().map(|n| usize::from(*n)).sum()];
             }
+            text.push_str(value);
         }
-        panic!("there is no run {run} of a line {id}")
+        panic!("there is no run {:?}", place.node)
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod tests {
             let at = text.line_start_offset(1500) + at;
             let was = nodes(&lines);
             text.insert(at, words);
-            lines.follow(&text);
+            lines.follow(&text, id);
             assert!(differing(&was, &nodes(&lines)) <= most, "{what}: {}", differing(&was, &nodes(&lines)));
             assert_eq!(joined(&lines), text.to_string(), "{what}");
         }
@@ -280,14 +280,14 @@ mod tests {
             id
         };
         let mut lines = followed(&Rope::from("a\nb\nkept\nc\nd\n"));
-        let id = id_of(&lines, "kept\n");
+        let kept = id_of(&lines, "kept\n");
         // edited in two places at once, on both sides of it
         for text in ["a\nnew\nb\nkept\nc!\nd\n", "kept\nd\n", "x\ny\nz\nkept\n"] {
-            lines.follow(&Rope::from(text));
-            assert_eq!(id_of(&lines, "kept\n"), id, "{text:?}");
+            lines.follow(&Rope::from(text), id);
+            assert_eq!(id_of(&lines, "kept\n"), kept, "{text:?}");
         }
-        lines.follow(&Rope::from("x\ny\nz\nkept on\n"));
-        assert_eq!(id_of(&lines, "kept on\n"), id, "written in, it is the same line");
+        lines.follow(&Rope::from("x\ny\nz\nkept on\n"), id);
+        assert_eq!(id_of(&lines, "kept on\n"), kept, "written in, it is the same line");
     }
 
     #[test]
@@ -351,16 +351,19 @@ mod tests {
                 let end = text.char_index_to_offset(text.offset_to_char_index(start) + over).min(text.len());
                 text.remove(start..end);
                 text.insert(start, &words);
-                lines.follow(&text);
+                lines.follow(&text, id);
 
                 let whole = text.to_string();
                 prop_assert_eq!(&joined(&lines), &whole);
-                let ids: HashSet<_> = lines.all.iter().map(|line| line.id).collect();
-                prop_assert_eq!(ids.len(), lines.all.len(), "two lines have one id");
+                let ids: HashSet<_> = nodes(&lines).into_iter().map(|(id, _)| id).collect();
+                prop_assert_eq!(ids.len(), nodes(&lines).len(), "two runs have one id");
                 // the runs are the ones the text makes when it is read anew
                 if n % 16 == 0 || n == 999 {
-                    let runs = |lines: &Lines| lines.all.iter().map(|line| line.runs.clone()).collect::<Vec<_>>();
-                    prop_assert!(runs(&lines) == runs(&followed(&text)));
+                    let words = |lines: &Lines| -> Vec<_> {
+                        let of = |node: &Node| (node.value().map(str::to_owned), node.word_starts().to_vec());
+                        nodes(lines).iter().map(|(_, node)| (of(node), node.character_lengths().to_vec())).collect()
+                    };
+                    prop_assert_eq!(words(&lines), words(&followed(&text)));
                 }
                 // the caret is where it is in the file; inside a character it is at that one's end
                 let caret = start + words.len();

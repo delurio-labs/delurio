@@ -1,0 +1,462 @@
+diff --git a/src/window/a11y/debug.rs b/src/window/a11y/debug.rs
+index e184c3f..dd9d8dd 100644
+--- a/src/window/a11y/debug.rs
++++ b/src/window/a11y/debug.rs
+@@ -1,11 +1,11 @@
+ //! Developer tooling for inspecting the accessibility tree.
+ //!
+-//! [`A11yDebug`] retains the last [`TreeUpdate`] sent to the platform adapter so
+-//! it can be serialized on demand (see
++//! [`A11yDebug`] retains the last frame's tree, whole, so it can be serialized on demand (see
+ //! [`crate::Window::debug_a11y_tree_json`]). In `cfg(debug_assertions)` builds,
+ //! we capture extra info.
+ 
+-use accesskit::{Action, NodeId, TreeUpdate};
++use super::{FullTree, ROOT_NODE_ID};
++use accesskit::{Action, NodeId};
+ use gpui_util::collections::FxHashMap;
+ 
+ use crate::{Pixels, SharedString, Size};
+@@ -55,12 +55,15 @@ pub(crate) struct NodeCreator {
+ 
+ #[derive(Default)]
+ pub(crate) struct A11yDebug {
+-    last_tree_update: Option<TreeUpdate>,
++    last_tree: Option<FullTree>,
+     last_gpui_focus: Option<NodeId>,
+     last_active_descendant: Option<NodeId>,
+     /// Monotonic counter incremented on each captured frame, so a re-dump makes
+     /// it obvious whether the tree actually refreshed.
+     frame_number: u64,
++    /// How many nodes the platform adapter was sent in all these frames: two
++    /// dumps say what the frames between them cost it.
++    nodes_sent: usize,
+     /// Metadata about the most recently captured frame.
+     last_frame: Option<CapturedFrame>,
+     #[cfg(debug_assertions)]
+@@ -70,46 +73,51 @@ pub(crate) struct A11yDebug {
+ impl A11yDebug {
+     pub(crate) fn capture(
+         &mut self,
+-        update: &TreeUpdate,
++        tree: FullTree,
++        nodes_sent: usize,
+         gpui_focus: Option<NodeId>,
+         active_descendant: Option<NodeId>,
+         window_title: Option<&SharedString>,
+         frame: FrameDebugInfo,
+     ) {
+-        self.last_tree_update = Some(update.clone());
+         self.last_gpui_focus = gpui_focus;
+         self.last_active_descendant = active_descendant;
+         self.frame_number += 1;
++        self.nodes_sent += nodes_sent;
+         self.last_frame = Some(CapturedFrame {
+             rendered_at: jiff::Zoned::now()
+                 .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
+                 .to_string(),
+             frame_number: self.frame_number,
+             window_title: window_title.cloned(),
+-            node_count: update.nodes.len(),
++            node_count: tree.nodes.len(),
+             tab_stop_count: frame.tab_stop_count,
+             viewport_size: frame.viewport_size,
+             scale_factor: frame.scale_factor,
+         });
++        self.last_tree = Some(tree);
+     }
+ 
+     #[cfg(debug_assertions)]
+-    pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
+-        self.last_node_info = node_info.clone();
++    pub(crate) fn capture_node_info(
++        &mut self,
++        node_info: &mut FxHashMap<NodeId, NodeDebugInfo>,
++    ) {
++        std::mem::swap(&mut self.last_node_info, node_info);
+     }
+ 
+-    /// Serialize the last tree update to a readable JSON string. Node ids are
++    /// Serialize the last frame's tree to a readable JSON string. Node ids are
+     /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
+     pub(crate) fn to_json(&self) -> Option<String> {
+-        let update = self.last_tree_update.as_ref()?;
++        let tree = self.last_tree.as_ref()?;
+ 
+         let mut ephemeral: FxHashMap<NodeId, String> = FxHashMap::default();
+-        for (index, (id, _)) in update.nodes.iter().enumerate() {
++        for (index, (id, _)) in tree.nodes.iter().enumerate() {
+             ephemeral.insert(*id, ephemeral_id(index));
+         }
+ 
+         let mut nodes = serde_json::Map::new();
+-        for (id, node) in &update.nodes {
++        for (id, node) in &tree.nodes {
+             let key = ephemeral
+                 .get(id)
+                 .cloned()
+@@ -139,6 +147,7 @@ impl A11yDebug {
+                 "frame_number": frame.frame_number,
+                 "window_title": frame.window_title.as_ref().map(|title| title.to_string()),
+                 "node_count": frame.node_count,
++                "nodes_sent": self.nodes_sent,
+                 "tab_stop_count": frame.tab_stop_count,
+                 "viewport_size": {
+                     "width": frame.viewport_size.width.0,
+@@ -148,11 +157,7 @@ impl A11yDebug {
+             })
+         });
+ 
+-        let root = update
+-            .tree
+-            .as_ref()
+-            .map(|tree| tree.root)
+-            .and_then(|id| ephemeral.get(&id).cloned());
++        let root = ephemeral.get(&ROOT_NODE_ID).cloned();
+ 
+         let value = serde_json::json!({
+             "root": root,
+diff --git a/src/window/a11y.rs b/src/window/a11y.rs
+index 882e661..86f61a8 100644
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -111,7 +111,7 @@ use smallvec::SmallVec;
+ use std::hash::{Hash, Hasher};
+ use std::sync::{
+     Arc,
+-    atomic::{AtomicBool, Ordering},
++    atomic::{AtomicBool, AtomicUsize, Ordering},
+ };
+ 
+ /// The fixed AccessKit node ID used for the root of every window's a11y tree.
+@@ -147,6 +147,12 @@ pub(crate) struct A11y {
+     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
+     /// determine whether we should actually send the finished [`TreeUpdate`].
+     active_this_frame: bool,
++    /// How many times the platform adapter was activated. It has a tree of the
++    /// root alone each time, so the next [`TreeUpdate`] must hold every node.
++    activations: Arc<AtomicUsize>,
++    /// What the adapter's tree holds, as of the activation it was sent after.
++    sent: FxHashMap<NodeId, Arc<accesskit::Node>>,
++    sent_after: usize,
+     pub(crate) nodes: A11yNodeBuilder,
+     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
+     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+@@ -168,6 +174,7 @@ pub(crate) struct A11y {
+ impl A11y {
+     pub(crate) fn new(
+         active_flag: Arc<AtomicBool>,
++        activations: Arc<AtomicUsize>,
+         force_disabled: bool,
+         window_title: Option<SharedString>,
+     ) -> Self {
+@@ -175,6 +182,9 @@ impl A11y {
+             force_disabled,
+             active_flag,
+             active_this_frame: false,
++            activations,
++            sent: FxHashMap::default(),
++            sent_after: 0,
+             nodes: A11yNodeBuilder::new(),
+             focus_ids: FxHashMap::default(),
+             node_bounds: FxHashMap::default(),
+@@ -281,21 +291,60 @@ impl A11y {
+         self.nodes.begin_frame(self.window_title.as_ref());
+     }
+ 
+-    /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+-    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+-        let update = self.nodes.finalize();
++    /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter:
++    /// the nodes that are new or differ from what it was sent before. `None` if
++    /// a11y was deactivated during the frame.
++    pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> Option<TreeUpdate> {
++        let tree = self.nodes.finalize();
++        let update = self.is_active().then(|| self.changes(&tree));
++        if update.is_none() {
++            self.sent.clear();
++        }
+         self.debug.capture(
+-            &update,
++            tree,
++            update.as_ref().map_or(0, |update| update.nodes.len()),
+             self.nodes.focus,
+             self.nodes.active_descendant,
+             self.window_title.as_ref(),
+             frame,
+         );
+         #[cfg(debug_assertions)]
+-        self.debug.capture_node_info(&self.nodes.node_info);
++        self.debug.capture_node_info(&mut self.nodes.node_info);
+         update
+     }
+ 
++    /// The part of the tree that the adapter does not have.
++    ///
++    /// A node that is gone needs no mention: its parent's children differ, and
++    /// AccessKit drops what no parent has.
++    fn changes(&mut self, tree: &FullTree) -> TreeUpdate {
++        let activations = self.activations.load(Ordering::SeqCst);
++        if self.sent_after != activations {
++            self.sent_after = activations;
++            self.sent.clear();
++        }
++        let mut nodes = Vec::new();
++        for (id, node) in &tree.nodes {
++            let sent = self.sent.get(id);
++            if sent.is_some_and(|sent| Arc::ptr_eq(sent, node)) {
++                continue;
++            }
++            if sent.is_none_or(|sent| sent != node) {
++                nodes.push((*id, accesskit::Node::clone(node)));
++            }
++            self.sent.insert(*id, node.clone());
++        }
++        if self.sent.len() > tree.nodes.len() {
++            self.sent.retain(|id, _| self.nodes.has_node(*id));
++        }
++        TreeUpdate {
++            nodes,
++            tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
++            tree_id: accesskit::TreeId::ROOT,
++            focus: tree.focus,
++        }
++    }
++
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+         self.debug.to_json()
+     }
+@@ -346,6 +395,14 @@ impl<'a> A11ySubtreeBuilder<'a> {
+     /// Returns `false` if a node with this id is already present in the tree,
+     /// in which case the node is discarded.
+     pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
++        self.push_shared_child(id, Arc::new(node))
++    }
++
++    /// Like [`Self::push_child`], for a node the caller keeps between frames.
++    ///
++    /// A node that is the same [`Arc`] as in the last frame is neither copied
++    /// nor compared, which is what makes many thousands of them affordable.
++    pub fn push_shared_child(&mut self, id: NodeId, node: Arc<accesskit::Node>) -> bool {
+         let pushed = self.nodes.push_leaf(id, node);
+         #[cfg(debug_assertions)]
+         if pushed {
+@@ -370,12 +427,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
+     }
+ }
+ 
++/// Every node of a frame's tree.
++pub(crate) struct FullTree {
++    pub(crate) nodes: Vec<(NodeId, Arc<accesskit::Node>)>,
++    pub(crate) focus: NodeId,
++}
++
+ pub(crate) struct A11yNodeBuilder {
+     ids_stack: SmallVec<[NodeId; 16]>,
+     nodes_stack: SmallVec<[accesskit::Node; 16]>,
+-    /// This is the exact type required by accesskit, so we can't just make it a
+-    /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
+-    all_nodes: Vec<(NodeId, accesskit::Node)>,
++    all_nodes: Vec<(NodeId, Arc<accesskit::Node>)>,
+     seen_ids: FxHashSet<NodeId>,
+     /// The node that GPUI considers focused. Note that this may be different to
+     /// what is reported to accesskit - see [`Self::active_descendant`]
+@@ -446,7 +507,7 @@ impl A11yNodeBuilder {
+     /// followed by a [`Self::pop`].
+     ///
+     /// Returns `true` if the node was successfully pushed.
+-    pub(crate) fn push_leaf(&mut self, id: NodeId, node: accesskit::Node) -> bool {
++    pub(crate) fn push_leaf(&mut self, id: NodeId, node: Arc<accesskit::Node>) -> bool {
+         if !self.can_push(id) {
+             return false;
+         }
+@@ -468,7 +529,7 @@ impl A11yNodeBuilder {
+         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
+ 
+         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+-            self.all_nodes.push((id, node));
++            self.all_nodes.push((id, Arc::new(node)));
+         }
+     }
+ 
+@@ -543,7 +604,7 @@ impl A11yNodeBuilder {
+         self.focus = Some(id);
+     }
+ 
+-    fn finalize(&mut self) -> TreeUpdate {
++    fn finalize(&mut self) -> FullTree {
+         // Stack should contain only the root node
+         debug_assert_eq!(self.ids_stack.len(), 1);
+         debug_assert_eq!(self.ids_stack[0], ROOT_NODE_ID);
+@@ -559,7 +620,7 @@ impl A11yNodeBuilder {
+         // Pop remaining nodes (should just be the root).
+         while !self.ids_stack.is_empty() {
+             if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+-                self.all_nodes.push((id, node));
++                self.all_nodes.push((id, Arc::new(node)));
+             }
+         }
+ 
+@@ -578,43 +639,34 @@ impl A11yNodeBuilder {
+         };
+ 
+         let nodes = std::mem::take(&mut self.all_nodes);
+-        let update = TreeUpdate {
+-            nodes,
+-            tree: Some(accesskit::Tree::new(ROOT_NODE_ID)),
+-            tree_id: accesskit::TreeId::ROOT,
+-            focus,
+-        };
+-
+-        Self::repair_tree_update(update)
++        self.repair_tree(FullTree { nodes, focus })
+     }
+ 
+     /// Accesskit panics on invalid [`TreeUpdate`]s. This function defensively
+     /// checks invariants that accesskit panics on, and tries to fix them.
+-    fn repair_tree_update(mut update: TreeUpdate) -> TreeUpdate {
+-        let node_ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
+-
++    fn repair_tree(&self, mut tree: FullTree) -> FullTree {
+         // Focus must point to a node in the tree.
+-        if !node_ids.contains(&update.focus) {
++        if !self.has_node(tree.focus) {
+             log::error!(
+                 "a11y: Focused node {:?} is not in the tree ({} nodes). \
+                  Falling back to root. This is a bug in the a11y tree builder.",
+-                update.focus,
+-                update.nodes.len()
++                tree.focus,
++                tree.nodes.len()
+             );
+-            update.focus = ROOT_NODE_ID;
++            tree.focus = ROOT_NODE_ID;
+         }
+ 
+-        // Every child reference must point to a node in the update.
+-        for (id, node) in &mut update.nodes {
++        // Every child reference must point to a node in the tree.
++        for (id, node) in &mut tree.nodes {
+             let has_invalid_child = node
+                 .children()
+                 .iter()
+-                .any(|child_id| !node_ids.contains(child_id));
++                .any(|child_id| !self.has_node(*child_id));
+             if has_invalid_child {
+                 let children = node.children();
+                 let invalid_count = children
+                     .iter()
+-                    .filter(|child_id| !node_ids.contains(child_id))
++                    .filter(|child_id| !self.has_node(**child_id))
+                     .count();
+                 log::error!(
+                     "a11y: Node {:?} references {} children not present in the tree. \
+@@ -625,13 +677,13 @@ impl A11yNodeBuilder {
+                 let valid: Vec<NodeId> = children
+                     .iter()
+                     .copied()
+-                    .filter(|child_id| node_ids.contains(child_id))
++                    .filter(|child_id| self.has_node(*child_id))
+                     .collect();
+-                node.set_children(valid);
++                Arc::make_mut(node).set_children(valid);
+             }
+         }
+ 
+-        update
++        tree
+     }
+ }
+ 
+@@ -655,7 +707,13 @@ mod tests {
+     }
+ 
+     fn new_a11y() -> A11y {
+-        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
++        let mut a11y = A11y::new(
++            Arc::new(AtomicBool::new(true)),
++            Arc::default(),
++            false,
++            None,
++        );
++        a11y.sync_active_flag();
+         a11y.begin_frame();
+         a11y
+     }
+@@ -664,7 +722,12 @@ mod tests {
+     fn accessibility_enabled_is_independent_of_activation() {
+         for force_disabled in [false, true] {
+             for active in [false, true] {
+-                let mut a11y = A11y::new(Arc::new(AtomicBool::new(active)), force_disabled, None);
++                let mut a11y = A11y::new(
++                    Arc::new(AtomicBool::new(active)),
++                    Arc::default(),
++                    force_disabled,
++                    None,
++                );
+                 a11y.sync_active_flag();
+ 
+                 assert_eq!(a11y.is_enabled(), !force_disabled);
+@@ -901,7 +964,7 @@ mod tests {
+         a11y.nodes.pop(); // c
+         a11y.nodes.pop(); // b
+ 
+-        let update = a11y.end_frame(Default::default());
++        let update = a11y.end_frame(Default::default()).unwrap();
+         assert_eq!(update.focus, a);
+     }
+ }
+diff --git a/src/window.rs b/src/window.rs
+index 1e993e6..2b0d1d7 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2044,6 +2044,7 @@ impl Window {
+ 
+         let accessibility_force_disabled = cx.accessibility_force_disabled;
+         let a11y_active_flag = Arc::new(AtomicBool::new(false));
++        let a11y_activations = Arc::new(AtomicUsize::new(0));
+ 
+         #[cfg(not(target_family = "wasm"))]
+         if !accessibility_force_disabled {
+@@ -2065,8 +2066,12 @@ impl Window {
+             platform_window.a11y_init(crate::A11yCallbacks {
+                 activation: {
+                     let active_flag = a11y_active_flag.clone();
++                    let activations = a11y_activations.clone();
+                     Box::new(move || {
+                         log::info!("Accessibility activated");
++                        // before the flag: a frame that sees it must also see that the
++                        // adapter has none of the tree
++                        activations.fetch_add(1, SeqCst);
+                         active_flag.store(true, SeqCst);
+                         activation_sender
+                             .send_blocking(())
+@@ -2810,6 +2815,7 @@ impl Window {
+             debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay::new(),
+             a11y: A11y::new(
+                 a11y_active_flag,
++                a11y_activations,
+                 accessibility_force_disabled,
+                 initial_window_title,
+             ),
+@@ -4558,9 +4564,6 @@ impl Window {
+         // a11y may have been activated/deactivated halfway through the frame
+         let a11y_active_start_of_frame = self.a11y.is_active();
+         self.a11y.sync_active_flag();
+-        let a11y_active_end_of_frame = self.a11y.is_active();
+-
+-        let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
+ 
+         if a11y_active_start_of_frame {
+             // Harvest frame metadata for the debug dump while the live window
+@@ -4571,9 +4574,7 @@ impl Window {
+                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
+             };
+             // clear the builder state regardless
+-            let tree_update = self.a11y.end_frame(frame_info);
+-
+-            if should_send_a11y_update {
++            if let Some(tree_update) = self.a11y.end_frame(frame_info) {
+                 log::debug!(
+                     "Sending a11y tree update: {} nodes",
+                     tree_update.nodes.len()
