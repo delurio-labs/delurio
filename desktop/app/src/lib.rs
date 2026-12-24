@@ -13,6 +13,7 @@ pub mod instance;
 pub mod journal;
 pub mod language;
 mod lines;
+mod listed;
 mod menu_bar;
 pub mod panels;
 mod places;

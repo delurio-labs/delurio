@@ -1,7 +1,14 @@
 //! What the side panels list: F(desktop.local.edit) `problems`, `outline` and `references`.
 
+use std::{
+    fmt::Write as _,
+    time::{Duration, Instant},
+};
+
 use delurio_core::check::VERSION;
-use gpui_kit::TestAppContext;
+use gpui_kit::{
+    Pixels, ScrollDelta, ScrollEvent, TestAppContext, accesskit::Action, point, px, test::TestWindowExt as _,
+};
 
 use crate::support::{Desk, FILE_END, FILE_START, Hold, main_key};
 
@@ -235,4 +242,150 @@ async fn the_panels_with_rows_in_them(cx: &mut TestAppContext) {
     let [problems, outline, references] =
         ["Problems", "Outline", "References"].map(|name| desk.tree_of(&format!("Region \"{name}\"")));
     insta::assert_snapshot!(format!("{problems}\n{outline}\n{references}"));
+}
+
+/// How many states of [`many`] nothing leads to, each a problem of its own.
+const ALONE: usize = 2000;
+
+/// The problem of the state `nth`, from 0.
+fn alone(nth: usize) -> String {
+    format!(
+        "T2: state alone{nth} is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) \
+         (state-unreachable, {FLOW} {}:3)",
+        nth + 9
+    )
+}
+
+/// A folder with 2,000 problems, all listed.
+async fn many(cx: &mut TestAppContext) -> Desk {
+    let mut flow = "schema: delurio-graph/0\nkind: flow\nid: shop.pay\ntitle: Pay\ninitial: asking\nstates:\n  \
+                    asking: { title: Asking, on: { PAY: { target: paid } } }\n  paid: { type: final, title: Paid }\n"
+        .to_owned();
+    for nth in 0..ALONE {
+        writeln!(flow, "  alone{nth}: {{ title: Alone, on: {{ BACK: {{ target: asking }} }} }}")
+            .expect("a string takes any text");
+    }
+    let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, &flow)], cx).await;
+    desk.open_path("delurio.yaml").await;
+    desk.press(FILE_END);
+    desk.press("#");
+    desk.press(&main_key("s"));
+    desk.when_within(Duration::from_mins(1), |desk| desk.rows("Problems").len(), |count| *count == ALONE);
+    desk
+}
+
+/// Whether the row `nth` of the problems is in the part of the list that is on screen.
+fn is_on_screen(desk: &mut Desk, nth: usize) -> bool {
+    desk.cx.update(|window, _| {
+        let panel = window.within("Problems");
+        let list = panel.find("list").bounds();
+        panel
+            .try_find(("row", nth))
+            .map(|row| row.bounds())
+            .is_some_and(|row| row.top() >= list.top() && row.bottom() <= list.bottom())
+    })
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn the_last_of_2000_problems_is_found_brought_into_view_and_pressed(cx: &mut TestAppContext) {
+    let mut desk = many(cx).await;
+    let last = ALONE - 1;
+    let tree = desk.tree_of("ListBox \"Problems\"");
+    assert!(tree.lines().next().is_some_and(|list| list.ends_with(&format!(" size_of_set={ALONE}"))), "{tree:.300}");
+    let row = tree.lines().last().expect("the list has rows");
+    assert!(row.contains(&format!("{:?}", alone(last))), "{row}");
+    assert!(row.contains(&format!("position_in_set={last}")), "{row}");
+    let seen = (0..ALONE).filter(|nth| is_on_screen(&mut desk, *nth)).count();
+    assert!((1..100).contains(&seen), "{seen} rows are on screen");
+    assert!(!is_on_screen(&mut desk, last));
+
+    // without a place AT-SPI has no way to ask for a row, and one that is not on screen may not say it is
+    let rows = desk.heights_of("ListBoxOption");
+    assert_eq!(rows.len(), ALONE);
+    let (top, bottom) = desk.cx.update(|window, _| {
+        let bounds = window.within("Problems").find("list").bounds();
+        let at = |length: Pixels| f64::from(f32::from(length) * window.scale_factor());
+        (at(bounds.top()), at(bounds.bottom()))
+    });
+    let within = rows.iter().filter(|row| row.0 >= top && row.1 <= bottom).count();
+    assert_eq!(within, seen, "the tree says the same rows are on screen");
+
+    let (keyboard, node) = (desk.keyboard(), desk.node("ListBoxOption", &alone(last)));
+    desk.ask(Action::ScrollIntoView, node);
+    assert!(is_on_screen(&mut desk, last));
+    assert_eq!(desk.keyboard(), keyboard, "the keyboard stays where it is");
+    assert_eq!(desk.node("ListBoxOption", &alone(last)), node, "it is the same row");
+
+    desk.ask(Action::Click, node);
+    desk.when(Desk::keyboard, |keyboard| *keyboard == format!("MultilineTextInput \"{FLOW}\""));
+    assert_eq!(desk.when(Desk::caret, |caret| caret.0 > 0), (last + 8, 11));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn a_problem_out_of_sight_is_pressed_where_it_is(cx: &mut TestAppContext) {
+    let mut desk = many(cx).await;
+    assert!(!is_on_screen(&mut desk, 1000));
+    let node = desk.node("ListBoxOption", &alone(1000));
+    desk.ask(Action::Click, node);
+    desk.when(Desk::keyboard, |keyboard| *keyboard == format!("MultilineTextInput \"{FLOW}\""));
+    assert_eq!(desk.when(Desk::caret, |caret| caret.0 > 0), (1008, 11));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn problems_that_say_another_age_stay_where_they_were_scrolled_to(cx: &mut TestAppContext) {
+    let mut desk = many(cx).await;
+    desk.open_path(FLOW).await;
+    let node = desk.node("ListBoxOption", &alone(1000));
+    desk.ask(Action::ScrollIntoView, node);
+    desk.press(FILE_END);
+    desk.press("#");
+    desk.when(|desk| desk.rows("Problems"), |rows| rows.len() == ALONE && !rows[1000].starts_with("T2: "));
+    assert!(is_on_screen(&mut desk, 1000));
+}
+
+#[gpui_kit::test]
+async fn a_line_out_of_sight_is_brought_into_view_and_the_caret_stays(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_files(&["long.yaml"], cx).await;
+    // the first lines wrap, so a line is further down than its number says
+    let text = (0..3000).fold(String::new(), |text, n| {
+        let more = if n < 50 { " word".repeat(100) } else { String::new() };
+        text + &format!("line{n}: öde 日本語{more}\n")
+    });
+    let view = desk.view.clone();
+    desk.cx.update(|window, cx| view.update(cx, |view, cx| view.open_file("two.yaml", text, window, cx)));
+    desk.draw();
+    let caret = desk.caret();
+    for nth in [2999, 60, 1500, 51] {
+        let is_on_screen = |desk: &mut Desk| {
+            let view = desk.view.clone();
+            desk.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).is_on_screen(nth, cx))
+        };
+        assert!(!is_on_screen(&mut desk), "{nth}");
+        let run = desk.node("TextRun", &format!("line{nth}: öde 日本語\n"));
+        desk.ask(Action::ScrollIntoView, run);
+        assert!(is_on_screen(&mut desk), "{nth}");
+    }
+    assert_eq!(desk.caret(), caret);
+}
+
+#[gpui_kit::test]
+#[ignore = "times frames, so it needs a machine at rest; run: CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo test \
+            -p delurio-desktop --test it scroll_at_50 -- --ignored --nocapture"]
+async fn the_2000_problems_scroll_at_50_frames_a_second(cx: &mut TestAppContext) {
+    let mut desk = many(cx).await;
+    let position = desk.cx.update(|window, _| window.within("Problems").find("list").bounds().center());
+    let mut took: Vec<_> = (0..200)
+        .map(|nth| {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(if nth < 100 { -60. } else { 60. })));
+            let started = Instant::now();
+            desk.cx.simulate_event(ScrollEvent { position, delta, ..Default::default() });
+            started.elapsed()
+        })
+        .collect();
+    took.sort();
+    println!("a frame: half within {:?}, 95 % within {:?}, the longest {:?}", took[100], took[190], took[199]);
+    assert!(took[190] <= Duration::from_millis(20));
 }

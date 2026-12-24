@@ -282,7 +282,7 @@ impl StartView {
     }
 
     /// Scrolls the list until the folder's row is on screen. The keyboard stays where it is.
-    pub fn bring_into_view(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
+    fn bring_into_view(&mut self, path: &Path, cx: &mut Context<'_, Self>) {
         if let Some(at) = self.shown().iter().position(|one| one.row.path == path) {
             self.scroll.scroll_to_item(at);
             cx.notify();
@@ -372,7 +372,8 @@ impl StartView {
             on(|view, path, window, cx| view.fold(path, false, window, cx)),
             on(|view, path, window, cx| view.fold(path, true, window, cx)),
         );
-        let (open, toggle) = (
+        let (open, press, toggle) = (
+            on(|view, path, window, cx| view.read(path.to_owned(), true, window, cx)),
             on(|view, path, window, cx| view.read(path.to_owned(), true, window, cx)),
             on(|view, path, window, cx| view.fold(path, !view.folded.contains(path), window, cx)),
         );
@@ -408,7 +409,10 @@ impl StartView {
             .border_color(cx.theme().transparent)
             .focus(|style| style.border_color(cx.theme().ring))
             .when(!is_busy, |this| {
-                this.hover(|style| style.bg(cx.theme().accent)).on_click(move |_, window, cx| open(window, cx))
+                this.hover(|style| style.bg(cx.theme().accent))
+                    .on_click(move |_, window, cx| open(window, cx))
+                    // GPUI would click where the row was drawn, and out of sight that is on something else
+                    .on_a11y_action(accesskit::Action::Click, move |_, window, cx| press(window, cx))
             })
             .child(div().id("fold").flex_none().size_4().when_some(folded, |this, folded| {
                 this.child(Icon::new(if folded { IconName::ChevronRight } else { IconName::ChevronDown }).small())

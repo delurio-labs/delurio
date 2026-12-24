@@ -4,21 +4,21 @@ expression: "format! (\"{problems}\\n{outline}\\n{references}\")"
 ---
 Region "Problems"
   Heading "Problems" level=2
-  ListBox "Problems"
-    ListBoxOption "T2: state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (state-unreachable, öde/flow.yaml 10:3)" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0 size_of_set=3
-    ListBoxOption "T2: title: component (none) has no wireframe renderer (no-renderer, öde/ui.yaml 7:3)" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1 size_of_set=3
-    ListBoxOption "T2: nodes.title.type: must be \"page\", \"text\", \"action\", \"field\", \"list\", \"status\" or \"alert\" (schema, öde/ui.yaml 7:18)" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=2 size_of_set=3
+  ListBox "Problems" on_action=["Focus"] size_of_set=3
+    ListBoxOption "T2: state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (state-unreachable, öde/flow.yaml 10:3)" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0
+    ListBoxOption "T2: title: component (none) has no wireframe renderer (no-renderer, öde/ui.yaml 7:3)" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1
+    ListBoxOption "T2: nodes.title.type: must be \"page\", \"text\", \"action\", \"field\", \"list\", \"status\" or \"alert\" (schema, öde/ui.yaml 7:18)" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=2
 Region "Outline"
   Heading "Outline" level=2
-  ListBox "Outline"
-    ListBoxOption "asking, state, lines 7 to 9" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0 size_of_set=5
-    ListBoxOption "PAY, event, lines 9 to 9" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1 size_of_set=5
-    ListBoxOption "alone, state, lines 10 to 13" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=2 size_of_set=5
-    ListBoxOption "BACK, event, lines 13 to 13" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=3 size_of_set=5
-    ListBoxOption "paid, state, lines 14 to 14" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=4 size_of_set=5
+  ListBox "Outline" on_action=["Focus"] size_of_set=5
+    ListBoxOption "asking, state, lines 7 to 9" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0
+    ListBoxOption "PAY, event, lines 9 to 9" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1
+    ListBoxOption "alone, state, lines 10 to 13" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=2
+    ListBoxOption "BACK, event, lines 13 to 13" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=3
+    ListBoxOption "paid, state, lines 14 to 14" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=4
 Region "References"
   Heading "References" level=2
-  ListBox "References"
-    ListBoxOption "öde/flow.yaml 9:26: on: { PAY: { target: paid } } # ğşıİ 日本語 😀" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0 size_of_set=3 <- keyboard
-    ListBoxOption "öde/flow.yaml 14:3: paid: { type: final, title: Ödendi }" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1 size_of_set=3
-    ListBoxOption "öde/ui.yaml 7:74: title: { type: heading, name: { literal: \"ğşıİ 日本語 😀\" }, in: [asking, paid] }" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=2 size_of_set=3
+  ListBox "References" on_action=["Focus"] size_of_set=3
+    ListBoxOption "öde/flow.yaml 9:26: on: { PAY: { target: paid } } # ğşıİ 日本語 😀" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0 <- keyboard
+    ListBoxOption "öde/flow.yaml 14:3: paid: { type: final, title: Ödendi }" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1
+    ListBoxOption "öde/ui.yaml 7:74: title: { type: heading, name: { literal: \"ğşıİ 日本語 😀\" }, in: [asking, paid] }" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=2

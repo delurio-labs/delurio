@@ -118,6 +118,15 @@ impl Lines {
         builder.parent_node().set_text_selection(selection);
     }
 
+    /// The byte of the text that a run begins at.
+    pub(crate) fn start_of(&self, run: NodeId) -> Option<usize> {
+        self.all.iter().enumerate().find_map(|(row, line)| {
+            let at = line.runs.iter().position(|(id, _)| *id == run)?;
+            let before = line.runs[..at].iter().filter_map(|(_, node)| node.value()).map(str::len).sum::<usize>();
+            Some(self.text.line_start_offset(row) + before)
+        })
+    }
+
     /// The run a byte of the text is in, and how many of the run's characters begin before it.
     fn place(&self, byte: usize) -> TextPosition {
         let place = self.text.offset_to_point(byte);
@@ -304,6 +313,19 @@ mod tests {
         assert_eq!(second.1.previous_on_line(), Some(first.0));
         assert_eq!(third.1.previous_on_line(), Some(second.0));
         assert_eq!((third.1.next_on_line(), last.1.previous_on_line()), (None, None));
+    }
+
+    #[test]
+    fn a_run_says_where_in_the_text_it_begins() {
+        let mut lines = followed(&Rope::from("a\n"));
+        lines.follow(&Rope::from(format!("öde\n\n{}\r\nb\n", "日本 ".repeat(200))), id);
+        let mut at = 0;
+        for (run, node) in nodes(&lines) {
+            assert_eq!(lines.start_of(run), Some(at));
+            at += node.value().expect("a run has its text").len();
+        }
+        assert_eq!(at, lines.text.len());
+        assert_eq!(lines.start_of(id(99, 0)), None);
     }
 
     #[test]
