@@ -19,15 +19,19 @@ pub(crate) fn watch(view: &Entity<MainView>, cx: &mut App) {
         let (tell, mut changes) = mpsc::unbounded();
         let started = Watch::new(folder, move |seen| {
             // what goes unseen is found when the window comes to the front
-            if let Seen::Changed(_) = seen {
-                let _ = tell.unbounded_send(());
+            if let Seen::Changed(paths) = seen {
+                let _ = tell.unbounded_send(paths);
             }
         });
         let Ok(watch) = started else { return };
         view.set_watch(watch, cx);
         cx.spawn(async move |view, cx| {
-            while let Some(()) = changes.next().await {
-                if view.update(cx, MainView::look_at_disk).is_err() {
+            while let Some(paths) = changes.next().await {
+                let looked = view.update(cx, |view, cx| {
+                    view.look_at_disk(cx);
+                    view.look_at_branch_after(&paths, cx);
+                });
+                if looked.is_err() {
                     break;
                 }
             }

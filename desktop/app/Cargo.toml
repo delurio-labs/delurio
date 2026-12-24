@@ -17,6 +17,7 @@ delurio-desktop-source.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 interprocess.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

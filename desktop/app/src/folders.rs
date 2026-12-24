@@ -9,6 +9,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Ent
 use crate::{
     disk,
     instance::Requests,
+    journal,
     window::{self, MainView},
 };
 
@@ -54,10 +55,17 @@ pub fn open(folder: Option<Place>, cx: &mut App) -> Task<anyhow::Result<Opened>>
         if let Some(opened) = cx.update(|cx| raise(folder.as_ref(), cx)) {
             return Ok(opened);
         }
+        let kept = cx.update(|cx| journal::kept(folder.as_ref(), cx)).await;
         let (window, view) = cx.update(|cx| window::open(folder.as_ref(), cx)).await?;
         cx.update_global::<Windows, _>(|windows, _| {
             windows.open.push(Open { folder, window, view: view.downgrade() });
         });
+        window.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.look_at_branch(cx);
+                view.restore(kept, window, cx);
+            });
+        })?;
         cx.update(|cx| {
             if cx.global::<Windows>().watching {
                 disk::watch(&view, cx);

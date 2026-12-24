@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use anyhow::Context as _;
-use delurio_desktop::folders;
 use delurio_desktop::instance::{self, Instance};
+use delurio_desktop::{folders, journal};
 use delurio_desktop_source::Place;
 
 fn main() -> ExitCode {
@@ -36,6 +36,10 @@ fn run() -> anyhow::Result<()> {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         delurio_desktop::init(cx);
         folders::watch(cx);
+        // with none, quitting asks about edits that are not saved
+        if let Some(place) = journal::place() {
+            let _ = journal::keep_in(place, cx);
+        }
         let opened = folders::open(folder, cx);
         cx.spawn(async move |cx| match opened.await {
             Ok(_) => cx.update(|cx| folders::serve(requests, cx)),
