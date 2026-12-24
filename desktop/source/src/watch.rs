@@ -136,7 +136,7 @@ fn take(
         }
         if may_be_new
             && one_by_one()
-            && path.starts_with(root)
+            && path.strip_prefix(root).is_ok_and(|path| !path.iter().any(|name| name == ".git"))
             && is_folder(&path)
             && let Err(error) = follow(watcher, &path)
         {

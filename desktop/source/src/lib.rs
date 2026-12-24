@@ -1,8 +1,10 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
 //! the parts its check runs in; a [`Place`] reads its files, saves them ([`File`]) and is watched for changes ([`Watch`]).
+//! [`git`] says what it knows of the folder.
 //! Nothing here draws, and opening a folder runs none of its code.
 
 mod file;
+pub mod git;
 mod save;
 mod watch;
 
@@ -79,6 +81,12 @@ impl Place {
         // `..` and `/` end in no name of their own
         let name = self.path.file_name().or_else(|| self.real.file_name());
         name.and_then(|name| name.to_str()).or_else(|| self.path.to_str()).unwrap_or_default()
+    }
+
+    /// Whether the path, with every link followed, is the folder's.
+    #[must_use]
+    pub fn is_at(&self, real: &Path) -> bool {
+        self.real == real
     }
 
     /// Whether both are one folder, by whatever paths and links they were reached.
