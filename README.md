@@ -278,7 +278,7 @@ replay:
   script: npx @delurio/cli replay --project <id> --start "pnpm start" --ready localhost:3000
 ```
 
-On Bitbucket Pipelines the step says `oidc: { audiences: [https://app.delur.io] }`; CircleCI needs nothing. A pull request from a fork is not replayed yet.
+delurio takes the token of GitHub Actions and of GitLab CI on gitlab.com, the hosts a project connects to; another CI's is refused, Bitbucket Pipelines' and CircleCI's too. A pull request from a fork is not replayed yet.
 
 ## As a library
 
