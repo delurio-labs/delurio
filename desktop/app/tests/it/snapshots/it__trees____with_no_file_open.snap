@@ -2,10 +2,10 @@
 source: app/tests/it/trees.rs
 expression: content(& mut desk)
 ---
-Main "delurio" on_action=["Focus"]
+Main "shop" on_action=["Focus"]
   Region "Files"
     Heading "Files" level=2
-    Tree "Files" on_action=["Focus"] description="No folder is open." <- keyboard
+    Tree "Files" on_action=["Focus"] description="The folder's files are not listed yet." <- keyboard
   Label "No file is open."
   Region "Problems"
     Heading "Problems" level=2

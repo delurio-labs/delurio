@@ -39,7 +39,7 @@ impl Shop {
     }
 
     async fn open(&self, cx: &mut TestAppContext) -> Desk {
-        Desk::open_folder(Some(&self.path("")), cx).await
+        Desk::open_folder(&self.path(""), cx).await
     }
 
     /// Waits until this many files have an entry, as they do moments after an edit.

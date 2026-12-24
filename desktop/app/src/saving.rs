@@ -16,13 +16,10 @@ pub(crate) fn save(files: Vec<OpenFile>, cx: &mut App) -> Task<Option<Entity<Mai
     let writes: Vec<_> = files
         .iter()
         .map(|(view, file)| {
-            let place = view.read(cx).folder().cloned();
+            let place = view.read(cx).folder().clone();
             let (path, known, text) = file.update(cx, FilePanel::start_saving);
             cx.background_spawn(async move {
-                let saved = match place {
-                    Some(place) => place.save(&path, &known, &text).map_err(Some),
-                    None => Err(None),
-                };
+                let saved = place.save(&path, &known, &text);
                 (text, saved)
             })
         })
@@ -43,9 +40,8 @@ pub(crate) fn save(files: Vec<OpenFile>, cx: &mut App) -> Task<Option<Entity<Mai
                 let Some(why) = why else { continue };
                 let why = match why {
                     // the look gives the question
-                    Some(SaveError::ChangedOnDisk) => None,
-                    Some(why) => Some(why.to_string()),
-                    None => Some("no folder is open".to_owned()),
+                    SaveError::ChangedOnDisk => None,
+                    why => Some(why.to_string()),
                 };
                 if let Some(why) = why {
                     let path = file.read(cx).path().clone();

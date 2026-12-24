@@ -58,8 +58,8 @@ fn journal(cx: &App) -> Option<&Journal> {
 }
 
 /// Has the journal hold the file's edits as they are now, or nothing when it has none.
-pub(crate) fn follow(folder: Option<&Place>, file: &Entity<FilePanel>, cx: &mut App) {
-    let (Some(folder), Some(journal)) = (folder, journal(cx).cloned()) else { return };
+pub(crate) fn follow(folder: &Place, file: &Entity<FilePanel>, cx: &mut App) {
+    let Some(journal) = journal(cx).cloned() else { return };
     let Some(unkept) = file.update(cx, |file, cx| file.take_unkept(cx)) else { return };
     let path = file.read(cx).path();
     match unkept {
@@ -72,8 +72,8 @@ pub(crate) fn follow(folder: Option<&Place>, file: &Entity<FilePanel>, cx: &mut 
 
 /// Lets go of edits that the person drops.
 pub(crate) fn forget(view: &Entity<MainView>, file: &Entity<FilePanel>, cx: &App) {
-    if let (Some(folder), Some(journal)) = (view.read(cx).folder(), journal(cx)) {
-        journal.forget(folder, file.read(cx).path());
+    if let Some(journal) = journal(cx) {
+        journal.forget(view.read(cx).folder(), file.read(cx).path());
     }
 }
 
@@ -86,15 +86,14 @@ pub(crate) fn settle(cx: &App) {
 }
 
 /// Whether the journal holds the file's edits.
-pub(crate) fn holds(folder: Option<&Place>, file: &str, cx: &App) -> bool {
-    folder.zip(journal(cx)).is_some_and(|(folder, journal)| journal.is_settled(folder, file))
+pub(crate) fn holds(folder: &Place, file: &str, cx: &App) -> bool {
+    journal(cx).is_some_and(|journal| journal.is_settled(folder, file))
 }
 
 /// The edits kept of a folder's files, the one last edited at the end.
-pub(crate) fn kept(folder: Option<&Place>, cx: &App) -> Task<Vec<(String, Edits)>> {
-    let (Some(folder), Some(journal)) = (folder.cloned(), journal(cx).cloned()) else {
-        return Task::ready(Vec::new());
-    };
+pub(crate) fn kept(folder: &Place, cx: &App) -> Task<Vec<(String, Edits)>> {
+    let Some(journal) = journal(cx).cloned() else { return Task::ready(Vec::new()) };
+    let folder = folder.clone();
     cx.background_spawn(async move {
         // the folder's window may have closed just now, its edits dropped
         journal.settle(PATIENCE);

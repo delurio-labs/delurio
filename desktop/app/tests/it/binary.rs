@@ -14,6 +14,7 @@ fn exits_1_and_says_why_when_there_is_no_display() -> std::io::Result<()> {
         .env_remove("WAYLAND_SOCKET")
         .env_remove("DISPLAY")
         .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("XDG_STATE_HOME", runtime.path())
         .stderr(Stdio::piped())
         .spawn()?;
 
@@ -67,19 +68,22 @@ fn a_second_start_hands_its_folder_to_the_app_that_runs() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn a_folder_that_cannot_be_opened_is_said() -> Result<(), Box<dyn std::error::Error>> {
+fn what_cannot_start_says_why() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    std::fs::write(dir.path().join("flow.yaml"), "")?;
     for (arguments, why) in [
-        (vec!["gone"], "gone cannot be opened"),
-        (vec!["flow.yaml"], "flow.yaml is not a folder"),
+        // the start window would say that it is gone
+        (vec!["gone"], "the window did not open: there is no display"),
         (vec!["--help"], "usage: delurio-desktop [folder]"),
         (vec![".", "."], "usage: delurio-desktop [folder]"),
     ] {
         let ended = Command::new(env!("CARGO_BIN_EXE_delurio-desktop"))
             .args(&arguments)
             .current_dir(dir.path())
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("DISPLAY")
             .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_STATE_HOME", dir.path())
             .output()?;
         let said = String::from_utf8(ended.stderr)?;
         assert_eq!(ended.status.code(), Some(1), "{arguments:?}: {said}");

@@ -62,10 +62,9 @@ impl Side {
         }
     }
 
-    fn empty(self, in_folder: bool) -> &'static str {
+    fn empty(self) -> &'static str {
         match self {
-            Self::Files if in_folder => "The folder's files are not listed yet.",
-            Self::Files => "No folder is open.",
+            Self::Files => "The folder's files are not listed yet.",
             Self::Outline => "No outline.",
             Self::References => "No references.",
             Self::Problems => "No findings.",
@@ -76,8 +75,6 @@ impl Side {
 /// A side panel: a region with its heading and its list.
 pub(crate) struct SidePanel {
     side: Side,
-    /// Whether the window has a folder.
-    in_folder: bool,
     shown: bool,
     /// The dock's frame around the panel, no stop of Tab's. The dock tracks what [`Focusable`] gives it ahead of all
     /// that it draws: were that the list, Shift-Tab would stay on it, and in a file Tab would pass the tabs by.
@@ -87,10 +84,10 @@ pub(crate) struct SidePanel {
 }
 
 impl SidePanel {
-    pub(crate) fn new(side: Side, in_folder: bool, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(side: Side, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let frame = cx.focus_handle();
         let framed = cx.on_focus(&frame, window, |this, window, cx| this.list.focus(window, cx));
-        Self { side, in_folder, shown: true, frame, list: cx.focus_handle().tab_stop(true), _framed: framed }
+        Self { side, shown: true, frame, list: cx.focus_handle().tab_stop(true), _framed: framed }
     }
 
     /// What takes the keyboard in the panel: its list.
@@ -132,7 +129,7 @@ impl Panel for SidePanel {
 
 impl Render for SidePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let (name, empty) = (self.side.name(), self.side.empty(self.in_folder));
+        let (name, empty) = (self.side.name(), self.side.empty());
         div()
             .id(name)
             .role(Role::Region)

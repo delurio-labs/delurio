@@ -22,14 +22,14 @@ async fn a_folder_opened_again_comes_to_the_front_in_its_own_window(cx: &mut Tes
     let (shop, notes) = (folder(dir.path(), "shop"), folder(dir.path(), "notes"));
     cx.update(delurio_desktop::init);
 
-    let first = Desk::open_folder(Some(&shop), cx).await;
-    let other = Desk::open_folder(Some(&notes), cx).await;
+    let first = Desk::open_folder(&shop, cx).await;
+    let other = Desk::open_folder(&notes, cx).await;
     assert_ne!(first.view, other.view);
     assert_eq!(cx.update(|cx| cx.active_window()), Some(other.window));
 
     // `open_folder` activates what it opens, so this asks the app alone
     let place = delurio_desktop_source::Place::of(&shop.join("../shop")).expect("the same folder");
-    let (window, view) = cx.update(|cx| folders::open(Some(place), cx)).await.expect("it is open");
+    let (window, view) = cx.update(|cx| folders::open(place, cx)).await.expect("it is open");
     assert_eq!(view, first.view);
     assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
     assert_eq!(cx.windows().len(), 2);
@@ -41,7 +41,7 @@ async fn a_folder_asked_for_twice_at_once_opens_once(cx: &mut TestAppContext) {
     let place = delurio_desktop_source::Place::of(dir.path()).expect("the folder is there");
     cx.update(delurio_desktop::init);
 
-    let (one, two) = cx.update(|cx| (folders::open(Some(place.clone()), cx), folders::open(Some(place), cx)));
+    let (one, two) = cx.update(|cx| (folders::open(place.clone(), cx), folders::open(place, cx)));
     let (one, two) = (one.await.expect("it opens"), two.await.expect("it is open"));
     assert_eq!(one.1, two.1);
     assert_eq!(cx.windows().len(), 1);
@@ -51,11 +51,11 @@ async fn a_folder_asked_for_twice_at_once_opens_once(cx: &mut TestAppContext) {
 async fn a_folder_closed_opens_again_in_a_new_window(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("a folder");
     cx.update(delurio_desktop::init);
-    let mut first = Desk::open_folder(Some(dir.path()), cx).await;
+    let mut first = Desk::open_folder(dir.path(), cx).await;
     first.cx.simulate_keystrokes(&crate::support::main_key("shift-w"));
     assert!(!first.is_open());
 
-    let again = Desk::open_folder(Some(dir.path()), cx).await;
+    let again = Desk::open_folder(dir.path(), cx).await;
     assert_ne!(again.view, first.view);
     assert_eq!(cx.windows().len(), 1);
 }
@@ -82,8 +82,8 @@ async fn a_folder_another_process_opens_comes_to_this_app(cx: &mut TestAppContex
     let Ok(Instance::First(requests)) = instance::claim(&meeting, None) else { panic!("it is the first one") };
 
     cx.update(delurio_desktop::init);
-    let first = Desk::open_folder(Some(&shop), cx).await;
-    Desk::open_folder(Some(&notes), cx).await;
+    let first = Desk::open_folder(&shop, cx).await;
+    Desk::open_folder(&notes, cx).await;
     cx.update(|cx| folders::serve(requests, cx));
 
     std::assert_matches!(ask(&meeting, &shop, cx), Ok(Instance::Told));
@@ -97,6 +97,7 @@ async fn a_folder_another_process_opens_comes_to_this_app(cx: &mut TestAppContex
     std::fs::remove_dir(&new).expect("it is empty");
     let gone = dir.path().join("gone");
     std::assert_matches!(ask(&meeting, &gone, cx), Err(InstanceError::Refused(why)) if why.contains("gone"));
+    assert_eq!(cx.windows().len(), 4, "the start window says it too");
 }
 
 #[test]

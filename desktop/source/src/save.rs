@@ -39,6 +39,29 @@ pub(crate) fn is_new(name: &OsStr) -> bool {
     name.starts_with(NEW.0.as_bytes()) && name.ends_with(NEW.1.as_bytes())
 }
 
+/// Makes a folder that only the person can look into.
+pub(crate) fn create_private(folder: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(folder)
+}
+
+/// Writes a file of the app's own whole, and renames it into place.
+pub(crate) fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    // on Unix it is the person's alone from the start
+    let mut new = tempfile::Builder::new().prefix(NEW.0).suffix(NEW.1).tempfile_in(folder)?;
+    new.write_all(bytes)?;
+    new.as_file().sync_data()?;
+    new.persist(path)?;
+    Ok(())
+}
+
 impl Place {
     /// Reads a file of the folder: `file` is its path from the folder, `/` between its parts.
     ///

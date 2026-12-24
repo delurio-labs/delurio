@@ -13,6 +13,7 @@ mod keyboard;
 // a Mac draws the menus in its own bar, which no test can open
 #[cfg(not(target_os = "macos"))]
 mod menus;
+mod start;
 mod support;
 mod trees;
 mod window;

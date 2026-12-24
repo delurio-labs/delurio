@@ -2,11 +2,11 @@
 source: app/tests/it/trees.rs
 expression: content(& mut desk)
 ---
-Main "delurio" on_action=["Focus"]
-  Alert "flow.yaml couldn't be saved: no folder is open. Your edits are kept here."
+Main "shop" on_action=["Focus"]
+  Alert "flow.yaml couldn't be saved: is a directory. Your edits are kept here."
   Region "Files"
     Heading "Files" level=2
-    Tree "Files" on_action=["Focus"] description="No folder is open."
+    Tree "Files" on_action=["Focus"] description="The folder's files are not listed yet."
   TabList orientation="Horizontal" size_of_set=1
     Tab "flow.yaml, changed, not saved" on_action=["Click","Focus"] selected=true position_in_set=0
       Button "Close flow.yaml" on_action=["Click","Focus"]

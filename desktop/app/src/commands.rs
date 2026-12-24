@@ -15,6 +15,8 @@ use crate::{
 actions!(
     delurio,
     [
+        /// Asks for a folder, and opens it in a window of its own.
+        OpenFolder,
         /// Saves every file of the window that has edits not saved.
         Save,
         /// Closes the file in front.
@@ -67,6 +69,7 @@ macro_rules! main_key {
 pub(crate) fn init(cx: &mut App) {
     let here = Some(CONTEXT);
     cx.bind_keys([
+        KeyBinding::new(main_key!("o"), OpenFolder, here),
         KeyBinding::new(main_key!("s"), Save, here),
         KeyBinding::new(main_key!("w"), CloseFile, here),
         KeyBinding::new(main_key!("shift-w"), CloseWindow, here),
@@ -100,7 +103,7 @@ fn choose_theme(choice: Choice, cx: &mut App) {
 /// A Mac draws the menus in its own bar; elsewhere the window draws them ([`crate::menu_bar`]).
 fn set_system_menus(cx: &App) {
     if cfg!(target_os = "macos") {
-        cx.set_menus(menus(cx).into_iter().map(MenuModel::into_system));
+        cx.set_menus(folder_menus(cx).into_iter().map(MenuModel::into_system));
     }
 }
 
@@ -132,20 +135,54 @@ fn system_item(name: &'static str, action: Box<dyn Action>, checked: bool) -> Me
     MenuItem::Action { name: name.into(), action, os_action: None, checked, disabled: false }
 }
 
-/// The names of the menus, in the bar's order.
-pub(crate) const MENU_NAMES: [&str; 3] = ["File", "Edit", "View"];
+fn command(name: &'static str, action: impl Action) -> Entry {
+    Entry::Command(name, Box::new(action))
+}
 
-/// The menus as they are now, in [`MENU_NAMES`]' order.
-pub(crate) fn menus(cx: &App) -> [MenuModel; 3] {
-    fn command(name: &'static str, action: impl Action) -> Entry {
-        Entry::Command(name, Box::new(action))
-    }
+/// The themes, the one in use marked.
+fn themes(cx: &App) -> [Entry; 3] {
     let theme = |name, choice, action: Box<dyn Action>| Entry::Choice(name, theme::choice(cx) == choice, action);
-    let [file, edit, view] = MENU_NAMES;
     [
+        theme("System theme", Choice::System, Box::new(UseSystemTheme)),
+        theme("Light theme", Choice::Light, Box::new(UseLightTheme)),
+        theme("Dark theme", Choice::Dark, Box::new(UseDarkTheme)),
+    ]
+}
+
+/// The start window's menus as they are now.
+pub(crate) fn start_menus(cx: &App) -> Vec<MenuModel> {
+    let file = vec![
+        command("Open folder…", OpenFolder),
+        Entry::Separator,
+        command("Close window", CloseWindow),
+        Entry::Separator,
+        command("Quit", Quit),
+    ];
+    vec![MenuModel { name: "File", entries: file }, MenuModel { name: "View", entries: themes(cx).into() }]
+}
+
+/// The menus of a folder's window as they are now.
+pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
+    let mut view = vec![
+        command("File in front", GoToFile),
+        command(Side::Files.name(), GoToFiles),
+        command(Side::Outline.name(), GoToOutline),
+        command(Side::References.name(), GoToReferences),
+        command(Side::Problems.name(), GoToProblems),
+        command("Hide this panel", HidePanel),
+        Entry::Separator,
+        command("Next file", NextFile),
+        command("Previous file", PreviousFile),
+        command("Next part of the window", NextPart),
+        command("Previous part of the window", PreviousPart),
+        Entry::Separator,
+    ];
+    view.extend(themes(cx));
+    vec![
         MenuModel {
-            name: file,
+            name: "File",
             entries: vec![
+                command("Open folder…", OpenFolder),
                 command("Save", Save),
                 Entry::Separator,
                 command("Close file", CloseFile),
@@ -155,7 +192,7 @@ pub(crate) fn menus(cx: &App) -> [MenuModel; 3] {
             ],
         },
         MenuModel {
-            name: edit,
+            name: "Edit",
             entries: vec![
                 command("Undo", Undo),
                 command("Redo", Redo),
@@ -166,25 +203,6 @@ pub(crate) fn menus(cx: &App) -> [MenuModel; 3] {
                 command("Select all", SelectAll),
             ],
         },
-        MenuModel {
-            name: view,
-            entries: vec![
-                command("File in front", GoToFile),
-                command(Side::Files.name(), GoToFiles),
-                command(Side::Outline.name(), GoToOutline),
-                command(Side::References.name(), GoToReferences),
-                command(Side::Problems.name(), GoToProblems),
-                command("Hide this panel", HidePanel),
-                Entry::Separator,
-                command("Next file", NextFile),
-                command("Previous file", PreviousFile),
-                command("Next part of the window", NextPart),
-                command("Previous part of the window", PreviousPart),
-                Entry::Separator,
-                theme("System theme", Choice::System, Box::new(UseSystemTheme)),
-                theme("Light theme", Choice::Light, Box::new(UseLightTheme)),
-                theme("Dark theme", Choice::Dark, Box::new(UseDarkTheme)),
-            ],
-        },
+        MenuModel { name: "View", entries: view },
     ]
 }

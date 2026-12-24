@@ -26,7 +26,7 @@ impl Shop {
         let shop = dir.path().join("shop");
         std::fs::create_dir_all(shop.join("pay")).expect("a folder in it");
         std::fs::write(shop.join(FLOW), bytes).expect("a file in it");
-        let mut desk = Desk::open_folder(Some(&shop), cx).await;
+        let mut desk = Desk::open_folder(&shop, cx).await;
         desk.open_path(FLOW).await;
         Self { dir, desk }
     }
@@ -288,7 +288,7 @@ async fn a_change_is_seen_while_the_window_is_in_front(cx: &mut TestAppContext) 
     let dir = tempfile::tempdir().expect("a folder");
     let file = dir.path().join("flow.yaml");
     std::fs::write(&file, "id: a\n").expect("a file in it");
-    let mut desk = Desk::open_folder(Some(dir.path()), cx).await;
+    let mut desk = Desk::open_folder(dir.path(), cx).await;
     desk.open_path("flow.yaml").await;
 
     let until = Instant::now() + Duration::from_secs(30);

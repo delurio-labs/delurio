@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -109,7 +109,7 @@ impl Journal {
     ///
     /// The system's error when the folder cannot be made, or gives no thread.
     pub fn open(folder: PathBuf) -> io::Result<Self> {
-        create_private(&folder)?;
+        save::create_private(&folder)?;
         save::sweep(&folder);
         let shared = Arc::new(Shared { folder, work: Mutex::default(), asked: Condvar::new(), done: Condvar::new() });
         let handle = Arc::new(Handle(shared.clone()));
@@ -226,18 +226,6 @@ impl Shared {
     }
 }
 
-/// Makes a folder that only the person can look into.
-fn create_private(folder: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder.create(folder)
-}
-
 fn folder_of(place: &Place) -> String {
     place.real.to_string_lossy().into_owned()
 }
@@ -259,17 +247,11 @@ fn name(place: &Place, file: &str) -> String {
 }
 
 fn write(path: &Path, head: &Head, edits: &Edits) -> io::Result<()> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    // on Unix it is the person's alone from the start
-    let mut new = tempfile::Builder::new().prefix(save::NEW.0).suffix(save::NEW.1).tempfile_in(folder)?;
     let mut bytes = serde_json::to_vec(head)?;
     bytes.push(b'\n');
     bytes.extend_from_slice(edits.known.bytes());
     bytes.extend_from_slice(edits.text.as_bytes());
-    new.write_all(&bytes)?;
-    new.as_file().sync_data()?;
-    new.persist(path)?;
-    Ok(())
+    save::put(path, &bytes)
 }
 
 /// An entry, when it is one of this folder's.

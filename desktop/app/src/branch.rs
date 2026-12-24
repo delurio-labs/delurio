@@ -20,7 +20,7 @@ pub(crate) struct Branch {
 impl MainView {
     /// Asks git for the branch again. A folder in no repository has none, and so has one that git says nothing of.
     pub(crate) fn look_at_branch(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(folder) = self.folder().cloned() else { return };
+        let folder = self.folder().clone();
         let branch = self.branch();
         if branch.looking {
             branch.look_again = true;
@@ -74,7 +74,7 @@ impl MainView {
             path.iter().any(|name| name == ".git") || state.as_ref().is_some_and(|state| path.starts_with(state))
         };
         // events that were lost are told as the folder's own
-        if changed.iter().any(|path| is_gits(path) || self.folder().is_some_and(|folder| folder.is_at(path))) {
+        if changed.iter().any(|path| is_gits(path) || self.folder().is_at(path)) {
             self.look_at_branch(cx);
         }
     }

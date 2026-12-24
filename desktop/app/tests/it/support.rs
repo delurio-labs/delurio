@@ -1,10 +1,14 @@
 //! The app's window as a test drives it: by keyboard, and read through its accessibility tree.
 
-use std::{fmt::Write as _, path::Path};
+use std::{fmt::Write as _, path::Path, process::Command};
 
-use delurio_desktop::{folders, window::MainView};
+use delurio_desktop::{
+    folders,
+    start::{Notice, StartView},
+    window::MainView,
+};
 use delurio_desktop_source::Place;
-use gpui_kit::{AnyWindowHandle, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 /// Ctrl, or a Mac's Cmd.
@@ -13,29 +17,31 @@ pub fn main_key(key: &str) -> String {
 }
 
 /// The app's real window, with no display, and a screen reader connected.
-pub struct Desk {
+pub struct Desk<V = MainView> {
     pub window: AnyWindowHandle,
-    pub view: Entity<MainView>,
+    pub view: Entity<V>,
     pub cx: VisualTestContext,
+    /// The folder it was given when the test named none.
+    dir: Option<tempfile::TempDir>,
 }
 
 impl Desk {
+    /// Starts the app on an empty folder `shop`.
     pub async fn open(cx: &mut TestAppContext) -> Self {
         cx.update(delurio_desktop::init);
-        Self::open_folder(None, cx).await
+        let dir = tempfile::tempdir().expect("a folder");
+        let shop = dir.path().join("shop");
+        std::fs::create_dir(&shop).expect("a folder in it");
+        let desk = Self::open_folder(&shop, cx).await;
+        Self { dir: Some(dir), ..desk }
     }
 
     /// Opens a folder in an app that is ready, in a window of its own or the one it is in.
-    pub async fn open_folder(folder: Option<&Path>, cx: &mut TestAppContext) -> Self {
-        let place = folder.map(|folder| Place::of(folder).expect("the folder is there"));
+    pub async fn open_folder(folder: &Path, cx: &mut TestAppContext) -> Self {
+        let place = Place::of(folder).expect("the folder is there");
         let (window, view) =
             cx.update(|cx| folders::open(place, cx)).await.expect("a test window opens with no display");
-        let mut cx = VisualTestContext::from_window(window, cx);
-        cx.update(|window, _| window.activate_window());
-        cx.simulate_accessibility_activation();
-        let mut desk = Self { window, view, cx };
-        desk.draw();
-        desk
+        Self::of(window, view, cx)
     }
 
     /// The same, with these files open and the last of them in front.
@@ -54,6 +60,12 @@ impl Desk {
         self.draw();
     }
 
+    /// Puts a folder where a file would be saved, in the folder the test did not name.
+    pub fn put_a_folder_at(&self, path: &str) {
+        let dir = self.dir.as_ref().expect("the app started on an empty folder");
+        std::fs::create_dir(dir.path().join("shop").join(path)).expect("its place is free");
+    }
+
     /// Opens a file of the folder as it is on disk.
     pub async fn open_path(&mut self, path: &str) {
         let view = self.view.clone();
@@ -61,6 +73,50 @@ impl Desk {
         let opened = self.cx.update(|window, cx| view.update(cx, |view, cx| view.open_path(path, window, cx)));
         opened.await.expect("the file can be read");
         self.draw();
+    }
+
+    /// The text of the file in front.
+    pub fn text(&mut self) -> String {
+        let view = self.view.clone();
+        self.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).text(cx).to_string())
+    }
+
+    /// The name on each tab, and which one is in front.
+    pub fn tabs(&mut self) -> Vec<(String, bool)> {
+        let tree = self.tree();
+        tree.lines()
+            .map(str::trim_start)
+            .filter_map(|line| line.strip_prefix("Tab \""))
+            .map(|line| (line.split('"').next().unwrap_or_default().to_owned(), line.contains("selected=true")))
+            .collect()
+    }
+}
+
+impl Desk<StartView> {
+    /// Opens the start window in an app that is ready.
+    pub async fn start(notice: Option<Notice>, cx: &mut TestAppContext) -> Self {
+        let (window, view) =
+            cx.update(|cx| folders::start(notice, cx)).await.expect("a test window opens with no display");
+        Self::of(window, view, cx)
+    }
+}
+
+impl<V: 'static> Desk<V> {
+    fn of(window: AnyWindowHandle, view: Entity<V>, cx: &TestAppContext) -> Self {
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_accessibility_activation();
+        let mut desk = Self { window, view, cx, dir: None };
+        desk.draw();
+        desk
+    }
+
+    /// Clicks once what has this id.
+    pub fn click(&mut self, id: impl Into<ElementId>) {
+        use gpui_kit::test::TestWindowExt as _;
+
+        self.cx.update(|window, cx| window.click(id, cx));
+        self.cx.run_until_parked();
     }
 
     /// Goes to another program and comes back.
@@ -73,13 +129,18 @@ impl Desk {
     /// Presses keys one after the other, each as GPUI writes it: `ctrl-w f6`.
     pub fn press(&mut self, keys: &str) {
         for key in keys.split(' ') {
-            self.cx.simulate_keystrokes(key);
-            // a button is pressed when its key comes back up
-            let os = self.cx.update(|_, cx| cx.platform_info().os);
-            let keystroke = Keystroke::parse_with_os(key, os).expect("a key as GPUI writes it");
-            self.cx.simulate_event(KeyUpEvent { keystroke });
+            self.press_unseen(key);
             self.draw();
         }
+    }
+
+    /// Presses a key that may close the window, which could not be drawn after it.
+    pub fn press_unseen(&mut self, key: &str) {
+        self.cx.simulate_keystrokes(key);
+        // a button is pressed when its key comes back up
+        let os = self.cx.update(|_, cx| cx.platform_info().os);
+        let keystroke = Keystroke::parse_with_os(key, os).expect("a key as GPUI writes it");
+        self.cx.simulate_event(KeyUpEvent { keystroke });
     }
 
     /// Presses a key and draws what is there before any work it started goes on.
@@ -99,12 +160,6 @@ impl Desk {
         self.cx.cx.windows().contains(&self.window)
     }
 
-    /// The text of the file in front.
-    pub fn text(&mut self) -> String {
-        let view = self.view.clone();
-        self.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).text(cx).to_string())
-    }
-
     pub fn draw(&mut self) {
         self.cx.run_until_parked();
         self.cx.update(|window, cx| {
@@ -113,16 +168,6 @@ impl Desk {
             window.render_frame(cx);
         });
         self.cx.run_until_parked();
-    }
-
-    /// The name on each tab, and which one is in front.
-    pub fn tabs(&mut self) -> Vec<(String, bool)> {
-        let tree = self.tree();
-        tree.lines()
-            .map(str::trim_start)
-            .filter_map(|line| line.strip_prefix("Tab \""))
-            .map(|line| (line.split('"').next().unwrap_or_default().to_owned(), line.contains("selected=true")))
-            .collect()
     }
 
     /// Role and name of what has the keyboard.
@@ -180,4 +225,18 @@ fn write_node(tree: &Value, id: &Value, depth: usize, text: &mut String) {
     for child in node["children"].as_array().into_iter().flatten() {
         write_node(tree, child, depth + 1, text);
     }
+}
+
+/// Git as a person runs it, with none of their settings.
+#[track_caller]
+pub fn git(folder: &Path, arguments: &[&str]) {
+    let no_file = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let ran = Command::new("git")
+        .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+        .args(arguments)
+        .current_dir(folder)
+        .env("GIT_CONFIG_GLOBAL", no_file)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .status();
+    assert!(ran.expect("git is installed").success(), "git {arguments:?}");
 }

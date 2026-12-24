@@ -76,6 +76,8 @@ pub struct Worktree {
     pub head: Head,
     /// Whether its folder is gone.
     pub is_gone: bool,
+    /// Whether it is the repository's own, which the others were added to. A bare repository has none.
+    pub is_main: bool,
 }
 
 /// How a file differs from a commit.
@@ -350,13 +352,16 @@ fn worktrees(said: &[u8]) -> Result<Vec<Worktree>> {
     let mut all = Vec::new();
     let mut path = None;
     let (mut head, mut is_bare, mut is_gone) = (None, false, false);
+    // git lists it before the others, bare or not
+    let mut is_main = true;
     for line in said.split(|byte| *byte == 0) {
         if line.is_empty() {
             if let Some(path) = path.take()
                 && !is_bare
             {
-                all.push(Worktree { path, head: head.take().ok_or_else(unknown)?, is_gone });
+                all.push(Worktree { path, head: head.take().ok_or_else(unknown)?, is_gone, is_main });
             }
+            is_main = false;
             (head, is_bare, is_gone) = (None, false, false);
             continue;
         }

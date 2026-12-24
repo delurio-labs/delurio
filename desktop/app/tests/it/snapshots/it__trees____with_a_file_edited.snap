@@ -2,10 +2,10 @@
 source: app/tests/it/trees.rs
 expression: content(& mut desk)
 ---
-Main "delurio" on_action=["Focus"]
+Main "shop" on_action=["Focus"]
   Region "Files"
     Heading "Files" level=2
-    Tree "Files" on_action=["Focus"] description="No folder is open."
+    Tree "Files" on_action=["Focus"] description="The folder's files are not listed yet."
   TabList orientation="Horizontal" size_of_set=2
     Tab "graphs/cafe/order/flow.yaml" on_action=["Click","Focus"] selected=false position_in_set=0
       Button "Close graphs/cafe/order/flow.yaml" on_action=["Click","Focus"]
