@@ -10,10 +10,10 @@ use std::collections::VecDeque;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use delurio::lsp::serve;
-use delurio::lsp::uri::uri_of;
 use delurio_check::child::Program;
 use delurio_core::check::VERSION;
+use delurio_lsp::serve;
+use delurio_lsp::uri::uri_of;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
 

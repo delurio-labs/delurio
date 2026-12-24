@@ -1,0 +1,18 @@
+[package]
+name = "delurio-lsp"
+description = "The language server of delurio-graph/0: `delurio lsp` over stdio, and the same server inside the desktop editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+delurio-check = { path = "../delurio-check" }
+delurio-core = { path = "../delurio-core" }
+delurio-lang = { path = "../delurio-lang" }
+# the Language Server Protocol's messages as rust-analyzer's server speaks them, and the channel its loop waits on
+# with the check children's ends
+crossbeam-channel = "0.5.15"
+lsp-server = "0.10.0"
+serde_json = "1.0.154"

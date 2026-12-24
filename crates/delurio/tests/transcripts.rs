@@ -34,9 +34,9 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use delurio::lsp::serve;
 use delurio_check::child::Program;
 use delurio_core::check::VERSION;
+use delurio_lsp::serve;
 use lsp_server::{Connection, Message};
 use serde_json::{Value, json};
 

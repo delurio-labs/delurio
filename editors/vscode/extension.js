@@ -20,7 +20,7 @@ const { LanguageClient } = require('vscode-languageclient/node');
 const server = require('./server');
 const schemas = require('./schemas');
 
-/** the settings `delurio lsp` takes at `initialize` (crates/delurio/src/lsp/mod.rs `Init`) */
+/** the settings `delurio lsp` takes at `initialize` (crates/delurio-lsp/src/lib.rs `Init`) */
 const CHECK_SETTINGS = ['pauseMs', 'unitMemoryMb', 'folderMemoryMb', 'folderThreads', 'saveOnlyAfterMs'];
 
 /** each workspace folder's server, by the folder's URI: `{ client, command }` */
