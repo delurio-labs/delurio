@@ -392,8 +392,10 @@ impl NodeWrapper<'_> {
     }
 
     fn size_of_set(&self) -> Option<String> {
+        // a menu's items and a tree's say it themselves
         self.0
-            .size_of_set_from_container(&filter)
+            .size_of_set()
+            .or_else(|| self.0.size_of_set_from_container(&filter))
             .map(|s| s.to_string())
     }
 

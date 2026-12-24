@@ -1071,6 +1071,13 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// Simulates a screen reader asking for an accessibility action, as the platform adapter hands it on.
+    pub fn simulate_accessibility_action(&mut self, request: accesskit::ActionRequest) {
+        self.test_window(self.window)
+            .simulate_accessibility_action(request);
+        self.background_executor.run_until_parked();
+    }
+
     /// Draw an element to the window. Useful for simulating events or actions
     pub fn draw<E>(
         &mut self,
