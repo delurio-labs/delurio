@@ -19,11 +19,14 @@ delurio-check = { path = "../crates/delurio-check" }
 delurio-core = { path = "../crates/delurio-core" }
 delurio-desktop-source = { path = "source" }
 delurio-lang = { path = "../crates/delurio-lang" }
+delurio-lsp = { path = "../crates/delurio-lsp" }
 futures = "0.3.34"
-gpui-kit = "1.0.0"
+gpui-kit = { version = "1.0.0", features = ["tree-sitter-yaml"] }
 insta = "1.49.0"
 interprocess = "2.4.11"
 jiff = "1.1.1"
+lsp-server = "0.10.0"
+lsp-types = "0.97.0" # the version gpui-kit's editor takes its answers in
 notify = "9.0.0"
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "process", "std"] }
 serde = { version = "1.0.230", features = ["derive"] }

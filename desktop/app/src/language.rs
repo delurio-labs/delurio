@@ -1,0 +1,418 @@
+//! What delurio says of the folder as it is edited: `delurio lsp`'s own server, on a thread of this process, so that a
+//! finding, a definition or a completion here is what any other editor is given. It finds in three tiers
+//! (F(desktop.local.edit) `editing`): as one types, on a pause for the unit, on a save for the folder; the last two
+//! are checks in a process of their own.
+
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    future::Future,
+    io, thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use delurio_check::child::Program;
+use delurio_desktop_source::Place;
+use delurio_lsp::uri::{path_of, uri_of};
+use futures::{
+    FutureExt as _, StreamExt as _,
+    channel::{mpsc, oneshot},
+};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task, component::input::Rope,
+};
+use lsp_server::{Connection, Message, Notification, Request, RequestId};
+use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::places;
+
+/// The server reads YAML on its thread, a level of the stack for each level of the file.
+const STACK: usize = 256 * 1024 * 1024;
+
+/// How often the ages on screen are said anew.
+const AGES: Duration = Duration::from_secs(30);
+
+/// How a check's process is started.
+struct Checks(Program);
+
+impl Global for Checks {}
+
+/// Has every window opened from now on judge its folder, with `program` as what a check runs in. A window opened
+/// before shows its files' text and says nothing of it.
+pub fn check_with(program: Program, cx: &mut App) {
+    cx.set_global(Checks(program));
+}
+
+/// Something found in a file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// Where it is, in the text the server read last.
+    pub(crate) range: lsp_types::Range,
+    pub(crate) severity: DiagnosticSeverity,
+    pub(crate) rule: SharedString,
+    message: String,
+    /// The tier that found it; none for what is said of the pin.
+    tier: Option<String>,
+    /// When its check read the text, once that is not the text on screen.
+    old_since: Option<SystemTime>,
+    /// The version that found it, where that is not the folder's pin, and why it is not.
+    from: Option<String>,
+}
+
+/// What a finding says of itself apart from its message.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Data {
+    #[serde(default)]
+    stale: bool,
+    #[serde(default)]
+    checked_at: u64,
+}
+
+impl Found {
+    fn of(said: lsp_types::Diagnostic) -> Self {
+        let data: Data = said.data.and_then(|data| serde_json::from_value(data).ok()).unwrap_or_default();
+        // `delurio T1`, or `delurio 0.29.0, no pin T1`; the pin's own finding has `delurio` alone
+        let source = said.source.unwrap_or_default();
+        let by = source.strip_prefix("delurio ").unwrap_or_default();
+        let (from, tier) = by.rsplit_once(' ').unwrap_or(("", by));
+        let word = |word: &str| (!word.is_empty()).then(|| word.to_owned());
+        Self {
+            range: said.range,
+            severity: said.severity.unwrap_or(DiagnosticSeverity::ERROR),
+            rule: match said.code {
+                Some(NumberOrString::String(rule)) => rule.into(),
+                Some(NumberOrString::Number(rule)) => rule.to_string().into(),
+                None => SharedString::default(),
+            },
+            message: said.message,
+            tier: word(tier),
+            old_since: data.stale.then(|| UNIX_EPOCH + Duration::from_millis(data.checked_at)),
+            from: word(from),
+        }
+    }
+
+    /// The finding in words, its tier first, then its age when the text changed since its check.
+    #[must_use]
+    pub fn words(&self, now: SystemTime) -> String {
+        let mut words = self.tier.clone().unwrap_or_default();
+        if let Some(since) = self.old_since {
+            let _ = write!(words, ", {} old", age(now.duration_since(since).unwrap_or_default()));
+        }
+        if let Some(from) = &self.from {
+            let _ = write!(words, ", from {from}");
+        }
+        if !words.is_empty() {
+            words.push_str(": ");
+        }
+        let _ = write!(words, "{} ({})", self.message, self.rule);
+        words
+    }
+}
+
+fn age(age: Duration) -> String {
+    let minutes = age.as_secs() / 60;
+    match minutes {
+        0 => "under a minute".to_owned(),
+        1 => "1 minute".to_owned(),
+        2..60 => format!("{minutes} minutes"),
+        60..120 => "1 hour".to_owned(),
+        _ => format!("{} hours", minutes / 60),
+    }
+}
+
+/// What the server says unasked.
+pub(crate) enum News {
+    /// What it found in this file is not what it was, or is older.
+    Found(String),
+    /// Something of the folder, for the person to read.
+    Said(String),
+    /// It ended, and says nothing any more.
+    Stopped,
+}
+
+/// A file the server has the editor's text of.
+struct Open {
+    version: i32,
+    text: Rope,
+}
+
+/// The server, as a folder's window talks to it. Files are named by their path from the folder, `/` between its parts.
+pub(crate) struct Language {
+    /// The folder's path, as the server writes one.
+    root: String,
+    server: Box<dyn Fn(Message)>,
+    asked: i32,
+    waiting: HashMap<RequestId, oneshot::Sender<Value>>,
+    open: HashMap<String, Open>,
+    found: HashMap<String, Vec<Found>>,
+    /// Says the ages anew, while there are any.
+    ages: Option<Task<()>>,
+}
+
+impl EventEmitter<News> for Language {}
+
+impl Language {
+    /// Starts the server on a folder. None when this app was not told how to run a check ([`check_with`]).
+    ///
+    /// # Errors
+    ///
+    /// The system's error when it gives no thread, or that the folder's path is one the checker cannot read: any on
+    /// Windows, for now.
+    pub(crate) fn start(folder: &Place, cx: &mut App) -> io::Result<Option<Entity<Self>>> {
+        let Some(Checks(program)) = cx.try_global::<Checks>() else { return Ok(None) };
+        let program = program.clone();
+        let root = folder.path().to_str().and_then(|path| path_of(&uri_of(path)));
+        let root = root.ok_or_else(|| io::Error::other("delurio cannot read graphs at a path like this one yet"))?;
+
+        let (server, Connection { sender, receiver }) = Connection::memory();
+        // each ends once this end of the connection is gone, with the window
+        thread::Builder::new().name("language".to_owned()).stack_size(STACK).spawn(move || {
+            delurio_lsp::serve(&server, program);
+        })?;
+        let (tell, mut news) = mpsc::unbounded();
+        thread::Builder::new().name("language-news".to_owned()).spawn(move || {
+            for message in receiver {
+                if tell.unbounded_send(message).is_err() {
+                    break;
+                }
+            }
+        })?;
+
+        Ok(Some(cx.new(|cx| {
+            cx.spawn(async move |language, cx| {
+                while let Some(message) = news.next().await {
+                    if language.update(cx, |language: &mut Self, cx| language.hear(message, cx)).is_err() {
+                        return;
+                    }
+                }
+                let _ = language.update(cx, Self::stopped);
+            })
+            .detach();
+            let server = Box::new(move |message| {
+                // one that ended is told of by the end of its news
+                let _ = sender.send(message);
+            });
+            let mut language = Self {
+                root,
+                server,
+                asked: 0,
+                waiting: HashMap::new(),
+                open: HashMap::new(),
+                found: HashMap::new(),
+                ages: None,
+            };
+            drop(language.ask(
+                "initialize",
+                json!({
+                    "rootUri": uri_of(&language.root),
+                    "capabilities": { "experimental": { (delurio_lsp::AGES_CAPABILITY): true } },
+                }),
+            ));
+            language.tell("initialized", json!({}));
+            language
+        })))
+    }
+
+    fn tell(&self, method: &str, params: Value) {
+        (self.server)(Notification::new(method.to_owned(), params).into());
+    }
+
+    /// The server's answer, null when it has none.
+    fn ask(&mut self, method: &str, params: Value) -> impl Future<Output = Value> + use<> {
+        self.asked += 1;
+        let id = RequestId::from(self.asked);
+        let (answer, answered) = oneshot::channel();
+        self.waiting.insert(id.clone(), answer);
+        (self.server)(Request::new(id, method.to_owned(), params).into());
+        answered.map(Result::unwrap_or_default)
+    }
+
+    fn uri(&self, file: &str) -> String {
+        uri_of(&format!("{}/{file}", self.root))
+    }
+
+    /// The file at a `file:` URI, when it is in the folder.
+    pub(crate) fn file_at(&self, uri: &str) -> Option<String> {
+        let path = path_of(uri)?;
+        Some(path.strip_prefix(&self.root)?.strip_prefix('/')?.to_owned())
+    }
+
+    fn hear(&mut self, message: Message, cx: &mut Context<'_, Self>) {
+        match message {
+            Message::Response(response) => {
+                if let Some(answer) = self.waiting.remove(&response.id) {
+                    // whoever asked may have gone on
+                    let _ = answer.send(response.response_result.unwrap_or_default());
+                }
+            }
+            Message::Notification(said) if said.method == "textDocument/publishDiagnostics" => {
+                let Ok(said) = serde_json::from_value::<PublishDiagnosticsParams>(said.params) else { return };
+                let Some(file) = self.file_at(said.uri.as_str()) else { return };
+                let mut found: Vec<_> = said.diagnostics.into_iter().map(Found::of).collect();
+                found.sort_by_key(|found| (found.range.start, found.range.end));
+                self.found.insert(file.clone(), found);
+                self.follow_ages(cx);
+                cx.emit(News::Found(file));
+            }
+            // what it shows, and of what it logs the errors: a check that did not start finds nothing
+            Message::Notification(said)
+                if said.method == "window/showMessage"
+                    || said.method == "window/logMessage" && said.params["type"] == 1 =>
+            {
+                if let Some(words) = said.params["message"].as_str() {
+                    cx.emit(News::Said(words.to_owned()));
+                }
+            }
+            Message::Notification(_) | Message::Request(_) => {}
+        }
+    }
+
+    fn stopped(&mut self, cx: &mut Context<'_, Self>) {
+        self.waiting.clear();
+        for file in std::mem::take(&mut self.found).into_keys() {
+            cx.emit(News::Found(file));
+        }
+        cx.emit(News::Stopped);
+    }
+
+    /// Says the ages anew from time to time, for as long as there are any.
+    fn follow_ages(&mut self, cx: &mut Context<'_, Self>) {
+        if self.ages.is_some() || self.old().is_empty() {
+            return;
+        }
+        self.ages = Some(cx.spawn(async move |language, cx| {
+            loop {
+                cx.background_executor().timer(AGES).await;
+                let goes_on = language.update(cx, |language, cx| {
+                    let old = language.old();
+                    if old.is_empty() {
+                        language.ages = None;
+                    }
+                    for file in &old {
+                        cx.emit(News::Found(file.clone()));
+                    }
+                    !old.is_empty()
+                });
+                if !goes_on.unwrap_or_default() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// The files with a finding older than their text.
+    fn old(&self) -> Vec<String> {
+        let is_old = |found: &[Found]| found.iter().any(|found| found.old_since.is_some());
+        self.found.iter().filter(|(_, found)| is_old(found)).map(|(file, _)| file.clone()).collect()
+    }
+
+    /// What was found in a file, from its top.
+    pub(crate) fn found(&self, file: &str) -> &[Found] {
+        self.found.get(file).map_or(&[], Vec::as_slice)
+    }
+
+    /// Gives the server the file's text as it is on screen, whether or not it had one before.
+    pub(crate) fn see(&mut self, file: &str, text: &Rope) {
+        let uri = self.uri(file);
+        let Some(open) = self.open.get_mut(file) else {
+            let document = json!({ "uri": uri, "languageId": "yaml", "version": 0, "text": text.to_string() });
+            self.open.insert(file.to_owned(), Open { version: 0, text: text.clone() });
+            return self.tell("textDocument/didOpen", json!({ "textDocument": document }));
+        };
+        if open.text == *text {
+            return;
+        }
+        // only what changed: a finding of an older text moves with the words around it
+        let (old, new) = (open.text.to_string(), text.to_string());
+        let (bytes, words) = places::change(&old, &new);
+        let range =
+            lsp_types::Range::new(places::place_of(&open.text, bytes.start), places::place_of(&open.text, bytes.end));
+        open.version = open.version.wrapping_add(1);
+        open.text = text.clone();
+        let document = json!({ "uri": uri, "version": open.version });
+        self.tell(
+            "textDocument/didChange",
+            json!({ "textDocument": document, "contentChanges": [{ "range": range, "text": words }] }),
+        );
+    }
+
+    /// Says that a file was saved: the folder is checked.
+    pub(crate) fn saved(&self, file: &str) {
+        self.tell("textDocument/didSave", json!({ "textDocument": { "uri": self.uri(file) } }));
+    }
+
+    /// Says that a file was closed, its edits with it.
+    pub(crate) fn close(&mut self, file: &str) {
+        if self.open.remove(file).is_some() {
+            self.tell("textDocument/didClose", json!({ "textDocument": { "uri": self.uri(file) } }));
+        }
+    }
+
+    /// Says that these files, or folders with all that they hold, changed on disk. The text of an open one is the
+    /// editor's.
+    pub(crate) fn changed_on_disk(&self, changes: &[(String, Change)]) {
+        let changes = changes.iter().filter(|(file, _)| !self.open.contains_key(file));
+        let changes: Vec<_> = changes
+            .map(|(file, change)| {
+                let uri = if file.is_empty() { uri_of(&self.root) } else { self.uri(file) };
+                json!({ "uri": uri, "type": *change as u8 })
+            })
+            .collect();
+        if !changes.is_empty() {
+            self.tell("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
+        }
+    }
+}
+
+/// What became of a file on disk, as LSP numbers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// It is there, and may be new.
+    Made = 1,
+    /// Its text changed.
+    Changed = 2,
+    Deleted = 3,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::Found;
+
+    fn found(source: &str, stale: bool) -> Found {
+        let said = serde_json::json!({
+            "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } },
+            "severity": 2,
+            "code": "state-unreachable",
+            "source": source,
+            "message": "nothing leads to it",
+            "data": { "tier": "T1", "stale": stale, "checkedAt": 60_000 },
+        });
+        Found::of(serde_json::from_value(said).expect("a diagnostic"))
+    }
+
+    #[test]
+    fn a_finding_says_its_tier_its_age_and_a_version_not_pinned() {
+        for (source, stale, minutes, words) in [
+            ("delurio T1", false, 9, "T1: nothing leads to it (state-unreachable)"),
+            ("delurio T1", true, 0, "T1, under a minute old: nothing leads to it (state-unreachable)"),
+            ("delurio T2", true, 2, "T2, 2 minutes old: nothing leads to it (state-unreachable)"),
+            ("delurio T2", true, 61, "T2, 1 hour old: nothing leads to it (state-unreachable)"),
+            ("delurio 0.29.0, no pin T1", false, 0, "T1, from 0.29.0, no pin: nothing leads to it (state-unreachable)"),
+            (
+                "delurio 0.29.0, no pin T1",
+                true,
+                1,
+                "T1, 1 minute old, from 0.29.0, no pin: nothing leads to it (state-unreachable)",
+            ),
+            ("delurio", false, 0, "nothing leads to it (state-unreachable)"),
+        ] {
+            let now = UNIX_EPOCH + Duration::from_secs(60 + minutes * 60);
+            assert_eq!(found(source, stale).words(now), words);
+        }
+    }
+}

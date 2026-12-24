@@ -1,0 +1,25 @@
+---
+source: app/tests/it/language.rs
+expression: "desk.tree_of(\"TabPanel\")"
+---
+TabPanel "pay/flow.yaml"
+  MultilineTextInput "pay/flow.yaml" on_action=["Focus","SetValue"] value="schema: delurio-graph/0\nkind: flow\nid: shop.pay\ntitle: Öde 日本語\ninitial: asking\nstates:\n  asking:\n    title: Sor\n    on:\n      PAY: { target: paid }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: asking }\n  paid:\n    type: final\n    title: Ödendi\n" <- keyboard
+    TextRun value="schema: delurio-graph/0\n"
+    TextRun value="kind: flow\n"
+    TextRun value="id: shop.pay\n"
+    TextRun value="title: Öde 日本語\n"
+    TextRun value="initial: asking\n"
+    TextRun value="states:\n"
+    TextRun value="  asking:\n"
+    TextRun value="    title: Sor\n"
+    TextRun value="    on:\n"
+    TextRun value="      PAY: { target: paid }\n"
+    TextRun value="  alone:\n"
+    TextRun value="    title: Yalnız 日本語\n"
+    TextRun value="    on:\n"
+    TextRun value="      BACK: { target: asking }\n"
+    TextRun value="  paid:\n"
+    TextRun value="    type: final\n"
+    TextRun value="    title: Ödendi\n"
+    TextRun value=""
+  Status "T1: state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (state-unreachable)" value="T1: state alone is reached by no situation the flow starts in: no transition leads to it (SPEC.md §2) (state-unreachable)"

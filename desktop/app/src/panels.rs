@@ -1,6 +1,8 @@
 //! What the window's docks hold: the side panels, and a tab for each open file. What the side panels list comes with
 //! the folder; until then each says it is empty.
 
+use std::{ops::Range, time::SystemTime};
+
 use delurio_desktop_source::{File, ReadOnly};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
@@ -9,14 +11,17 @@ use gpui_kit::{
     base::{
         TestSupportExt as _,
         dock::{DockPlacement, Panel, PanelEvent},
-        input::{Cut, Paste},
+        input::{Cut, Diagnostic, Paste, RopeExt as _},
     },
     component::{
         ActiveTheme as _,
         input::{Editor, EditorState, InputEvent, Rope},
+        live_region::LiveRegion,
     },
     div, px,
 };
+
+use crate::{language::Found, places};
 
 /// A side panel of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,8 +204,14 @@ pub struct FilePanel {
     saving: bool,
     /// Moves with every save's start and end: what was read of the disk before is then out of date.
     turn: u32,
+    /// What was found in it, from its top.
+    found: Vec<Found>,
+    /// What was found on the caret's line, and that in words. A screen reader says the words whenever they change, so
+    /// they stay while only an age grows.
+    here: (Vec<Found>, SharedString),
     _framed: Subscription,
     _edited: Subscription,
+    _moved: Subscription,
 }
 
 /// What the journal does not know of a file yet.
@@ -215,6 +226,8 @@ pub(crate) enum Did {
     Edited,
     /// They tried to, and the file is read-only.
     Refused,
+    /// They saved it.
+    Saved,
 }
 
 impl EventEmitter<Did> for FilePanel {}
@@ -234,7 +247,14 @@ impl FilePanel {
     pub(crate) fn new(path: SharedString, file: File, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let frame = cx.focus_handle();
         let framed = cx.on_focus(&frame, window, |this, window, cx| this.content(cx).focus(window, cx));
-        let editor = cx.new(|cx| EditorState::new(window, cx).line_number(true).default_value(file.text().to_owned()));
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("yaml") // JSON is YAML too
+                .line_number(true)
+                // the released gpui-kit's fold buttons have no name for a screen reader
+                .folding(false)
+                .default_value(file.text().to_owned())
+        });
         let edited = cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| {
             if !matches!(event, InputEvent::Change) {
                 return;
@@ -245,9 +265,11 @@ impl FilePanel {
                 this.show(text, window, cx);
                 cx.emit(Did::Refused);
             } else {
+                this.mark_found(cx);
                 cx.emit(Did::Edited);
             }
         });
+        let moved = cx.observe(&editor, |this, _, cx| this.read_line(cx));
         editor.update(cx, |editor, cx| editor.set_readonly(file.read_only().is_some(), cx));
         let saved = editor.read(cx).text().clone();
         Self {
@@ -261,8 +283,67 @@ impl FilePanel {
             kept: None,
             saving: false,
             turn: 0,
+            found: Vec::new(),
+            here: (Vec::new(), SharedString::default()),
             _framed: framed,
             _edited: edited,
+            _moved: moved,
+        }
+    }
+
+    pub(crate) fn editor(&self) -> &Entity<EditorState> {
+        &self.editor
+    }
+
+    /// Shows what was found in the file.
+    pub(crate) fn set_found(&mut self, found: &[Found], cx: &mut Context<'_, Self>) {
+        found.clone_into(&mut self.found);
+        self.mark_found(cx);
+        self.read_line(cx);
+    }
+
+    /// What is marked in the text: the bytes each finding is on, and its words.
+    #[must_use]
+    pub fn marks(&self, cx: &mut App) -> Vec<(Range<usize>, String)> {
+        let now = SystemTime::now();
+        let places: Vec<_> = self.editor.update(cx, |editor, _| {
+            editor.diagnostics_mut().into_iter().flat_map(|shown| shown.iter().map(|mark| mark.range.clone())).collect()
+        });
+        places.into_iter().zip(self.found.iter().map(|found| found.words(now))).collect()
+    }
+
+    /// Marks what was found where it is. The editor lets go of its marks with every change of the text.
+    fn mark_found(&mut self, cx: &mut Context<'_, Self>) {
+        let now = SystemTime::now();
+        self.editor.update(cx, |editor, cx| {
+            let text = editor.text().clone();
+            let marks = self.found.iter().map(|found| {
+                let bytes = places::visible(&text, places::bytes_of(&text, found.range));
+                let range = places::for_editor(&text, &bytes);
+                Diagnostic::new(range.start..range.end, plain(&found.words(now)))
+                    .with_severity(found.severity)
+                    .with_code(found.rule.clone())
+            });
+            let marks: Vec<_> = marks.collect();
+            if let Some(shown) = editor.diagnostics_mut() {
+                shown.clear();
+                shown.extend(marks);
+            }
+            cx.notify();
+        });
+    }
+
+    /// Says what was found on the line the caret is on, when that is not what was said last.
+    fn read_line(&mut self, cx: &mut Context<'_, Self>) {
+        let editor = self.editor.read(cx);
+        let row = editor.text().offset_to_point(editor.cursor()).row;
+        let is_here = |found: &&Found| (found.range.start.line as usize..=found.range.end.line as usize).contains(&row);
+        let here: Vec<_> = self.found.iter().filter(is_here).cloned().collect();
+        if here != self.here.0 {
+            let now = SystemTime::now();
+            let words: Vec<_> = here.iter().map(|found| found.words(now)).collect();
+            self.here = (here, words.join("\n").into());
+            cx.notify();
         }
     }
 
@@ -364,6 +445,7 @@ impl FilePanel {
             self.disk = file;
             self.saved = Rope::from(text);
             self.changed = None;
+            cx.emit(Did::Saved);
         }
         cx.notify();
     }
@@ -450,6 +532,7 @@ impl FilePanel {
             editor.set_selected_range(caret..caret, cx);
             editor.set_scroll_offset(scrolled, cx);
         });
+        self.mark_found(cx);
     }
 
     fn set_read_only(&mut self, cx: &mut Context<'_, Self>) {
@@ -533,7 +616,28 @@ impl Render for FilePanel {
                         .aria_label(self.path.clone()),
                 ),
             )
+            .children((!self.here.1.is_empty()).then(|| {
+                LiveRegion::new("found-here", self.here.1.clone())
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .text_sm()
+            }))
     }
+}
+
+/// Words the editor's popover shows as they are: it reads Markdown.
+fn plain(words: &str) -> String {
+    let mut plain = String::with_capacity(words.len());
+    for c in words.chars() {
+        if c.is_ascii_punctuation() {
+            plain.push('\\');
+        }
+        plain.push(c);
+    }
+    plain
 }
 
 /// The place in `new` on the line and at the character that `at` is on and at in `old`, or the end of that line.
