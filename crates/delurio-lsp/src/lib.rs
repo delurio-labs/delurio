@@ -62,6 +62,11 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// what an editor says at `initialize`, under its capabilities' `experimental`, to be given a finding's age apart from
 /// its words (`findings`)
 pub const AGES_CAPABILITY: &str = "delurioFindingAges";
+
+/// the experimental client capability of an editor that says what each name of an outline is in the graphs' own words:
+/// each symbol then has `delurioKind` ("state", "guard"), since LSP's kinds have no such words and give two of them the
+/// same number
+pub const KINDS_CAPABILITY: &str = "delurioSymbolKinds";
 /// the least memory a check child is given: under it the child cannot even be started (the kernel ends an `execve`
 /// that cannot map the binary with SIGSEGV), so a setting below it is not taken
 pub const MIN_MEMORY_MB: u64 = 256;
@@ -154,6 +159,8 @@ struct Init {
     watch: bool,
     /// whether it says a finding's age itself (`AGES_CAPABILITY`)
     ages_apart: bool,
+    /// whether it takes a symbol's kind in the graphs' words (`KINDS_CAPABILITY`)
+    kinds: bool,
     limits: Limits,
     pause: Duration,
     /// what the server says of the settings it did not take, once it has started
@@ -173,10 +180,11 @@ impl Init {
             .pointer("/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let ages_apart = params
-            .pointer(&format!("/capabilities/experimental/{AGES_CAPABILITY}"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let asks_for = |capability: &str| {
+            let said = params.pointer(&format!("/capabilities/experimental/{capability}"));
+            said.and_then(Value::as_bool).unwrap_or(false)
+        };
+        let (ages_apart, kinds) = (asks_for(AGES_CAPABILITY), asks_for(KINDS_CAPABILITY));
         let options = params.get("initializationOptions").cloned().unwrap_or(Value::Null);
         // a setting by its name (`check.unitMemoryMb`), or nested (`{ check: { unitMemoryMb } }`)
         let setting = |name: &str| {
@@ -208,7 +216,7 @@ impl Init {
             limits.save_only_after = Duration::from_millis(ms);
         }
         let pause = setting(PAUSE_SETTING).map_or(PAUSE, Duration::from_millis);
-        Init { folder, watch, ages_apart, limits, pause, said }
+        Init { folder, watch, ages_apart, kinds, limits, pause, said }
     }
 }
 
@@ -261,6 +269,7 @@ struct Server<'c> {
     folder: String,
     watch: bool,
     ages_apart: bool,
+    kinds: bool,
     program: Program,
     limits: Limits,
     pause_after: Duration,
@@ -301,6 +310,7 @@ impl<'c> Server<'c> {
             folder: init.folder,
             watch: init.watch,
             ages_apart: init.ages_apart,
+            kinds: init.kinds,
             program,
             limits: init.limits,
             pause_after: init.pause,
@@ -1006,7 +1016,7 @@ impl<'c> Server<'c> {
                     return Ok(Value::Null);
                 };
                 let names = outline::outline(&mut self.t0, &snap, &path);
-                Value::Array(names.iter().filter_map(|o| symbol(o, &path, &snap)).collect())
+                Value::Array(names.iter().filter_map(|o| symbol(o, &path, &snap, self.kinds)).collect())
             }
             "textDocument/completion" => {
                 let Some((path, offset)) = at(params) else { return Ok(Value::Null) };
@@ -1232,7 +1242,7 @@ fn completion_item(i: usize, item: &Item, r: Range) -> Value {
     out
 }
 
-fn symbol(o: &outline::Outline, path: &str, snap: &Snapshot) -> Option<Value> {
+fn symbol(o: &outline::Outline, path: &str, snap: &Snapshot, kinds: bool) -> Option<Value> {
     let at = |bytes: &std::ops::Range<usize>| {
         find::Location { path: path.to_string(), bytes: bytes.clone() }.range_in(snap, ENC)
     };
@@ -1242,11 +1252,14 @@ fn symbol(o: &outline::Outline, path: &str, snap: &Snapshot) -> Option<Value> {
         "range": range(at(&o.bytes)?),
         "selectionRange": range(at(&o.name_bytes)?),
     });
+    if kinds {
+        out["delurioKind"] = json!(o.kind.as_str());
+    }
     if let Some(detail) = &o.detail {
         out["detail"] = json!(detail);
     }
     if !o.children.is_empty() {
-        out["children"] = Value::Array(o.children.iter().filter_map(|c| symbol(c, path, snap)).collect());
+        out["children"] = Value::Array(o.children.iter().filter_map(|c| symbol(c, path, snap, kinds)).collect());
     }
     Some(out)
 }
