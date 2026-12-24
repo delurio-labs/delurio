@@ -222,18 +222,19 @@ fn a_change_of_branch_is_seen() -> Outcome {
     watch.add(state.clone());
 
     let until = Instant::now() + Duration::from_secs(30);
-    let wait_for = |name: &str| {
+    let wait_for = |what: &str, is_it: &dyn Fn(&Path) -> bool| {
         loop {
             match seen.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(Seen::Changed(paths)) if paths.iter().any(|path| path.ends_with(name)) => return,
+                Ok(Seen::Changed(paths)) if paths.iter().any(|path| is_it(path)) => return,
                 Ok(Seen::Changed(_)) => {}
-                other => panic!("{name} was not told: {other:?}"),
+                other => panic!("{what} was not told: {other:?}"),
             }
         }
     };
-    wait_for(state.file_name().and_then(|name| name.to_str()).ok_or("it has a name")?);
+    // the folder itself, told first, has the same name
+    wait_for("git's folder", &|path| path == state);
     assert!(git_in(place.path()).args(["switch", "--quiet", "--create", "other"]).status()?.success());
-    wait_for("HEAD");
+    wait_for("HEAD", &|path| path.ends_with("HEAD"));
     Ok(())
 }
 

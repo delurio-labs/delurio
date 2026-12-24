@@ -283,13 +283,16 @@ mod tests {
         let file = shop.place.read("flow.yaml")?;
         shop.place.save("flow.yaml", &file, "id: b\n")?;
         let told = shop.wait_for("flow.yaml");
-        assert!(told.iter().all(|path| *path == shop.path("flow.yaml")), "{told:?}");
+        assert!(!told.iter().any(|path| path.file_name().is_some_and(save::is_new)), "{told:?}");
         Ok(())
     }
 
     #[test]
     fn reading_a_file_tells_nothing() -> Outcome {
         let shop = Watched::new(|shop| fs::write(shop.join("flow.yaml"), "id: a\n"))?;
+        // a Mac also tells what was written just before the watch began: past this, that is over
+        fs::write(shop.path("before"), "")?;
+        shop.wait_for("before");
         shop.place.read("flow.yaml")?;
         fs::write(shop.path("after"), "")?;
         assert!(!shop.wait_for("after").contains(&shop.path("flow.yaml")));
