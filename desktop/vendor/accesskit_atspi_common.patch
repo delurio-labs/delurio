@@ -89,3 +89,19 @@ index 6b7db3c..b704b0e 100644
          let mut prefix_byte_count = 0;
          loop {
              match (old_chars.next(), new_chars.next()) {
+diff --git a/src/node.rs b/src/node.rs
+index ce197b1..511ea6f 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -392,8 +392,10 @@ impl NodeWrapper<'_> {
+     }
+ 
+     fn size_of_set(&self) -> Option<String> {
++        // a menu's items and a tree's say it themselves
+         self.0
+-            .size_of_set_from_container(&filter)
++            .size_of_set()
++            .or_else(|| self.0.size_of_set_from_container(&filter))
+             .map(|s| s.to_string())
+     }
+ 

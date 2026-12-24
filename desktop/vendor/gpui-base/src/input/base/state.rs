@@ -3521,6 +3521,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.update_scroll_offset_parts(x, y_f64, cx);
     }
 
+    /// Scroll as little as brings the byte `offset` into view. The caret stays where it is.
+    pub fn reveal_offset(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.scroll_to(self.text.clip_offset(offset, Bias::Left), None, cx);
+    }
+
     /// Scroll to make the given offset visible.
     ///
     /// If `direction` is Some, will keep edges at the same side.

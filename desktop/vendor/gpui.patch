@@ -1,5 +1,43 @@
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 2a48c82..05bd45e 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -1071,6 +1071,13 @@ impl VisualTestContext {
+         self.background_executor.run_until_parked();
+     }
+ 
++    /// Simulates a screen reader asking for an accessibility action, as the platform adapter hands it on.
++    pub fn simulate_accessibility_action(&mut self, request: accesskit::ActionRequest) {
++        self.test_window(self.window)
++            .simulate_accessibility_action(request);
++        self.background_executor.run_until_parked();
++    }
++
+     /// Draw an element to the window. Useful for simulating events or actions
+     pub fn draw<E>(
+         &mut self,
+diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
+index 23603da..31b1ca0 100644
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -108,6 +108,15 @@ impl TestWindow {
+         }
+     }
+ 
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn simulate_accessibility_action(&self, request: accesskit::ActionRequest) {
++        let callbacks = self.0.lock().a11y_callbacks.take();
++        if let Some(callbacks) = callbacks {
++            (callbacks.action)(request);
++            self.0.lock().a11y_callbacks = Some(callbacks);
++        }
++    }
++
+     pub(crate) fn new(
+         handle: AnyWindowHandle,
+         params: WindowParams,
 diff --git a/src/window/a11y/debug.rs b/src/window/a11y/debug.rs
-index e184c3f..88293da 100644
+index e184c3f..2039c56 100644
 --- a/src/window/a11y/debug.rs
 +++ b/src/window/a11y/debug.rs
 @@ -1,12 +1,13 @@
@@ -36,7 +74,7 @@ index e184c3f..88293da 100644
      /// Metadata about the most recently captured frame.
      last_frame: Option<CapturedFrame>,
      #[cfg(debug_assertions)]
-@@ -70,46 +74,72 @@ pub(crate) struct A11yDebug {
+@@ -70,46 +74,80 @@ pub(crate) struct A11yDebug {
  impl A11yDebug {
      pub(crate) fn capture(
          &mut self,
@@ -82,16 +120,24 @@ index e184c3f..88293da 100644
 +
 +    pub(super) fn last_active_descendant(&self) -> Option<NodeId> {
 +        self.last_active_descendant
++    }
++
++    #[cfg(debug_assertions)]
++    pub(super) fn last_info(&mut self, id: NodeId) -> Option<NodeDebugInfo> {
++        self.last_node_info.remove(&id)
++    }
++
++    /// Whether the last frame's tree has `child` right below `parent`.
++    pub(crate) fn last_has_child(&self, parent: NodeId, child: NodeId) -> bool {
++        let nodes = self.last_tree.iter().flat_map(|tree| &tree.nodes);
++        nodes
++            .filter(|(id, _)| *id == parent)
++            .any(|(_, node)| node.children().contains(&child))
      }
  
      #[cfg(debug_assertions)]
 -    pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
 -        self.last_node_info = node_info.clone();
-+    pub(super) fn last_info(&mut self, id: NodeId) -> Option<NodeDebugInfo> {
-+        self.last_node_info.remove(&id)
-+    }
-+
-+    #[cfg(debug_assertions)]
 +    pub(crate) fn capture_node_info(
 +        &mut self,
 +        node_info: &mut FxHashMap<NodeId, NodeDebugInfo>,
@@ -118,7 +164,7 @@ index e184c3f..88293da 100644
              let key = ephemeral
                  .get(id)
                  .cloned()
-@@ -139,6 +169,7 @@ impl A11yDebug {
+@@ -139,6 +177,7 @@ impl A11yDebug {
                  "frame_number": frame.frame_number,
                  "window_title": frame.window_title.as_ref().map(|title| title.to_string()),
                  "node_count": frame.node_count,
@@ -126,7 +172,7 @@ index e184c3f..88293da 100644
                  "tab_stop_count": frame.tab_stop_count,
                  "viewport_size": {
                      "width": frame.viewport_size.width.0,
-@@ -148,11 +179,7 @@ impl A11yDebug {
+@@ -148,11 +187,7 @@ impl A11yDebug {
              })
          });
  
@@ -139,8 +185,18 @@ index e184c3f..88293da 100644
  
          let value = serde_json::json!({
              "root": root,
+@@ -183,6 +218,9 @@ fn node_to_json(
+ 
+     let mut map = serde_json::Map::new();
+     map.insert("accesskit_id".into(), json!(id.0.to_string()));
++    if let Some(bounds) = node.bounds() {
++        map.insert("bounds".into(), json!([bounds.x0, bounds.y0, bounds.x1, bounds.y1]));
++    }
+ 
+     let children: Vec<String> = node
+         .children()
 diff --git a/src/window/a11y.rs b/src/window/a11y.rs
-index 882e661..2b8b146 100644
+index 882e661..78a8fd0 100644
 --- a/src/window/a11y.rs
 +++ b/src/window/a11y.rs
 @@ -111,7 +111,7 @@ use smallvec::SmallVec;
@@ -152,7 +208,19 @@ index 882e661..2b8b146 100644
  };
  
  /// The fixed AccessKit node ID used for the root of every window's a11y tree.
-@@ -147,10 +147,20 @@ pub(crate) struct A11y {
+@@ -121,6 +121,11 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
+ pub(crate) type A11yActionListener =
+     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+ 
++/// A listener for an accessibility action on any synthetic child of a node. It is
++/// given the child's id.
++pub(crate) type A11yChildActionListener =
++    Box<dyn FnMut(NodeId, Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
++
+ /// Per-window accessibility state.
+ ///
+ /// Manages the AccessKit tree that is built each frame and the mappings
+@@ -147,10 +152,21 @@ pub(crate) struct A11y {
      /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
      /// determine whether we should actually send the finished [`TreeUpdate`].
      active_this_frame: bool,
@@ -166,14 +234,15 @@ index 882e661..2b8b146 100644
      pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
      pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
      pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
-+    /// The same three of the last frame, for the views that are not drawn again.
++    /// The same three of the last frame, and [`A11yNodeBuilder::child_action_listeners`], for the views that are not drawn again.
 +    last_focus_ids: FxHashMap<NodeId, FocusId>,
 +    last_node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
 +    last_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
++    last_child_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yChildActionListener)>>,
      /// The window's title, used to label the root node so assistive
      /// technology can tell windows apart.
      window_title: Option<SharedString>,
-@@ -168,6 +178,7 @@ pub(crate) struct A11y {
+@@ -168,6 +184,7 @@ pub(crate) struct A11y {
  impl A11y {
      pub(crate) fn new(
          active_flag: Arc<AtomicBool>,
@@ -181,7 +250,7 @@ index 882e661..2b8b146 100644
          force_disabled: bool,
          window_title: Option<SharedString>,
      ) -> Self {
-@@ -175,10 +186,16 @@ impl A11y {
+@@ -175,10 +192,17 @@ impl A11y {
              force_disabled,
              active_flag,
              active_this_frame: false,
@@ -195,10 +264,11 @@ index 882e661..2b8b146 100644
 +            last_focus_ids: FxHashMap::default(),
 +            last_node_bounds: FxHashMap::default(),
 +            last_action_listeners: FxHashMap::default(),
++            last_child_action_listeners: FxHashMap::default(),
              window_title,
              last_focus_without_node: None,
              debug: debug::A11yDebug::default(),
-@@ -275,27 +292,111 @@ impl A11y {
+@@ -275,27 +299,122 @@ impl A11y {
  
      /// Clear per-frame state and push the root node to start a new frame.
      pub(crate) fn begin_frame(&mut self) {
@@ -208,6 +278,7 @@ index 882e661..2b8b146 100644
 +        self.last_focus_ids = std::mem::take(&mut self.focus_ids);
 +        self.last_node_bounds = std::mem::take(&mut self.node_bounds);
 +        self.last_action_listeners = std::mem::take(&mut self.action_listeners);
++        self.last_child_action_listeners = std::mem::take(&mut self.nodes.child_action_listeners);
          self.nodes.begin_frame(self.window_title.as_ref());
      }
  
@@ -244,6 +315,9 @@ index 882e661..2b8b146 100644
 +            }
 +            if let Some(listeners) = self.last_action_listeners.remove(&id) {
 +                self.action_listeners.insert(id, listeners);
++            }
++            if let Some(listeners) = self.last_child_action_listeners.remove(&id) {
++                self.nodes.child_action_listeners.insert(id, listeners);
 +            }
 +            #[cfg(debug_assertions)]
 +            if let Some(info) = self.debug.last_info(id) {
@@ -315,10 +389,17 @@ index 882e661..2b8b146 100644
 +        }
 +    }
 +
++    /// The node that listens for actions on its synthetic children and has this one
++    /// among them.
++    pub(crate) fn listening_parent(&self, child: NodeId) -> Option<NodeId> {
++        let mut parents = self.nodes.child_action_listeners.keys().copied();
++        parents.find(|parent| self.debug.last_has_child(*parent, child))
++    }
++
      pub(crate) fn debug_tree_json(&self) -> Option<String> {
          self.debug.to_json()
      }
-@@ -346,6 +447,14 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -346,6 +465,14 @@ impl<'a> A11ySubtreeBuilder<'a> {
      /// Returns `false` if a node with this id is already present in the tree,
      /// in which case the node is discarded.
      pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
@@ -333,7 +414,38 @@ index 882e661..2b8b146 100644
          let pushed = self.nodes.push_leaf(id, node);
          #[cfg(debug_assertions)]
          if pushed {
-@@ -370,12 +479,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -362,6 +489,30 @@ impl<'a> A11ySubtreeBuilder<'a> {
+         pushed
+     }
+ 
++    /// Register a handler for an accessibility action on any synthetic child of
++    /// this element. It is given the id of the child the action is for, and is
++    /// registered once however many children there are.
++    pub fn on_child_action(
++        &mut self,
++        action: Action,
++        listener: impl FnMut(NodeId, Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
++    ) {
++        self.nodes
++            .child_action_listeners
++            .entry(self.parent_id)
++            .or_default()
++            .push((action, Box::new(listener)));
++    }
++
++    /// While the parent node has the keyboard, report this synthetic child of it as
++    /// what is focused, as `aria-activedescendant` does. No other node of the frame
++    /// may claim it too.
++    pub fn set_active_child(&mut self, id: NodeId) {
++        if self.nodes.node_is_focused(self.parent_id) && self.nodes.has_node(id) {
++            self.nodes.set_active_descendant(id);
++        }
++    }
++
+     /// A mutable reference to the parent node.
+     pub fn parent_node(&mut self) -> &mut accesskit::Node {
+         self.nodes
+@@ -370,12 +521,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
      }
  }
  
@@ -353,7 +465,24 @@ index 882e661..2b8b146 100644
      seen_ids: FxHashSet<NodeId>,
      /// The node that GPUI considers focused. Note that this may be different to
      /// what is reported to accesskit - see [`Self::active_descendant`]
-@@ -441,12 +554,25 @@ impl A11yNodeBuilder {
+@@ -385,6 +540,8 @@ pub(crate) struct A11yNodeBuilder {
+     /// pattern, which allows a focused container to act as if a descendant is
+     /// focused.
+     active_descendant: Option<NodeId>,
++    /// By the node whose synthetic children they are for.
++    pub(crate) child_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yChildActionListener)>>,
+     #[cfg(debug_assertions)]
+     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
+ }
+@@ -398,6 +555,7 @@ impl A11yNodeBuilder {
+             seen_ids: FxHashSet::default(),
+             focus: None,
+             active_descendant: None,
++            child_action_listeners: FxHashMap::default(),
+             #[cfg(debug_assertions)]
+             node_info: FxHashMap::default(),
+         }
+@@ -441,12 +599,25 @@ impl A11yNodeBuilder {
          true
      }
  
@@ -380,7 +509,7 @@ index 882e661..2b8b146 100644
          if !self.can_push(id) {
              return false;
          }
-@@ -468,7 +594,7 @@ impl A11yNodeBuilder {
+@@ -468,7 +639,7 @@ impl A11yNodeBuilder {
          debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
  
          if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
@@ -389,7 +518,7 @@ index 882e661..2b8b146 100644
          }
      }
  
-@@ -543,7 +669,7 @@ impl A11yNodeBuilder {
+@@ -543,7 +714,7 @@ impl A11yNodeBuilder {
          self.focus = Some(id);
      }
  
@@ -398,7 +527,7 @@ index 882e661..2b8b146 100644
          // Stack should contain only the root node
          debug_assert_eq!(self.ids_stack.len(), 1);
          debug_assert_eq!(self.ids_stack[0], ROOT_NODE_ID);
-@@ -559,7 +685,7 @@ impl A11yNodeBuilder {
+@@ -559,7 +730,7 @@ impl A11yNodeBuilder {
          // Pop remaining nodes (should just be the root).
          while !self.ids_stack.is_empty() {
              if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
@@ -407,7 +536,7 @@ index 882e661..2b8b146 100644
              }
          }
  
-@@ -578,43 +704,34 @@ impl A11yNodeBuilder {
+@@ -578,43 +749,34 @@ impl A11yNodeBuilder {
          };
  
          let nodes = std::mem::take(&mut self.all_nodes);
@@ -461,7 +590,7 @@ index 882e661..2b8b146 100644
                      .count();
                  log::error!(
                      "a11y: Node {:?} references {} children not present in the tree. \
-@@ -625,13 +742,13 @@ impl A11yNodeBuilder {
+@@ -625,13 +787,13 @@ impl A11yNodeBuilder {
                  let valid: Vec<NodeId> = children
                      .iter()
                      .copied()
@@ -478,7 +607,7 @@ index 882e661..2b8b146 100644
      }
  }
  
-@@ -655,7 +772,13 @@ mod tests {
+@@ -655,7 +817,13 @@ mod tests {
      }
  
      fn new_a11y() -> A11y {
@@ -493,7 +622,7 @@ index 882e661..2b8b146 100644
          a11y.begin_frame();
          a11y
      }
-@@ -664,7 +787,12 @@ mod tests {
+@@ -664,7 +832,12 @@ mod tests {
      fn accessibility_enabled_is_independent_of_activation() {
          for force_disabled in [false, true] {
              for active in [false, true] {
@@ -507,7 +636,7 @@ index 882e661..2b8b146 100644
                  a11y.sync_active_flag();
  
                  assert_eq!(a11y.is_enabled(), !force_disabled);
-@@ -901,7 +1029,7 @@ mod tests {
+@@ -901,7 +1074,7 @@ mod tests {
          a11y.nodes.pop(); // c
          a11y.nodes.pop(); // b
  
@@ -517,7 +646,7 @@ index 882e661..2b8b146 100644
      }
  }
 diff --git a/src/window.rs b/src/window.rs
-index 1e993e6..018ff0c 100644
+index 1e993e6..211bd3f 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -1084,6 +1084,7 @@ pub(crate) struct PrepaintStateIndex {
@@ -592,3 +721,30 @@ index 1e993e6..018ff0c 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
+@@ -8086,6 +8091,26 @@ impl Window {
+             }
+         }
+ 
++        // A synthetic child has no element: the one that gave it to the tree listens.
++        if let Some(parent) = self.a11y.listening_parent(request.target_node)
++            && let Some(mut listeners) = self.a11y.nodes.child_action_listeners.remove(&parent)
++        {
++            let mut matched = false;
++            for (action, listener) in &mut listeners {
++                if *action == request.action {
++                    listener(request.target_node, request.data.as_ref(), self, cx);
++                    matched = true;
++                }
++            }
++            self.a11y
++                .nodes
++                .child_action_listeners
++                .insert(parent, listeners);
++            if matched {
++                return;
++            }
++        }
++
+         // Fall back to built-in action handling.
+         match request.action {
+             accesskit::Action::Click => {

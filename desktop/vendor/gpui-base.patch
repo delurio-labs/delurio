@@ -12,7 +12,7 @@ index 4b381f6..ba98a4d 100644
          }
          let range = self.selected_range();
 diff --git a/src/input/base/state.rs b/src/input/base/state.rs
-index b2f4a58..2c986ba 100644
+index b2f4a58..a227b70 100644
 --- a/src/input/base/state.rs
 +++ b/src/input/base/state.rs
 @@ -739,6 +739,11 @@ impl InputAccessibility {
@@ -27,7 +27,19 @@ index b2f4a58..2c986ba 100644
  }
  
  /// Read-only styling data exposed to presentation facades.
-@@ -6177,7 +6182,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+@@ -3516,6 +3521,11 @@ impl<M: InputModeKind> InputBaseState<M> {
+         self.update_scroll_offset_parts(x, y_f64, cx);
+     }
+ 
++    /// Scroll as little as brings the byte `offset` into view. The caret stays where it is.
++    pub fn reveal_offset(&mut self, offset: usize, cx: &mut Context<Self>) {
++        self.scroll_to(self.text.clip_offset(offset, Bias::Left), None, cx);
++    }
++
+     /// Scroll to make the given offset visible.
+     ///
+     /// If `direction` is Some, will keep edges at the same side.
+@@ -6177,7 +6187,7 @@ impl<M: InputModeKind> InputBaseState<M> {
              .as_ref()
              .is_some_and(|accessibility| {
                  expose_full_text

@@ -8091,6 +8091,26 @@ impl Window {
             }
         }
 
+        // A synthetic child has no element: the one that gave it to the tree listens.
+        if let Some(parent) = self.a11y.listening_parent(request.target_node)
+            && let Some(mut listeners) = self.a11y.nodes.child_action_listeners.remove(&parent)
+        {
+            let mut matched = false;
+            for (action, listener) in &mut listeners {
+                if *action == request.action {
+                    listener(request.target_node, request.data.as_ref(), self, cx);
+                    matched = true;
+                }
+            }
+            self.a11y
+                .nodes
+                .child_action_listeners
+                .insert(parent, listeners);
+            if matched {
+                return;
+            }
+        }
+
         // Fall back to built-in action handling.
         match request.action {
             accesskit::Action::Click => {

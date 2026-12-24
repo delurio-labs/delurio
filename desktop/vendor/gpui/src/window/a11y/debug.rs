@@ -120,6 +120,14 @@ impl A11yDebug {
         self.last_node_info.remove(&id)
     }
 
+    /// Whether the last frame's tree has `child` right below `parent`.
+    pub(crate) fn last_has_child(&self, parent: NodeId, child: NodeId) -> bool {
+        let nodes = self.last_tree.iter().flat_map(|tree| &tree.nodes);
+        nodes
+            .filter(|(id, _)| *id == parent)
+            .any(|(_, node)| node.children().contains(&child))
+    }
+
     #[cfg(debug_assertions)]
     pub(crate) fn capture_node_info(
         &mut self,
@@ -210,6 +218,9 @@ fn node_to_json(
 
     let mut map = serde_json::Map::new();
     map.insert("accesskit_id".into(), json!(id.0.to_string()));
+    if let Some(bounds) = node.bounds() {
+        map.insert("bounds".into(), json!([bounds.x0, bounds.y0, bounds.x1, bounds.y1]));
+    }
 
     let children: Vec<String> = node
         .children()

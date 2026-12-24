@@ -121,6 +121,11 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
 pub(crate) type A11yActionListener =
     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
 
+/// A listener for an accessibility action on any synthetic child of a node. It is
+/// given the child's id.
+pub(crate) type A11yChildActionListener =
+    Box<dyn FnMut(NodeId, Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+
 /// Per-window accessibility state.
 ///
 /// Manages the AccessKit tree that is built each frame and the mappings
@@ -157,10 +162,11 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
-    /// The same three of the last frame, for the views that are not drawn again.
+    /// The same three of the last frame, and [`A11yNodeBuilder::child_action_listeners`], for the views that are not drawn again.
     last_focus_ids: FxHashMap<NodeId, FocusId>,
     last_node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     last_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    last_child_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yChildActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -196,6 +202,7 @@ impl A11y {
             last_focus_ids: FxHashMap::default(),
             last_node_bounds: FxHashMap::default(),
             last_action_listeners: FxHashMap::default(),
+            last_child_action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
@@ -295,6 +302,7 @@ impl A11y {
         self.last_focus_ids = std::mem::take(&mut self.focus_ids);
         self.last_node_bounds = std::mem::take(&mut self.node_bounds);
         self.last_action_listeners = std::mem::take(&mut self.action_listeners);
+        self.last_child_action_listeners = std::mem::take(&mut self.nodes.child_action_listeners);
         self.nodes.begin_frame(self.window_title.as_ref());
     }
 
@@ -328,6 +336,9 @@ impl A11y {
             }
             if let Some(listeners) = self.last_action_listeners.remove(&id) {
                 self.action_listeners.insert(id, listeners);
+            }
+            if let Some(listeners) = self.last_child_action_listeners.remove(&id) {
+                self.nodes.child_action_listeners.insert(id, listeners);
             }
             #[cfg(debug_assertions)]
             if let Some(info) = self.debug.last_info(id) {
@@ -395,6 +406,13 @@ impl A11y {
             tree_id: accesskit::TreeId::ROOT,
             focus: tree.focus,
         }
+    }
+
+    /// The node that listens for actions on its synthetic children and has this one
+    /// among them.
+    pub(crate) fn listening_parent(&self, child: NodeId) -> Option<NodeId> {
+        let mut parents = self.nodes.child_action_listeners.keys().copied();
+        parents.find(|parent| self.debug.last_has_child(*parent, child))
     }
 
     pub(crate) fn debug_tree_json(&self) -> Option<String> {
@@ -471,6 +489,30 @@ impl<'a> A11ySubtreeBuilder<'a> {
         pushed
     }
 
+    /// Register a handler for an accessibility action on any synthetic child of
+    /// this element. It is given the id of the child the action is for, and is
+    /// registered once however many children there are.
+    pub fn on_child_action(
+        &mut self,
+        action: Action,
+        listener: impl FnMut(NodeId, Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
+    ) {
+        self.nodes
+            .child_action_listeners
+            .entry(self.parent_id)
+            .or_default()
+            .push((action, Box::new(listener)));
+    }
+
+    /// While the parent node has the keyboard, report this synthetic child of it as
+    /// what is focused, as `aria-activedescendant` does. No other node of the frame
+    /// may claim it too.
+    pub fn set_active_child(&mut self, id: NodeId) {
+        if self.nodes.node_is_focused(self.parent_id) && self.nodes.has_node(id) {
+            self.nodes.set_active_descendant(id);
+        }
+    }
+
     /// A mutable reference to the parent node.
     pub fn parent_node(&mut self) -> &mut accesskit::Node {
         self.nodes
@@ -498,6 +540,8 @@ pub(crate) struct A11yNodeBuilder {
     /// pattern, which allows a focused container to act as if a descendant is
     /// focused.
     active_descendant: Option<NodeId>,
+    /// By the node whose synthetic children they are for.
+    pub(crate) child_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yChildActionListener)>>,
     #[cfg(debug_assertions)]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
@@ -511,6 +555,7 @@ impl A11yNodeBuilder {
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
+            child_action_listeners: FxHashMap::default(),
             #[cfg(debug_assertions)]
             node_info: FxHashMap::default(),
         }
