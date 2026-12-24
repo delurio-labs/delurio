@@ -7,6 +7,7 @@
 use super::{FullTree, ROOT_NODE_ID};
 use accesskit::{Action, NodeId};
 use gpui_util::collections::FxHashMap;
+use std::sync::Arc;
 
 use crate::{Pixels, SharedString, Size};
 
@@ -96,6 +97,27 @@ impl A11yDebug {
             scale_factor: frame.scale_factor,
         });
         self.last_tree = Some(tree);
+    }
+
+    /// These nodes of the last frame's tree, in the order they were pushed.
+    pub(super) fn last_nodes(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> Option<Vec<(NodeId, Arc<accesskit::Node>)>> {
+        Some(self.last_tree.as_ref()?.nodes.get(range)?.to_vec())
+    }
+
+    pub(super) fn last_focus(&self) -> Option<NodeId> {
+        self.last_gpui_focus
+    }
+
+    pub(super) fn last_active_descendant(&self) -> Option<NodeId> {
+        self.last_active_descendant
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn last_info(&mut self, id: NodeId) -> Option<NodeDebugInfo> {
+        self.last_node_info.remove(&id)
     }
 
     #[cfg(debug_assertions)]
