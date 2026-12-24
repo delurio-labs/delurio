@@ -1,7 +1,13 @@
 //! What is found in the folder's graphs, shown where it is: F(desktop.local.edit)
 //! `findings-in-three-tiers-with-their-age`.
 
-use delurio_core::check::VERSION;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use delurio_core::check::{CheckResult, VERSION};
 use gpui_kit::TestAppContext;
 
 use crate::support::{Desk, main_key};
@@ -162,15 +168,16 @@ async fn a_file_that_changed_on_disk_is_judged_as_it_is_there(cx: &mut TestAppCo
     assert!(marks.iter().any(|(on, _)| on.contains("flaw")), "{marks:#?}");
 }
 
-/// The screens of that flow.
+/// Its screens, which name a state it does not have after characters of one, two, three and four bytes.
 const UI: &str = "\
 schema: delurio-graph/0
 kind: ui
 id: shop.pay.ui
 flow: shop.pay
+catalog: catalog/tr.json
 nodes:
   # 😀 ğşıİ 日本語
-  heading: { type: text, text: Öde, in: [asking] }
+  title: { type: heading, name: { literal: \"ğşıİ 日本語 😀\" }, in: [yok, asking] }
 ";
 
 /// What is selected in the file in front, and the file.
@@ -214,7 +221,7 @@ async fn f12_opens_the_file_a_name_is_given_in(cx: &mut TestAppContext) {
     let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, PAY), ("pay/ui.yaml", UI)], cx).await;
     desk.open_path("pay/ui.yaml").await;
     // on `asking` of the last line, after a comment whose characters are of every length
-    desk.press("down down down down down down end left left left");
+    desk.press("down down down down down down down end left left left");
     desk.press("f12");
     let there = desk.when(selected, |(file, words)| file == FLOW && !words.is_empty());
     assert_eq!(there.1, "asking");
@@ -268,4 +275,142 @@ async fn a_name_says_what_it_is(cx: &mut TestAppContext) {
     desk.when(Desk::tree, |tree| tree.contains("Status \"Nothing is known of this place.\""));
     desk.press("f12");
     desk.when(Desk::tree, |tree| tree.contains("Status \"This is given nowhere in the folder.\""));
+}
+
+/// What a finding is, however it is told: its line and its UTF-16 column from 0, its rule and its message.
+type Is = (usize, usize, String);
+
+/// What is marked in the file in front once it is as `whole`, with none of it older than the text.
+#[track_caller]
+fn same(desk: &mut Desk, tier: &str, whole: &[Is]) {
+    // what one key already finds keeps its tier, so only a finding of a check says that the check has run
+    let checked = |marks: &[Is]| marks.iter().any(|(.., words)| words.starts_with(tier));
+    let by_a_key = |marks: &[Is]| marks.iter().all(|(.., words)| words.starts_with("T0: "));
+    let marks = desk.when(marks_by_place, |marks| !marks.is_empty() && (checked(marks) || by_a_key(marks)));
+    let mut found: Vec<Is> = marks
+        .into_iter()
+        .map(|(line, column, words)| (line, column, words.split_once(": ").expect("its tier is first").1.to_owned()))
+        .collect();
+    found.sort();
+    assert_eq!(found, whole);
+}
+
+fn marks_by_place(desk: &mut Desk) -> Vec<Is> {
+    let text = desk.text();
+    let marks = desk.marked();
+    let place = |at: usize| {
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        (text[..at].matches('\n').count(), line.encode_utf16().count())
+    };
+    marks.into_iter().map(|(bytes, words)| (place(bytes.start).0, place(bytes.start).1, words)).collect()
+}
+
+/// What the whole check finds in a file, run here on the disk with no server, no child and no window.
+fn check(found: &[CheckResult], file: &Path) -> Vec<Is> {
+    // the check names a file from the folder it runs in
+    let real = |path: &Path| path.canonicalize().expect("a file that is there");
+    let of_file = found.iter().filter(|found| real(Path::new(&found.file)) == real(file));
+    let is = |found: &CheckResult| (found.line - 1, found.column - 1, format!("{} ({})", found.message, found.rule));
+    let mut found: Vec<Is> = of_file.map(is).collect();
+    found.sort();
+    found
+}
+
+/// An order whose names are no names of a graph, and stand among characters of every length.
+const ORDER: &str = "\
+schema: delurio-graph/0
+kind: flow
+id: shop.order
+title: Sipariş 日本語
+initial: başla
+states:
+  başla: { title: \"ğşıİ 日本語 😀\", onn: {}, on: { GİT: { target: bitti } } }
+  yalnız: { title: \"😀 İ\", on: { GERİ: { target: başla } } } # 注文 😀 ş
+  bitti: { type: final, title: Bitti }
+";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn a_file_shows_what_the_whole_check_finds_in_it(cx: &mut TestAppContext) {
+    // a unit that cannot be loaded is checked no further, so the screens have a flow of their own
+    let screens = PAY.replace("shop.pay", "shop.till");
+    let ui = UI.replace("shop.pay", "shop.till");
+    let files = [
+        ("delurio.yaml", &*pinned()),
+        ("kasa/flow.yaml", &*screens),
+        ("kasa/catalog/tr.json", "{}\n"),
+        (FLOW, PAY),
+        ("kasa/ui.yaml", &*ui),
+        ("sipariş/flow.yaml", ORDER),
+    ];
+    let mut desk = Desk::judged(&files, cx).await;
+    let root = desk.path("");
+    let root = root.to_str().expect("a path in Unicode").trim_end_matches('/').to_owned();
+    let whole = delurio_core::check::check_folders(std::slice::from_ref(&root), Some(&root)).results;
+    for (file, _) in &files[3..] {
+        let whole = check(&whole, &desk.path(file));
+        assert!(!whole.is_empty(), "{file} proves nothing");
+        desk.open_path(file).await;
+        // the edit changes no finding
+        desk.press("down up end space");
+        same(&mut desk, "T1: ", &whole);
+        desk.press(&main_key("s"));
+        same(&mut desk, "T2: ", &whole);
+    }
+}
+
+#[gpui_kit::test]
+#[ignore = "takes minutes, and needs delurio and a folder of graphs pinned to this version; run: \
+            DELURIO=<binary> GRAPHS=<folder> cargo test -p delurio-desktop --test it own_graphs -- --ignored"]
+async fn own_graphs_show_what_delurio_check_finds(cx: &mut TestAppContext) {
+    let asked = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not said"));
+    let (delurio, graphs) = (asked("DELURIO"), asked("GRAPHS"));
+    let check = std::process::Command::new(&delurio).args(["check", "--format", "sarif"]).current_dir(&graphs).output();
+    let sarif = String::from_utf8(check.expect("the check runs").stdout).expect("its findings are Unicode");
+    let found = delurio_check::sarif::read(&sarif, &graphs).expect("its findings are read");
+    let mut whole: BTreeMap<String, Vec<Is>> = BTreeMap::new();
+    for one in found.results {
+        let file = Path::new(&one.file).strip_prefix(&graphs).expect("a file of the folder").to_str().expect("Unicode");
+        let is = (one.line - 1, one.column - 1, format!("{} ({})", one.message, one.rule));
+        whole.entry(file.to_owned()).or_default().push(is);
+    }
+    let mut desk = Desk::judged_in(&delurio, Path::new(&graphs), cx).await;
+    let count: usize = whole.values().map(Vec::len).sum();
+    println!("{count} findings in {} files", whole.len());
+
+    let now = |desk: &mut Desk| {
+        let mut marks = marks_by_place(desk);
+        for (.., words) in &mut marks {
+            *words = words.split_once(": ").expect("its tier is first").1.to_owned();
+        }
+        marks.sort();
+        marks
+    };
+    let is_new = |marks: &[Is], tier: &str| marks.iter().any(|(.., words)| words.starts_with(tier));
+    let (mut unlike, mut aged) = (Vec::new(), Vec::new());
+    for (nth, (file, whole)) in whole.iter_mut().enumerate() {
+        whole.sort();
+        desk.open_path(file).await;
+        if nth == 0 {
+            // the folder's check, once: it finds what is in every file
+            desk.press("ctrl-end space");
+            desk.press(&main_key("s"));
+            desk.when_within(Duration::from_mins(5), marks_by_place, |marks| is_new(marks, "T2: "));
+        }
+        let saved = now(&mut desk);
+        desk.press("ctrl-end space");
+        // a unit whose check takes more than two seconds is checked at a save alone, and what it has says its age
+        let edited = Instant::now();
+        let marks = desk.when(marks_by_place, |marks| is_new(marks, "T1: ") || edited.elapsed().as_secs() > 10);
+        if !is_new(&marks, "T1: ") {
+            assert!(marks.iter().all(|(.., words)| words.contains(" old")), "{file}: {marks:#?}");
+            aged.push(file);
+        }
+        let paused = now(&mut desk);
+        if saved != *whole || paused != *whole {
+            unlike.push((file, saved, paused, whole));
+        }
+    }
+    println!("{} files differ; checked at a save alone: {aged:?}", unlike.len());
+    assert!(unlike.is_empty(), "{unlike:#?}");
 }
