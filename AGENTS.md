@@ -16,7 +16,7 @@ format; [README.md](README.md) is what the commands do.
   process: a unit's (T1) and the folder's (T2), given the editor's buffers that check reads, held to its memory
   (RLIMIT_DATA, `oom_score_adj`) and coalesced. The child is the binary's hidden `delurio __check`.
 - `desktop/`: the desktop editor, a Cargo workspace of its own (below): `app` draws the window and its views, `source`
-  opens a folder of graphs. Its workflow is `.github/workflows/desktop.yml`.
+  opens a folder of graphs, reads, saves and watches its files. Its workflow is `.github/workflows/desktop.yml`.
 - `editors/vscode`: a dev extension that starts the pinned `delurio lsp` in VS Code (its README.md); never published.
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.

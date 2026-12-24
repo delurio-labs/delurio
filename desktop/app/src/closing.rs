@@ -1,7 +1,6 @@
 //! Closing a file, a window or the app: with edits not saved, a dialog asks first whether to save them, drop them or
 //! go back, and going back changes nothing.
 
-use delurio_desktop_source::write;
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Div, Entity, FocusHandle, InteractiveElement as _, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
@@ -15,7 +14,12 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 
-use crate::{folders, panels::FilePanel, window::MainView};
+use crate::{
+    folders,
+    panels::FilePanel,
+    saving::{self, OpenFile},
+    window::MainView,
+};
 
 /// What closes.
 #[derive(Clone)]
@@ -83,7 +87,7 @@ pub(crate) fn quit(cx: &mut App) {
     });
 }
 
-fn unsaved(closing: &Closing, view: &Entity<MainView>, cx: &App) -> Vec<(Entity<MainView>, Entity<FilePanel>)> {
+fn unsaved(closing: &Closing, view: &Entity<MainView>, cx: &App) -> Vec<OpenFile> {
     let of = |view: &Entity<MainView>| {
         let files = view.read(cx).files().iter().filter(|file| file.read(cx).is_edited(cx));
         files.map(|file| (view.clone(), file.clone())).collect::<Vec<_>>()
@@ -227,53 +231,18 @@ fn save(question: &Entity<Question>, window: &mut Window, cx: &mut App) {
     });
     window.refresh();
 
-    let texts: Vec<_> = files
-        .iter()
-        .map(|(view, file)| {
-            let file = file.read(cx);
-            (view.read(cx).path_of(file.path()), file.text(cx))
-        })
-        .collect();
-    let written = cx.background_spawn(async move {
-        let write = |(path, text): (Option<std::path::PathBuf>, SharedString)| {
-            let outcome = match path {
-                Some(path) => write(&path, &text).map_err(|error| error.to_string()),
-                None => Err("no folder is open".to_owned()),
-            };
-            (text, outcome)
-        };
-        texts.into_iter().map(write).collect::<Vec<_>>()
-    });
-
+    let written = saving::save(files, cx);
     let question = question.clone();
     window
         .spawn(cx, async move |cx| {
-            let written = written.await;
+            let failed = written.await;
             // the window outlives its question; were it gone, so would be what to close
-            let _ = cx.update(|window, cx| saved(&question, &files, written, window, cx));
+            let _ = cx.update(|window, cx| saved(&question, failed, window, cx));
         })
         .detach();
 }
 
-fn saved(
-    question: &Entity<Question>,
-    files: &[(Entity<MainView>, Entity<FilePanel>)],
-    written: Vec<(SharedString, Result<(), String>)>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let mut failed = None;
-    for ((view, file), (text, outcome)) in files.iter().zip(written) {
-        match outcome {
-            Ok(()) => file.update(cx, |file, cx| file.set_saved(&text, cx)),
-            Err(why) => {
-                let path = file.read(cx).path().clone();
-                view.update(cx, |view, cx| view.say_not_saved(&path, &why, cx));
-                failed.get_or_insert_with(|| view.clone());
-            }
-        }
-    }
-
+fn saved(question: &Entity<Question>, failed: Option<Entity<MainView>>, window: &mut Window, cx: &mut App) {
     let Question { view, closing, .. } = question.read(cx);
     let (view, closing) = (view.clone(), closing.clone());
     if let Some(failed) = failed {
@@ -287,7 +256,7 @@ fn saved(
         window.close_dialog(cx);
         finish(&closing, &view, window, cx);
     } else {
-        // another window was edited meanwhile
+        // edited meanwhile, here or in another window
         ask_again(question, window, cx);
     }
 }

@@ -35,6 +35,7 @@ fn run() -> anyhow::Result<()> {
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         delurio_desktop::init(cx);
+        folders::watch(cx);
         let opened = folders::open(folder, cx);
         cx.spawn(async move |cx| match opened.await {
             Ok(_) => cx.update(|cx| folders::serve(requests, cx)),

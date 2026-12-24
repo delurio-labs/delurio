@@ -1,12 +1,8 @@
 //! The editor's window: the menu bar, the docks with the side panels, and the open files between them.
 
-use std::{
-    cell::Cell,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{cell::Cell, collections::BTreeSet, io, path::PathBuf, rc::Rc};
 
-use delurio_desktop_source::Place;
+use delurio_desktop_source::{File, Place, ReadOnly, Watch};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
@@ -25,12 +21,13 @@ use crate::{
     closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems, GoToReferences,
-        HidePanel, NextFile, NextPart, PreviousFile, PreviousPart,
+        HidePanel, NextFile, NextPart, PreviousFile, PreviousPart, Save,
     },
+    disk,
     docks::Docks,
     menu_bar::MenuBar,
-    panels::{Edited, FilePanel, Side, SidePanel},
-    theme,
+    panels::{Did, FilePanel, News, Side, SidePanel},
+    saving, theme,
 };
 
 /// The app's name. A window with no folder has it for its title, and a screen reader calls its content so.
@@ -58,7 +55,7 @@ impl Way {
 
 /// The window's content.
 pub struct MainView {
-    folder: Option<PathBuf>,
+    folder: Option<Place>,
     /// The folder's name, or else the app's.
     name: SharedString,
     /// Where the keyboard is when no part of the window has it, so that its keys still work.
@@ -75,7 +72,18 @@ pub struct MainView {
     editing: bool,
     /// Why a file was not saved, until the next edit.
     not_saved: Option<SharedString>,
+    /// What the window last said of a file, until the next edit.
+    said: Option<SharedString>,
+    window: AnyWindowHandle,
+    /// Says when the folder changes on disk, once [`disk::watch`] asked it to.
+    watch: Option<Watch>,
+    /// The folders outside this one that a link leads to, which are watched apart.
+    watched: BTreeSet<PathBuf>,
+    /// Whether the open files are being read again, and whether to do so once more after that.
+    looking: bool,
+    look_again: bool,
     _system_theme: Subscription,
+    _activated: Subscription,
 }
 
 /// A part of the window that takes the keyboard.
@@ -111,7 +119,7 @@ impl MainView {
         sides[0].read(cx).content().focus(window, cx);
 
         Self {
-            folder: folder.map(|folder| folder.path().to_owned()),
+            folder: folder.cloned(),
             name: name(folder),
             keyboard: cx.focus_handle(),
             menu_bar: cx.new(MenuBar::new),
@@ -122,15 +130,50 @@ impl MainView {
             no_file,
             editing: false,
             not_saved: None,
+            said: None,
+            window: window.window_handle(),
+            watch: None,
+            watched: BTreeSet::new(),
+            looking: false,
+            look_again: false,
             _system_theme: cx.observe_window_appearance(window, |_, window, cx| theme::follow_system(window, cx)),
+            // a file system may tell nothing (a network's), and the person comes back from where they changed it
+            _activated: cx.observe_window_activation(window, |view, window, cx| {
+                if window.is_window_active() {
+                    view.look_at_disk(cx);
+                }
+            }),
         }
+    }
+
+    /// Reads a file of the folder and opens it. `path` is its path from the folder, `/` between its parts.
+    ///
+    /// # Errors
+    ///
+    /// The task ends with the system's error when the file cannot be read, and with
+    /// [`NotFound`](io::ErrorKind::NotFound) when no folder is open.
+    pub fn open_path(
+        &mut self,
+        path: impl Into<SharedString>,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Task<io::Result<()>> {
+        let path = path.into();
+        let Some(folder) = self.folder.clone() else { return Task::ready(Err(io::ErrorKind::NotFound.into())) };
+        cx.spawn_in(window, async move |view, cx| {
+            let name = path.clone();
+            let file = cx.background_spawn(async move { folder.read(&name) }).await?;
+            // a window closed meanwhile has no use for it
+            let _ = view.update_in(cx, |view, window, cx| view.open_file(path, file, window, cx));
+            Ok(())
+        })
     }
 
     /// Opens a file in a tab after the others, or shows its tab when it is open already.
     pub fn open_file(
         &mut self,
         path: impl Into<SharedString>,
-        text: impl Into<SharedString>,
+        file: impl Into<File>,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
@@ -138,10 +181,21 @@ impl MainView {
         if let Some(open) = self.files.iter().find(|file| *file.read(cx).path() == path).cloned() {
             return self.show_file(&open, window, cx);
         }
-        let file = cx.new(|cx| FilePanel::new(path, text.into(), window, cx));
-        cx.subscribe_in(&file, window, |view, _, _: &Edited, window, cx| {
-            view.not_saved = None;
-            view.mark_edited(window, cx);
+        let file = file.into();
+        let is_outside = file.read_only() == Some(ReadOnly::Outside);
+        let file = cx.new(|cx| FilePanel::new(path, file, window, cx));
+        cx.subscribe_in(&file, window, |view, file, did: &Did, window, cx| match did {
+            Did::Edited => {
+                view.not_saved = None;
+                view.said = None;
+                view.mark_edited(window, cx);
+                let file = file.read(cx);
+                if file.is_in_question() && !file.is_edited(cx) {
+                    // the edits it asked about are undone: the file on disk is the one to show
+                    view.look_at_disk(cx);
+                }
+            }
+            Did::Refused => view.say("This file is read-only. Nothing was changed.", cx),
         })
         .detach();
         cx.observe_in(&file, window, |view, _, window, cx| view.mark_edited(window, cx)).detach();
@@ -149,6 +203,9 @@ impl MainView {
         self.no_file.set(false);
         self.docks.update(cx, |docks, cx| docks.add_panel(file.clone(), DockPlacement::Center, None, window, cx));
         self.show_file(&file, window, cx);
+        if is_outside {
+            self.watch_outside(cx);
+        }
     }
 
     /// Shows an open file, and moves the keyboard to its text.
@@ -203,9 +260,135 @@ impl MainView {
         cx.notify();
     }
 
-    /// Where a file of the folder is on disk.
-    pub(crate) fn path_of(&self, file: &str) -> Option<PathBuf> {
-        self.folder.as_deref().map(|folder: &Path| folder.join(file))
+    /// The folder the window is for.
+    #[must_use]
+    pub fn folder(&self) -> Option<&Place> {
+        self.folder.as_ref()
+    }
+
+    /// Has `watch` say when the folder changes.
+    pub(crate) fn set_watch(&mut self, watch: Watch, cx: &mut Context<'_, Self>) {
+        self.watch = Some(watch);
+        self.watched.clear();
+        self.watch_outside(cx);
+    }
+
+    /// Watches the folders outside this one that the open files are in.
+    fn watch_outside(&mut self, cx: &Context<'_, Self>) {
+        let (Some(folder), Some(watch)) = (&self.folder, &self.watch) else { return };
+        for file in &self.files {
+            if let Some(outside) = folder.folder_outside(file.read(cx).path())
+                && self.watched.insert(outside.clone())
+            {
+                watch.add(outside);
+            }
+        }
+    }
+
+    /// Reads the open files again. One that changed on disk is shown as it is there now; one with edits is asked about.
+    pub fn look_at_disk(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(folder) = self.folder.clone() else { return };
+        if self.looking {
+            self.look_again = true;
+            return;
+        }
+        if self.files.is_empty() {
+            return;
+        }
+        self.looking = true;
+        let files = self.files.iter().map(|file| (file.clone(), file.read(cx).path().clone(), file.read(cx).turn()));
+        let files: Vec<_> = files.collect();
+        let paths: Vec<_> = files.iter().map(|(_, path, _)| path.clone()).collect();
+        let read = cx.background_spawn(async move { paths.iter().map(|path| folder.read(path)).collect::<Vec<_>>() });
+
+        let window = self.window;
+        cx.spawn(async move |view, cx| {
+            let read = read.await;
+            // a window closed meanwhile has nothing to say
+            let _ = window.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    for ((file, _, turn), now) in files.into_iter().zip(read) {
+                        view.see(&file, turn, now, window, cx);
+                    }
+                    view.looking = false;
+                    if std::mem::take(&mut view.look_again) {
+                        view.look_at_disk(cx);
+                    }
+                    view.mark_edited(window, cx);
+                })
+            });
+        })
+        .detach();
+    }
+
+    /// Takes note of how a file is on disk, as read when it was at `turn`.
+    fn see(
+        &mut self,
+        file: &Entity<FilePanel>,
+        turn: u32,
+        now: io::Result<File>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if file.read(cx).is_saving() {
+            // a save's end looks again
+            return;
+        }
+        if file.read(cx).turn() != turn {
+            self.look_again = true;
+            return;
+        }
+        let now = match now {
+            Ok(now) => Some(now),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            // it cannot be read now, which says nothing of its text
+            Err(_) => return,
+        };
+        let path = file.read(cx).path().clone();
+        match file.update(cx, |file, cx| file.see(now, window, cx)) {
+            Some(News::Reloaded) => self.say(format!("{path} changed on disk and was reloaded."), cx),
+            Some(News::Deleted) => {
+                self.say(format!("{path} was deleted on disk. Its text is kept here, not saved."), cx);
+            }
+            Some(News::Back) => self.said = None,
+            None => {}
+        }
+    }
+
+    /// Says something of a file, until the next edit.
+    fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+        self.said = Some(text.into());
+        cx.notify();
+    }
+
+    /// Answers the question about a file that changed on disk while it had edits: the file there, or the edits.
+    pub(crate) fn answer(
+        &mut self,
+        file: &Entity<FilePanel>,
+        keep_mine: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if keep_mine {
+            file.update(cx, FilePanel::keep_mine);
+        } else if !file.update(cx, |file, cx| file.reload(window, cx)) {
+            // on disk there is no file
+            self.remove_file(file, window, cx);
+        }
+        self.mark_edited(window, cx);
+        // the button that had the keyboard is gone
+        self.go_to_file(window, cx);
+    }
+
+    /// Saves every file that has edits.
+    fn save(&mut self, cx: &mut Context<'_, Self>) {
+        self.not_saved = None;
+        self.said = None;
+        let files = self.files.iter().filter(|file| file.read(cx).is_edited(cx));
+        let files: Vec<_> = files.map(|file| (cx.entity(), file.clone())).collect();
+        // once this view is free again: the save reads it
+        cx.defer(move |cx| saving::save(files, cx).detach());
+        cx.notify();
     }
 
     /// Says that a file could not be saved, and why.
@@ -284,7 +467,8 @@ impl MainView {
         }
     }
 
-    /// The parts of the window on screen that take the keyboard: the files, the file in front, the other panels.
+    /// The parts of the window on screen that take the keyboard: what is asked about files that changed on disk, the
+    /// files, the file in front, the other panels.
     fn parts(&self, cx: &App) -> Vec<Part> {
         let mut parts: Vec<_> = self
             .sides
@@ -296,6 +480,15 @@ impl MainView {
             let part = Part { frame: file.focus_handle(cx), content: file.read(cx).content(cx) };
             parts.insert(usize::from(self.is_shown(Side::Files, cx)), part);
         }
+        // in the text Tab and Shift-Tab indent, so nothing else leads to a question from there
+        let asked = self.files.iter().map(|file| file.read(cx)).filter(|file| file.is_in_question());
+        parts.splice(
+            0..0,
+            asked.map(|file| {
+                let (frame, content) = file.question();
+                Part { frame, content }
+            }),
+        );
         parts
     }
 
@@ -338,6 +531,7 @@ impl Render for MainView {
             .test_support()
             .key_context(commands::CONTEXT)
             .track_focus(&self.keyboard)
+            .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &CloseFile, window, cx| {
                 if let Some(file) = this.front_file().cloned() {
                     this.close_file(&file, window, cx);
@@ -371,6 +565,10 @@ impl Render for MainView {
             // a Mac has them in its own bar
             .children((!cfg!(target_os = "macos")).then(|| self.menu_bar.clone()))
             .children(self.not_saved.as_ref().map(|text| closing::not_saved(text, cx)))
+            .children(
+                self.files.iter().filter(|file| file.read(cx).is_in_question()).map(|file| disk::question(file, cx)),
+            )
+            .children(self.said.as_ref().map(|text| disk::said(text, cx)))
             .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
     }
 }

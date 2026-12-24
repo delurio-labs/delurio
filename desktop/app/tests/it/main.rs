@@ -5,6 +5,7 @@
 #[cfg(target_os = "linux")]
 mod binary;
 mod closing;
+mod disk;
 mod instance;
 mod keyboard;
 // a Mac draws the menus in its own bar, which no test can open

@@ -1,0 +1,9 @@
+---
+source: app/tests/it/disk.rs
+expression: panel
+---
+TabPanel "link.yaml"
+  Label "link.yaml is read-only: a link leads to it from outside this folder."
+  MultilineTextInput "link.yaml" on_action=["Focus"] value="id: beside\n" <- keyboard
+    TextRun value="id: beside\n"
+    TextRun value=""
