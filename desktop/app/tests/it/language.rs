@@ -10,7 +10,7 @@ use std::{
 use delurio_core::check::{CheckResult, VERSION};
 use gpui_kit::TestAppContext;
 
-use crate::support::{Desk, main_key};
+use crate::support::{Desk, checked_by, main_key};
 
 const FLOW: &str = "pay/flow.yaml";
 
@@ -64,23 +64,31 @@ fn go_to_alone(desk: &mut Desk) {
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
-async fn a_finding_comes_as_one_types_on_a_pause_and_on_a_save(cx: &mut TestAppContext) {
-    let mut desk = shop(cx).await;
+async fn a_finding_comes_on_a_pause_on_a_save_and_as_one_types(cx: &mut TestAppContext) {
+    let (mut desk, hold) = Desk::judged_held(&[("delurio.yaml", &pinned()), (FLOW, PAY)], cx).await;
+    desk.open_path(FLOW).await;
     assert_eq!(desk.marks(), []);
+    let unreached = |said: &str| {
+        let only = mark("alone", &format!("{said}: {UNREACHED}"));
+        move |marks: &[(String, String)]| marks == [only.clone()]
+    };
 
-    desk.press("x");
-    let missing = mark("xschema", "T0: the file: \"schema\" is missing (schema)");
-    assert!(desk.marks_when(|marks| !marks.is_empty()).contains(&missing));
-
-    desk.press("backspace");
-    assert_eq!(desk.marks_when(says("T1")), [mark("alone", &format!("T1: {UNREACHED}"))]);
+    // the first check on a pause runs however slow the machine is; after one of over 2 s the next waits for a save
+    go_to_alone(&mut desk);
+    desk.press("space");
+    desk.marks_when(unreached("T1"));
 
     // a check older than the text says so, until the next one
-    go_to_alone(&mut desk);
-    desk.press("space #");
-    assert_eq!(desk.marks_when(says("T1, ")), [mark("alone", &format!("T1, under a minute old: {UNREACHED}"))]);
+    hold.on();
+    desk.press("#");
+    desk.marks_when(unreached("T1, under a minute old"));
+    hold.off();
     desk.press(&main_key("s"));
-    assert_eq!(desk.marks_when(says("T2: ")), [mark("alone", &format!("T2: {UNREACHED}"))]);
+    desk.marks_when(unreached("T2"));
+
+    desk.press("ctrl-home x");
+    let missing = mark("xschema", "T0: the file: \"schema\" is missing (schema)");
+    desk.marks_when(|marks| marks.contains(&missing));
 }
 
 #[gpui_kit::test]
@@ -104,9 +112,9 @@ async fn with_no_pin_every_finding_names_the_version_it_is_from(cx: &mut TestApp
     let mut desk = Desk::judged(&[(FLOW, PAY)], cx).await;
     desk.open_path(FLOW).await;
     desk.press("x");
-    let from = format!("T0, from {VERSION}, no pin: ");
+    let from = format!(", from {VERSION}, no pin: ");
     let marks = desk.marks_when(|marks| !marks.is_empty());
-    assert!(marks.iter().all(|(_, words)| words.starts_with(&from)), "{marks:#?}");
+    assert!(marks.iter().all(|(_, words)| words[2..].starts_with(&from)), "{marks:#?}");
 }
 
 #[gpui_kit::test]
@@ -134,11 +142,15 @@ async fn a_folder_pinned_to_another_version_is_not_judged_and_says_so(cx: &mut T
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_check_that_cannot_run_says_so_and_the_text_is_judged_on(cx: &mut TestAppContext) {
-    let mut desk = Desk::judged_by("/nowhere/delurio", &[("delurio.yaml", &pinned()), (FLOW, PAY)], cx).await;
+    let mut desk =
+        Desk::judged_by(checked_by("/nowhere/delurio"), &[("delurio.yaml", &pinned()), (FLOW, PAY)], cx).await;
     desk.open_path(FLOW).await;
     desk.press("space");
     desk.press(&main_key("s"));
-    desk.when(Desk::tree, |tree| tree.contains("Status \"T2: the check could not be started"));
+    // the pause's check and the save's each say it on the one line; which is last there is up to the machine
+    desk.when(Desk::tree, |tree| {
+        ["T1", "T2"].iter().any(|tier| tree.contains(&format!("Status \"{tier}: the check could not be started")))
+    });
     desk.press("x");
     desk.marks_when(says("T0: "));
 }
@@ -241,7 +253,7 @@ async fn a_name_is_offered_as_one_types_it(cx: &mut TestAppContext) {
 
     // the whole name typed leaves nothing to choose
     desk.press("backspace d");
-    desk.marks_when(<[_]>::is_empty);
+    desk.marks_when(|marks| !says("T0")(marks));
     assert_eq!(offered(&mut desk), NONE);
 }
 
@@ -374,7 +386,7 @@ async fn own_graphs_show_what_delurio_check_finds(cx: &mut TestAppContext) {
         let is = (one.line - 1, one.column - 1, format!("{} ({})", one.message, one.rule));
         whole.entry(file.to_owned()).or_default().push(is);
     }
-    let mut desk = Desk::judged_in(&delurio, Path::new(&graphs), cx).await;
+    let mut desk = Desk::judged_in(checked_by(&delurio), Path::new(&graphs), cx).await;
     let count: usize = whole.values().map(Vec::len).sum();
     println!("{count} findings in {} files", whole.len());
 

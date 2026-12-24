@@ -24,6 +24,33 @@ pub fn main_key(key: &str) -> String {
     format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
 }
 
+/// The app's own program, as it runs a check.
+pub fn checker() -> Program {
+    checked_by(env!("CARGO_BIN_EXE_delurio-desktop"))
+}
+
+/// Another program in its place.
+pub fn checked_by(program: &str) -> Program {
+    Program { path: program.into(), args: vec!["__check".to_owned()] }
+}
+
+/// Keeps checks from starting, so that what is seen before one ends does not hang on how fast the machine is.
+pub struct Hold(tempfile::TempDir);
+
+impl Hold {
+    fn file(&self) -> PathBuf {
+        self.0.path().join("held")
+    }
+
+    pub fn on(&self) {
+        std::fs::write(self.file(), "").expect("a file in it");
+    }
+
+    pub fn off(&self) {
+        std::fs::remove_file(self.file()).expect("it was held");
+    }
+}
+
 /// The app's real window, with no display, and a screen reader connected.
 pub struct Desk<V = MainView> {
     pub window: AnyWindowHandle,
@@ -54,11 +81,22 @@ impl Desk {
 
     /// Opens a folder that holds these files, in an app that judges it.
     pub async fn judged(files: &[(&str, &str)], cx: &mut TestAppContext) -> Self {
-        Self::judged_by(env!("CARGO_BIN_EXE_delurio-desktop"), files, cx).await
+        Self::judged_by(checker(), files, cx).await
+    }
+
+    /// The same, its checks waiting for as long as the test holds them.
+    pub async fn judged_held(files: &[(&str, &str)], cx: &mut TestAppContext) -> (Self, Hold) {
+        let hold = Hold(tempfile::tempdir().expect("a folder"));
+        let Program { path, args } = checker();
+        let wait = "while [ -e \"$0\" ]; do sleep 0.02; done; exec \"$@\"";
+        let words = |path: &Path| path.to_str().expect("a path in Unicode").to_owned();
+        let shell = ["-c".to_owned(), wait.to_owned(), words(&hold.file()), words(&path)];
+        let args = shell.into_iter().chain(args).collect();
+        (Self::judged_by(Program { path: "/bin/sh".into(), args }, files, cx).await, hold)
     }
 
     /// The same, its checks run by this program.
-    pub async fn judged_by(program: &str, files: &[(&str, &str)], cx: &mut TestAppContext) -> Self {
+    pub async fn judged_by(check: Program, files: &[(&str, &str)], cx: &mut TestAppContext) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let shop = dir.path().join("shop");
         std::fs::create_dir(&shop).expect("a folder in it");
@@ -67,16 +105,15 @@ impl Desk {
             std::fs::create_dir_all(file.parent().expect("it is in the folder")).expect("its folder");
             std::fs::write(file, text).expect("a file in it");
         }
-        let desk = Self::judged_in(program, &shop, cx).await;
+        let desk = Self::judged_in(check, &shop, cx).await;
         Self { dir: Some(dir), ..desk }
     }
 
     /// The same, for a folder that is there.
-    pub async fn judged_in(program: &str, folder: &Path, cx: &mut TestAppContext) -> Self {
+    pub async fn judged_in(check: Program, folder: &Path, cx: &mut TestAppContext) -> Self {
         // the server and its checks answer when they are ready
         cx.executor().allow_parking();
         cx.update(delurio_desktop::init);
-        let check = Program { path: program.into(), args: vec!["__check".to_owned()] };
         cx.update(|cx| language::check_with(check, cx));
         Self::open_folder(folder, cx).await
     }
