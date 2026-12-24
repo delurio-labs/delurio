@@ -24,6 +24,11 @@ pub fn main_key(key: &str) -> String {
     format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
 }
 
+/// The editor's key for the start of a file, which a Mac has elsewhere.
+pub const FILE_START: &str = if cfg!(target_os = "macos") { "cmd-up" } else { "ctrl-home" };
+/// And for its end.
+pub const FILE_END: &str = if cfg!(target_os = "macos") { "cmd-down" } else { "ctrl-end" };
+
 /// The app's own program, as it runs a check.
 pub fn checker() -> Program {
     checked_by(env!("CARGO_BIN_EXE_delurio-desktop"))

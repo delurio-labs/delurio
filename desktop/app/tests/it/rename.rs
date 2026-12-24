@@ -3,7 +3,7 @@
 use delurio_core::check::VERSION;
 use gpui_kit::TestAppContext;
 
-use crate::support::{Desk, main_key};
+use crate::support::{Desk, FILE_END, FILE_START, main_key};
 
 const FLOW: &str = "öde/flow.yaml";
 const UI: &str = "öde/ui.yaml";
@@ -87,7 +87,8 @@ async fn f2_renames_in_every_file_and_one_undo_takes_it_back(cx: &mut TestAppCon
 #[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn undo_goes_back_through_the_files_in_the_order_they_were_edited(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
-    desk.press("ctrl-end a b");
+    desk.press(FILE_END);
+    desk.press("a b");
     desk.press("up home right right right");
     // `paid`, on the line before the last
     rename(&mut desk, "odendi");
@@ -96,7 +97,8 @@ async fn undo_goes_back_through_the_files_in_the_order_they_were_edited(cx: &mut
     let now = |flow: String, ui: String| vec![(FLOW.to_owned(), flow), (UI.to_owned(), ui)];
     desk.when(texts, |texts| *texts == now(flow("odendi"), ui("odendi")));
     desk.press("ctrl-tab");
-    desk.press("ctrl-end c");
+    desk.press(FILE_END);
+    desk.press("c");
     desk.press("ctrl-tab");
     assert_eq!(texts(&mut desk), now(flow("odendi"), format!("{}c", ui("odendi"))));
 
@@ -159,7 +161,8 @@ async fn a_name_that_cannot_be_given_is_refused_in_the_dialog(cx: &mut TestAppCo
     desk.press("escape");
     assert_eq!(desk.keyboard(), format!("MultilineTextInput \"{FLOW}\""));
     // on `schema`, which is no name of the graph
-    desk.press("ctrl-home f2");
+    desk.press(FILE_START);
+    desk.press("f2");
     desk.when(Desk::tree, |tree| tree.contains("Status \"Nothing that can be renamed stands here.\""));
 }
 
