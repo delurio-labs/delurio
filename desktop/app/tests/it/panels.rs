@@ -3,7 +3,7 @@
 use delurio_core::check::VERSION;
 use gpui_kit::TestAppContext;
 
-use crate::support::{Desk, Hold, main_key};
+use crate::support::{Desk, FILE_END, FILE_START, Hold, main_key};
 
 const FLOW: &str = "öde/flow.yaml";
 const UI: &str = "öde/ui.yaml";
@@ -54,7 +54,7 @@ async fn shop_held(cx: &mut TestAppContext) -> (Desk, Hold) {
 
 /// Moves the caret to a line and a character of the file in front, both from 0.
 fn caret_to(desk: &mut Desk, line: usize, character: usize) {
-    desk.press("ctrl-home");
+    desk.press(FILE_START);
     for _ in 0..line {
         desk.press("down");
     }
@@ -73,7 +73,8 @@ async fn the_problems_of_every_file_are_listed_and_lead_to_their_place(cx: &mut 
 
     // the file on screen has no part in what is listed of the others
     desk.open_path("delurio.yaml").await;
-    desk.press("ctrl-end #");
+    desk.press(FILE_END);
+    desk.press("#");
     desk.press(&main_key("s"));
     let rows = desk.when(|desk| desk.rows("Problems"), |rows| rows.len() > 1);
     let unreached = format!(
@@ -101,7 +102,8 @@ async fn a_problem_older_than_its_text_says_its_age(cx: &mut TestAppContext) {
         let is_it = |row: &String| row.starts_with(&format!("{said}: state alone")) && row.contains(" 10:3)");
         desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(is_it));
     };
-    desk.press("ctrl-end #");
+    desk.press(FILE_END);
+    desk.press("#");
     listed_when(&mut desk, "T1");
     desk.press(&main_key("s"));
     listed_when(&mut desk, "T2");
@@ -208,11 +210,13 @@ async fn references_are_listed_with_their_lines_and_go_along_with_edits(cx: &mut
     let after = "  title: { type: heading, name: { literal: \"ğşıİ 日本語 😀\" }, in: [asking, paid".chars().count();
     assert_eq!(desk.when(Desk::caret, |caret| caret.0 == 6), (6, after));
 
-    desk.press("ctrl-home enter");
+    desk.press(FILE_START);
+    desk.press("enter");
     assert_eq!(references(&mut desk)[2], format!("{UI} 8:74: {shows}"));
 
     // where there is no name, the list says so
-    desk.press("ctrl-home shift-f12");
+    desk.press(FILE_START);
+    desk.press("shift-f12");
     desk.when(Desk::tree, |tree| tree.contains("description=\"Nothing is known of the place the caret was on.\""));
 }
 
@@ -220,7 +224,8 @@ async fn references_are_listed_with_their_lines_and_go_along_with_edits(cx: &mut
 #[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn the_panels_with_rows_in_them(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
-    desk.press("ctrl-end #");
+    desk.press(FILE_END);
+    desk.press("#");
     desk.press(&main_key("s"));
     desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(|row| row.starts_with("T2: state alone")));
     desk.when(|desk| desk.rows("Outline"), |rows| !rows.is_empty());

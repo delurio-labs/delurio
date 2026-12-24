@@ -10,7 +10,7 @@ use std::{
 use delurio_core::check::{CheckResult, VERSION};
 use gpui_kit::TestAppContext;
 
-use crate::support::{Desk, checked_by, main_key};
+use crate::support::{Desk, FILE_END, FILE_START, checked_by, main_key};
 
 const FLOW: &str = "pay/flow.yaml";
 
@@ -86,7 +86,8 @@ async fn a_finding_comes_on_a_pause_on_a_save_and_as_one_types(cx: &mut TestAppC
     desk.press(&main_key("s"));
     desk.marks_when(unreached("T2"));
 
-    desk.press("ctrl-home x");
+    desk.press(FILE_START);
+    desk.press("x");
     let missing = mark("xschema", "T0: the file: \"schema\" is missing (schema)");
     desk.marks_when(|marks| marks.contains(&missing));
 }
@@ -405,12 +406,14 @@ async fn own_graphs_show_what_delurio_check_finds(cx: &mut TestAppContext) {
         desk.open_path(file).await;
         if nth == 0 {
             // the folder's check, once: it finds what is in every file
-            desk.press("ctrl-end space");
+            desk.press(FILE_END);
+            desk.press("space");
             desk.press(&main_key("s"));
             desk.when_within(Duration::from_mins(5), marks_by_place, |marks| is_new(marks, "T2: "));
         }
         let saved = now(&mut desk);
-        desk.press("ctrl-end space");
+        desk.press(FILE_END);
+        desk.press("space");
         // a unit whose check takes more than two seconds is checked at a save alone, and what it has says its age
         let edited = Instant::now();
         let marks = desk.when(marks_by_place, |marks| is_new(marks, "T1: ") || edited.elapsed().as_secs() > 10);
