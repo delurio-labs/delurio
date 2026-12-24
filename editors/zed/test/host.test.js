@@ -132,8 +132,12 @@ test("Zed's YAML and JSON servers get the schemas of the delurio that serves the
   const [catalog] = ask('json-language-server').json.schemas;
   assert.equal(path.basename(fileURLToPath(catalog.url)), 'catalog.schema.json');
   assert.ok(catalog.fileMatch.includes(`${repo}/graphs/**/catalog/*.json`));
-  // the binary the person's settings name serves in place of the pinned one; a folder with no pin is told nothing
+  // the binary the person's settings name serves in place of the pinned one; a folder with no graphs is told nothing
   const build = path.join(folder({ delurio: release(true) }), 'delurio');
   assert.notDeepEqual(ask('yaml-language-server', repo, build), ask('yaml-language-server'));
   assert.equal(ask('yaml-language-server', folder({ '.git/': '' })), null);
+  // with no delurio.yaml, the graphs of a repository its own install serves
+  const unpinned = folder({ '.git/': '', 'graphs/a/flow.yaml': '', 'node_modules/.bin/delurio': release(true) });
+  const [graphs] = Object.values(ask('yaml-language-server', unpinned).yaml.schemas);
+  assert.ok(graphs.includes(`${unpinned}/graphs/**/*.yaml`));
 });

@@ -43,11 +43,12 @@ asks an extension for nothing, in a folder you have not trusted.
 
 ## The schemas, with no `delurio init`
 
-In a repository with a `delurio.yaml`, Zed's own YAML server holds every YAML file under the `graphs` folders it names,
-every binding and `delurio.yaml` itself to the schemas of the delurio that serves the folder, before SchemaStore's (so
-a `flow.yaml` is not held to Estuary Flow's catalog). Its JSON server holds the catalogs (`catalog/*.json`) to theirs,
-which VS Code's extension cannot do. The schemas are that binary's own, written once into the extension's folder in
-Zed's data, and nothing is written into the repository.
+Zed's own YAML server holds every YAML file under the `graphs` folders `delurio.yaml` names, every binding and
+`delurio.yaml` itself to the schemas of the delurio that serves the folder, before SchemaStore's (so a `flow.yaml` is
+not held to Estuary Flow's catalog). In a repository with no `delurio.yaml`, served by its own `@delurio/cli` or the
+`delurio` on the PATH, that is its `graphs` folder, where it has a `flow.yaml` in it. Its JSON server holds the catalogs
+(`catalog/*.json`) to theirs, which VS Code's extension cannot do. The schemas are that binary's own, written once into
+the extension's folder in Zed's data, and nothing is written into the repository.
 
 ## Settings
 
@@ -84,7 +85,7 @@ node ../../tests/supply-chain/crates-age.mjs Cargo.lock
 ```
 
 The headless test opens a copy of the folder (the CLI's `examples/notes` unless given) as a repository pinned to the
-server's release, in a Zed whose data and settings are temporary, and presses the keys a person does: a state typed that
-no transition reaches is found where it was typed, F12 goes to a state, F2 renames it everywhere, a key no flow has is
-marked by Zed's YAML server from delurio's own schema, and a folder with no graphs gets the quiet server. The files on
-the disk are the same at the end.
+server's release, and as one with no `delurio.yaml` and an install of its own, each in a Zed whose data and settings are
+temporary, and presses the keys a person does: a state typed that no transition reaches is found where it was typed, F12
+goes to a state, F2 renames it everywhere, a key no flow has is marked by Zed's YAML server from delurio's own schema,
+and a folder with no graphs gets the quiet server. The files on the disk are the same at the end.

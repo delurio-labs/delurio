@@ -1,6 +1,9 @@
 // The extension in a real Zed with no screen: it opens a folder of graphs, types, and presses the keys a person does.
-// What it holds is read from what Zed and the language servers say to each other: the pinned release serves the folder
-// (it is started from the cache the extension looks in, as a wrapper that writes the exchange down), a state no
+// It does so twice, at once: in a repository whose delurio.yaml pins the server's release, and in one that has no
+// delurio.yaml and is served by its own install of @delurio/cli.
+//
+// What it holds is read from what Zed and the language servers say to each other: that release serves the folder (it is
+// started from the cache or the install the extension looks in, as a wrapper that writes the exchange down), a state no
 // transition reaches is found as it is typed, F12 goes to a state, F2 renames it everywhere, a key no flow has is
 // marked by Zed's own YAML server from delurio's schema, and a folder with no graphs gets the quiet server. Zed's
 // edits stay in its buffers: the folder's files are the same bytes at the end.
@@ -8,9 +11,9 @@
 //   DELURIO_TEST_SERVER=<a delurio that has lsp> [DELURIO_TEST_FOLDER=<a graphs folder>] node headless/run.js
 //
 // Linux, with zeditor (DELURIO_TEST_ZED=<its command line>), sway, wtype and grim on the PATH: Zed has no test host, so
-// it is drawn to a sway of its own with no screen, and its last picture is headless/last.png. Its data, its settings
-// and its runtime folder are temporary: a Zed the person has open is not touched. The YAML server is fetched once into
-// .zed-test/, at a version a week old or more.
+// it is drawn to a sway of its own with no screen, and the last pictures are headless/last-pinned.png and
+// headless/last-unpinned.png. Its data, its settings and its runtime folder are temporary: a Zed the person has open is
+// not touched. The YAML server is fetched once into .zed-test/, at a version a week old or more.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -24,7 +27,6 @@ const WAIT = Number(process.env.DELURIO_TEST_WAIT_MS ?? 45_000);
 const here = path.join(__dirname, '..');
 const zed = process.env.DELURIO_TEST_ZED ?? 'zeditor';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const log = (line) => console.log(`  headless: ${line}`);
 
 /** what `what` gives once it gives something; else, after WAIT, an error that says `why` */
 async function until(what, why) {
@@ -59,9 +61,9 @@ case "$*" in *--stdio*) tee -a '${to}.in' | ${command} "$@" | tee -a '${to}.out'
   fs.writeFileSync(file, text, { mode: 0o755 });
 }
 
-async function main() {
+/** the extension as Zed builds it, and the YAML server; the server under test */
+function prepare() {
   const server = path.resolve(process.env.DELURIO_TEST_SERVER ?? assert.fail('DELURIO_TEST_SERVER=<a delurio that has lsp>'));
-  // the extension as Zed builds it
   execFileSync('cargo', ['build', '--quiet', '--locked', '--target', 'wasm32-wasip2'], { cwd: here, stdio: 'inherit' });
   const wasm = path.join(here, 'extension.wasm');
   const built = fs.readFileSync(path.join(here, 'target/wasm32-wasip2/debug/delurio_zed.wasm'));
@@ -70,18 +72,26 @@ async function main() {
   if (!fs.existsSync(path.join(tools, 'node_modules'))) {
     execFileSync('npm', ['install', '--prefix', tools, '--ignore-scripts', '--no-audit', '--no-fund', YAML_SERVER], { stdio: 'inherit' });
   }
+  return { server, tools };
+}
 
+/** one Zed on one repository: `pinned` by its delurio.yaml, or with none and its own install */
+async function inZed({ server, tools }, pinned) {
+  const kind = pinned ? 'pinned' : 'unpinned';
+  const log = (line) => console.log(`  headless (${kind}): ${line}`);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'delurio-zed-'));
   const at = (...p) => path.join(profile, ...p);
   const started = [];
   try {
-    // a repository pinned to the server's release, with a copy of the graphs; and a folder with none
+    // a repository with a copy of the graphs, pinned to the server's release or with an install of it; and a folder
+    // with no graphs
     const repo = at('ağaç 日本 (repo)');
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
     execFileSync(server, ['init', '--no-switch'], { cwd: repo, stdio: 'pipe' });
     const release = /^delurio: (\S+)/m.exec(fs.readFileSync(path.join(repo, 'delurio.yaml'), 'utf8'))[1];
     for (const written of ['.delurio', '.gitignore', '.vscode']) fs.rmSync(path.join(repo, written), { recursive: true });
-    fs.writeFileSync(path.join(repo, 'delurio.yaml'), `delurio: ${release}\ngraphs: [graphs]\n`);
+    if (pinned) fs.writeFileSync(path.join(repo, 'delurio.yaml'), `delurio: ${release}\ngraphs: [graphs]\n`);
+    else fs.rmSync(path.join(repo, 'delurio.yaml'));
     const given = path.resolve(process.env.DELURIO_TEST_FOLDER ?? path.join(here, '../../examples/notes'));
     fs.cpSync(given, path.join(repo, 'graphs'), { recursive: true });
     fs.mkdirSync(at('plain'));
@@ -91,7 +101,8 @@ async function main() {
     fs.mkdirSync(at('zed/extensions/installed'), { recursive: true });
     fs.symlinkSync(here, at('zed/extensions/installed/delurio'));
     fs.mkdirSync(at('zed/config'), { recursive: true });
-    wrapper(at('cache/cli', release, 'delurio'), `'${server}'`, at('delurio'));
+    const home = pinned ? at('cache/cli', release) : path.join(repo, 'node_modules/.bin');
+    wrapper(path.join(home, 'delurio'), `'${server}'`, at('delurio'));
     const yamlServer = path.join(tools, 'node_modules/yaml-language-server/bin/yaml-language-server');
     wrapper(at('yaml-server'), `'${process.execPath}' '${yamlServer}'`, at('yaml'));
     const settings = {
@@ -115,7 +126,7 @@ async function main() {
     const lines = before.split('\n');
     const states = lines.findIndex((l) => /^states:/.test(l));
     const targetLine = lines.findIndex((l, i) => i > states && /target: *[A-Za-z]/.test(l));
-    const target = /target: *([A-Za-z]\w*)/.exec(lines[targetLine]);
+    const target = /target: *([A-Za-z][\w.-]*)/.exec(lines[targetLine]);
     const targetColumn = target.index + target[0].length - target[1].length;
 
     fs.mkdirSync(at('run'), { mode: 0o700 });
@@ -131,7 +142,7 @@ async function main() {
     run('sway', ['-c', at('sway.cfg')], { WLR_BACKENDS: 'headless', WLR_LIBINPUT_NO_DEVICES: '1' });
     env.WAYLAND_DISPLAY = await until(() => fs.readdirSync(at('run')).find((f) => /^wayland-\d+$/.test(f)), 'sway starts');
     const open = (...what) => run(zed, ['--user-data-dir', at('zed'), ...what]);
-    const picture = () => execFileSync('grim', [path.join(__dirname, 'last.png')], { env });
+    const picture = () => execFileSync('grim', [path.join(__dirname, `last-${kind}.png`)], { env });
     const press = (...keys) => execFileSync('wtype', ['-s', '150', ...keys, '-s', '150'], { env });
     const go = (line, column) => press('-M', 'ctrl', 'g', '-m', 'ctrl', '-s', '400', `${line}:${column}`, '-s', '200', '-k', 'Return');
 
@@ -149,10 +160,10 @@ async function main() {
     try {
       const from = Date.now();
       open('--foreground', repo, `${flow}:${states + 2}:1`);
-      const info = await until(() => said().find((m) => m.result?.serverInfo), `the pinned release serves the folder`);
+      const info = await until(() => said().find((m) => m.result?.serverInfo), 'the release serves the folder');
       assert.deepEqual([info.result.serverInfo.name, info.result.serverInfo.version], ['delurio', release]);
       await until(() => sent().find((m) => m.method === 'textDocument/didOpen'), 'Zed opens the flow');
-      log(`Zed started delurio ${release} from the cache, ${Date.now() - from} ms after it was opened`);
+      log(`Zed started delurio ${release} from ${pinned ? 'the cache' : "the folder's install"}, ${Date.now() - from} ms after it was opened`);
       await sleep(1500);
 
       const typed = Date.now();
@@ -168,7 +179,7 @@ async function main() {
       press('-k', 'F12');
       const places = [(await answer('textDocument/definition', 'delurio says where the state is')).result].flat();
       const place = places[0].targetSelectionRange ?? places[0].range;
-      assert.match(lines[place.start.line], new RegExp(`^\\s+${target[1]}:`));
+      assert.match(lines[place.start.line], new RegExp(`^\\s+${RegExp.escape(target[1])}:`));
       log(`F12 on ${target[1]}: line ${place.start.line + 1}`);
 
       go(targetLine + 1, targetColumn + 2);
@@ -191,7 +202,8 @@ async function main() {
       await until(quiet, 'a folder with no graphs gets the quiet server');
       log('a folder with no graphs gets the quiet server');
       assert.equal(fs.readFileSync(flow, 'utf8'), before, 'the flow on the disk is unchanged');
-      assert.deepEqual(fs.readdirSync(repo).sort(), ['.git', 'delurio.yaml', 'graphs'], 'nothing is written beside delurio.yaml');
+      const kept = ['.git', pinned ? 'delurio.yaml' : 'node_modules', 'graphs'].sort();
+      assert.deepEqual(fs.readdirSync(repo).sort(), kept, 'nothing is written into the repository');
     } catch (e) {
       picture();
       const zedLog = fs.readFileSync(at(`${path.basename(zed)}.log`), 'utf8').split('\n');
@@ -212,7 +224,13 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+async function main() {
+  const made = prepare();
+  const ran = await Promise.allSettled([true, false].map((pinned) => inZed(made, pinned)));
+  for (const { reason } of ran.filter((r) => r.status === 'rejected')) {
+    console.error(reason);
+    process.exitCode = 1;
+  }
+}
+
+main();

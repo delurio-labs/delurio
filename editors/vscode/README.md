@@ -29,11 +29,11 @@ What runs, and from where, is in the output channel **delurio** and on the statu
 
 ## The schemas, with no `delurio init`
 
-In a repository with a `delurio.yaml`, the YAML extension (redhat.vscode-yaml) holds every YAML file under the
-`graphs` folders it names (default: `graphs`), every binding (`binding.yaml`, `binding.*.yaml`, `*.binding.yaml`) and
-`delurio.yaml` itself to the schemas of the delurio that serves the folder, so its completion, hover and marks come
-from them (in the headless test, a key no flow has was marked 0.5 to 1.4 s after it was typed). Nothing is run by
-hand and nothing is written into the repository:
+The YAML extension (redhat.vscode-yaml) holds every YAML file under the `graphs` folders `delurio.yaml` names (default:
+`graphs`; with no `delurio.yaml`, the `graphs` folder that has a `flow.yaml` in it), every binding (`binding.yaml`,
+`binding.*.yaml`, `*.binding.yaml`) and `delurio.yaml` itself to the schemas of the delurio that serves the folder, so
+its completion, hover and marks come from them (in the headless test, a key no flow has was marked 0.5 to 1.4 s after it
+was typed). Nothing is run by hand and nothing is written into the repository:
 
 - the extension gives the YAML extension each file's schema through its API, which comes before the workspace's
   `yaml.schemas` and SchemaStore's (so a `flow.yaml` is not held to Estuary Flow's catalog, and settings an earlier

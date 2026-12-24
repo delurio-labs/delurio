@@ -13,39 +13,15 @@
 // - Zed asks nothing of an extension before the person trusts the folder, so the folder's own install may run.
 'use strict';
 
-const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const server = require('./server');
 const schemas = require('./schemas');
 
-/** folders no graphs are looked for in */
-const SKIPPED = new Set(['node_modules', 'target', 'dist', 'build', 'vendor']);
-/** how many folders are looked in before a folder is said to have no graphs */
-const MOST_FOLDERS = 20_000;
-
-/** whether a flow.yaml or a delurio.yaml is in `folder` or under it, the nearest folders first */
-function hasGraphs(folder) {
-  const queue = [folder];
-  for (let i = 0; i < queue.length && i < MOST_FOLDERS; i++) {
-    let entries;
-    try {
-      entries = fs.readdirSync(queue[i], { withFileTypes: true });
-    } catch {
-      continue; // a file opened alone, or a folder that cannot be read
-    }
-    for (const e of entries) {
-      if (e.isFile() && (e.name === 'flow.yaml' || e.name === server.FILE)) return true;
-      if (e.isDirectory() && !e.name.startsWith('.') && !SKIPPED.has(e.name)) queue.push(path.join(queue[i], e.name));
-    }
-  }
-  return false;
-}
-
 /** what Zed starts for `folder`: `{ start: { command, args } }`, or `{ missing }` with the words that say why nothing */
 async function choose(folder) {
   const chosen = server.choose({ folder, trusted: true });
-  if (!chosen.pin && !hasGraphs(folder)) {
+  if (!chosen.pin && !schemas.hasGraphs(folder)) {
     return { start: { command: process.execPath, args: [__filename, 'idle'] } };
   }
   if (chosen.missing) return { missing: chosen.missing };
@@ -79,7 +55,8 @@ function globsOf(folder) {
  */
 function settings({ target, folder, storage, binary, said = () => undefined }) {
   const chosen = server.choose({ folder, setting: binary || undefined, trusted: true });
-  if (!chosen.pin || !chosen.command) return null;
+  const project = schemas.projectOf(folder);
+  if (!project || !chosen.command) return null;
   const got = schemas.schemasOf(chosen.command, storage);
   if (got.error) {
     said(got.error);
@@ -87,8 +64,8 @@ function settings({ target, folder, storage, binary, said = () => undefined }) {
   }
   const url = (name) => pathToFileURL(path.join(got.dir, name)).toString();
   const under = (folders, names) => folders.flatMap(globsOf).flatMap((at) => names.map((name) => `${at}/**/${name}`));
-  const root = [path.dirname(chosen.pin.file)];
-  const graphs = schemas.graphFolders(chosen.pin.file);
+  const { graphs } = project;
+  const root = [project.root];
   if (target === 'yaml-language-server') {
     const bindings = under(root, ['binding.yaml', 'binding.*.yaml', '*.binding.yaml']);
     return {
@@ -160,4 +137,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { hasGraphs, choose, globsOf, settings };
+module.exports = { choose, globsOf, settings };
