@@ -1452,10 +1452,13 @@ dependencies = [
  "jiff 1.1.1",
  "lsp-server",
  "lsp-types",
+ "proptest",
  "serde",
  "serde_json",
+ "similar 3.3.0",
  "tempfile",
  "thiserror 2.0.21",
+ "unicode-segmentation",
 ]
 
 [[package]]

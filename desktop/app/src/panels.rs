@@ -1,6 +1,6 @@
 //! What the window's docks hold: the side panels, and a tab for each open file.
 
-use std::{ops::Range, time::SystemTime};
+use std::{cell::RefCell, ops::Range, rc::Rc, time::SystemTime};
 
 use delurio_desktop_source::{File, ReadOnly};
 use gpui_kit::{
@@ -8,7 +8,7 @@ use gpui_kit::{
     KeyBinding, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
     base::{
-        TestSupportExt as _,
+        RoleOverride, TestSupportExt as _,
         actions::{SelectDown, SelectFirst, SelectLast, SelectUp},
         dock::{DockPlacement, Panel, PanelEvent},
         input::{Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, ShowHover},
@@ -26,6 +26,7 @@ use gpui_kit::{
 use crate::{
     history::Edit,
     language::Found,
+    lines::Lines,
     places,
     rows::{self, Row},
     tongue,
@@ -352,6 +353,8 @@ pub struct FilePanel {
     /// The dock's frame around the panel, its tabs included; see [`SidePanel::frame`].
     frame: FocusHandle,
     editor: Entity<EditorState>,
+    /// Its text as the accessibility tree has it, while a screen reader or an agent reads that.
+    lines: Rc<RefCell<Lines>>,
     /// The file as the person last knew it on disk: what a save writes over.
     disk: File,
     /// Its text, as the editor holds one.
@@ -463,6 +466,7 @@ impl FilePanel {
             path,
             frame,
             editor,
+            lines: Rc::default(),
             disk: file,
             known: saved.clone(),
             saved,
@@ -840,6 +844,51 @@ impl FilePanel {
         self.editor.update(cx, |editor, cx| editor.set_readonly(is_read_only, cx));
     }
 
+    /// What the accessibility tree has for the editor: the text whole, as [`Lines`] keeps it. The editor's own node
+    /// has no more than 4 KB of a file of over 1 MB.
+    fn text_node(&self, window: &Window, cx: &Context<'_, Self>) -> Option<impl IntoElement> {
+        if !window.is_a11y_active() {
+            self.lines.take();
+            return None;
+        }
+        let editor = self.editor.read(cx);
+        self.lines.borrow_mut().follow(editor.text());
+        let selected = editor.selected_range();
+        let selection = if editor.is_selection_reversed() {
+            (selected.end, selected.start)
+        } else {
+            (selected.start, selected.end)
+        };
+        let (lines, focus) = (self.lines.clone(), editor.focus_handle(cx));
+        // the keyboard is in the editor: the tree says it is here, and Tab stops there alone. A handle writes that down
+        // for all of its kind, so the editor's is given back what it had
+        let (here, focus) = (focus.clone().tab_stop(false), focus.tab_stop(true));
+        let node = div()
+            .id("text")
+            .role(Role::MultilineTextInput)
+            .aria_label(self.path.clone())
+            .absolute()
+            .size_full()
+            .track_focus(&here)
+            .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| focus.focus(window, cx))
+            .a11y_synthetic_children(move |builder| lines.borrow().push(selection, builder));
+        if self.is_locked(cx) {
+            return Some(node);
+        }
+        let write = cx.listener(|this, text: &String, window, cx| {
+            this.editor.update(cx, |editor, cx| {
+                if editor.is_editable() {
+                    editor.replace_all(text.clone(), window, cx);
+                }
+            });
+        });
+        Some(node.on_a11y_action(accesskit::Action::SetValue, move |data, window, cx| {
+            if let Some(accesskit::ActionData::Value(text)) = data {
+                write(&text.to_string(), window, cx);
+            }
+        }))
+    }
+
     /// Says so when the person types in a read-only file.
     fn refuse(&mut self, cx: &mut Context<'_, Self>) {
         if self.is_locked(cx) {
@@ -874,7 +923,7 @@ impl Panel for FilePanel {
 }
 
 impl Render for FilePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let panel = div()
             .id("file")
             .role(Role::TabPanel)
@@ -909,13 +958,14 @@ impl Render for FilePanel {
                     .child(text)
             }))
             .child(
-                div().flex_1().min_h(px(0.)).child(
+                div().relative().flex_1().min_h(px(0.)).children(self.text_node(window, cx)).child(
                     Editor::new(&self.editor)
                         .h_full()
                         .appearance(false)
                         .bordered(false)
                         .readonly(self.is_locked(cx))
-                        .aria_label(self.path.clone()),
+                        // the node beside it stands for it
+                        .role(RoleOverride::Presentational),
                 ),
             )
             .children((!self.here.1.is_empty()).then(|| {

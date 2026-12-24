@@ -11,7 +11,7 @@ Main "shop" on_action=["Focus"]
     Tab "flow.yaml, changed, not saved" on_action=["Click","Focus"] selected=true position_in_set=0
       Button "Close flow.yaml" on_action=["Click","Focus"]
   TabPanel "flow.yaml"
-    MultilineTextInput "flow.yaml" on_action=["Focus","SetValue"] value="xid: flow.yaml\n" <- keyboard
+    MultilineTextInput "flow.yaml" on_action=["Focus","SetValue"] <- keyboard
       TextRun value="xid: flow.yaml\n"
       TextRun value=""
   Region "Problems"

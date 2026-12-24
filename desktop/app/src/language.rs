@@ -380,8 +380,7 @@ impl Language {
             return;
         }
         // only what changed: a finding of an older text moves with the words around it
-        let (old, new) = (open.text.to_string(), text.to_string());
-        let (bytes, words) = places::change(&old, &new);
+        let (bytes, words) = places::change(&open.text, text);
         let range =
             lsp_types::Range::new(places::place_of(&open.text, bytes.start), places::place_of(&open.text, bytes.end));
         open.version = open.version.wrapping_add(1);
@@ -389,7 +388,7 @@ impl Language {
         let document = json!({ "uri": uri, "version": open.version });
         self.tell(
             "textDocument/didChange",
-            json!({ "textDocument": document, "contentChanges": [{ "range": range, "text": words }] }),
+            json!({ "textDocument": document, "contentChanges": [{ "range": range, "text": text.slice(words).to_string() }] }),
         );
     }
 

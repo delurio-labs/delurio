@@ -46,10 +46,8 @@ impl Edit {
 
     /// The edit that made one text of the other.
     pub(crate) fn between(path: SharedString, before: Rope, after: Rope) -> Self {
-        let (old, new) = (before.to_string(), after.to_string());
-        let (bytes, words) = places::change(&old, &new);
-        let changed = Patch { after: bytes.start..bytes.start + words.len(), before: bytes };
-        Self { path, before, after, patches: vec![changed] }
+        let (old, new) = places::change(&before, &after);
+        Self { path, before, after, patches: vec![Patch { before: old, after: new }] }
     }
 
     fn reversed(&self) -> Self {
