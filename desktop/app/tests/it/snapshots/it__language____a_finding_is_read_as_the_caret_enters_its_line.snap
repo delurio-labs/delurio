@@ -3,7 +3,7 @@ source: app/tests/it/language.rs
 expression: "desk.tree_of(\"TabPanel\")"
 ---
 TabPanel "pay/flow.yaml"
-  MultilineTextInput "pay/flow.yaml" on_action=["Focus","SetValue"] value="schema: delurio-graph/0\nkind: flow\nid: shop.pay\ntitle: Öde 日本語\ninitial: asking\nstates:\n  asking:\n    title: Sor\n    on:\n      PAY: { target: paid }\n  alone:\n    title: Yalnız 日本語\n    on:\n      BACK: { target: asking }\n  paid:\n    type: final\n    title: Ödendi\n" <- keyboard
+  MultilineTextInput "pay/flow.yaml" on_action=["Focus","SetValue"] <- keyboard
     TextRun value="schema: delurio-graph/0\n"
     TextRun value="kind: flow\n"
     TextRun value="id: shop.pay\n"

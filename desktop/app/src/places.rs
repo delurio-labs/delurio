@@ -68,22 +68,61 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// The one change that makes `old` into `new`: the bytes of `old` it takes the place of, and its text.
-pub(crate) fn change<'a>(old: &str, new: &'a str) -> (Range<usize>, &'a str) {
-    let same = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
-    let start = (0..=same).rev().find(|at| old.is_char_boundary(*at) && new.is_char_boundary(*at)).unwrap_or(0);
-    let (old_rest, new_rest) = (&old[start..], &new[start..]);
-    let same = old_rest.bytes().rev().zip(new_rest.bytes().rev()).take_while(|(a, b)| a == b).count();
-    let is_boundary = |tail: &usize| {
-        old_rest.is_char_boundary(old_rest.len() - tail) && new_rest.is_char_boundary(new_rest.len() - tail)
-    };
-    let tail = (0..=same).rev().find(is_boundary).unwrap_or(0);
-    (start..old.len() - tail, &new_rest[..new_rest.len() - tail])
+/// The one change that makes `old` into `new`: the bytes of `old` it writes over, and those of `new` that stand there.
+/// Where nothing changed, both are empty.
+pub(crate) fn change(old: &Rope, new: &Rope) -> (Range<usize>, Range<usize>) {
+    let is_between = |old_at: usize, new_at: usize| old.is_char_boundary(old_at) && new.is_char_boundary(new_at);
+    let mut start = alike(old.chunks(), new.chunks(), false);
+    while !is_between(start, start) {
+        start -= 1;
+    }
+    let (old_end, new_end) = (old.chunks_at(old.len()).0.reversed(), new.chunks_at(new.len()).0.reversed());
+    let mut tail = alike(old_end, new_end, true).min(old.len().min(new.len()) - start);
+    while !is_between(old.len() - tail, new.len() - tail) {
+        tail -= 1;
+    }
+    (start..old.len() - tail, start..new.len() - tail)
+}
+
+/// How many bytes two texts have in common from one of their ends, each text given in chunks from there. A text shares
+/// with the one it was edited from every chunk nothing was written in, and those are not read.
+fn alike<'a>(old: impl Iterator<Item = &'a str>, new: impl Iterator<Item = &'a str>, from_end: bool) -> usize {
+    let (mut old, mut new) = (old.map(str::as_bytes), new.map(str::as_bytes));
+    let (mut here, mut there): (&[u8], &[u8]) = (&[], &[]);
+    let mut same = 0;
+    loop {
+        if here.is_empty() {
+            let Some(chunk) = old.next() else { return same };
+            here = chunk;
+        }
+        if there.is_empty() {
+            let Some(chunk) = new.next() else { return same };
+            there = chunk;
+        }
+        let most = here.len().min(there.len());
+        let is_shared = std::ptr::eq(here, there);
+        let alike = if is_shared {
+            most
+        } else if from_end {
+            here.iter().rev().zip(there.iter().rev()).take_while(|(a, b)| a == b).count()
+        } else {
+            here.iter().zip(there).take_while(|(a, b)| a == b).count()
+        };
+        same += alike;
+        if alike < most {
+            return same;
+        }
+        (here, there) = if from_end {
+            (&here[..here.len() - most], &there[..there.len() - most])
+        } else {
+            (&here[most..], &there[most..])
+        };
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::input::Rope;
+    use gpui_kit::{base::input::RopeExt as _, component::input::Rope};
     use lsp_types::Position;
 
     use super::{byte_at, change, for_editor, place_of};
@@ -120,8 +159,27 @@ mod tests {
             ("日本", "旦本", 0..3, "旦"),
             ("same", "same", 4..4, ""),
         ] {
-            assert_eq!(change(old, new), (bytes.clone(), text), "{old} to {new}");
+            let (before, after) = change(&Rope::from(old), &Rope::from(new));
+            assert_eq!((before, &new[after]), (bytes.clone(), text), "{old} to {new}");
             assert_eq!(format!("{}{text}{}", &old[..bytes.start], &old[bytes.end..]), new);
+        }
+    }
+
+    #[test]
+    fn a_change_in_a_long_text_is_found_wherever_it_is() {
+        let old = Rope::from("- ad: ğşıİ 日本語 😀\n".repeat(5000));
+        for row in [0, 1, 2499, 4999, 5000] {
+            for (length, words) in [(0, "x"), (3, ""), (0, "\n"), (6, "yeni")] {
+                let mut new = old.clone();
+                let start = old.line_start_offset(row);
+                let end = (start + length).min(old.len());
+                new.remove(start..end);
+                new.insert(start, words);
+                let (before, after) = change(&old, &new);
+                let made = [old.slice(..before.start).to_string(), new.slice(after).to_string()].concat();
+                assert!(new == made + &old.slice(before.end..).to_string(), "row {row}, {words:?}");
+                assert!(before.len() <= length, "row {row}, {words:?}: {before:?}");
+            }
         }
     }
 }

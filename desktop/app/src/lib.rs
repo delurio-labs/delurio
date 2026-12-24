@@ -12,6 +12,7 @@ mod history;
 pub mod instance;
 pub mod journal;
 pub mod language;
+mod lines;
 mod menu_bar;
 pub mod panels;
 mod places;

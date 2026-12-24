@@ -342,6 +342,19 @@ impl<V: 'static> Desk<V> {
         text
     }
 
+    /// The text of the first node of this role, as the runs under it have it.
+    pub fn said(&mut self, role: &str) -> String {
+        let json = self.cx.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is connected");
+        let tree: Value = serde_json::from_str(&json).expect("the tree is JSON");
+        let nodes = tree["nodes"].as_object().expect("it has nodes");
+        let node = nodes.values().find(|node| node["aria"]["role"] == role).unwrap_or_else(|| panic!("no {role}"));
+        let runs = node["children"].as_array().into_iter().flatten().map(|id| {
+            let key = id.as_str().map_or_else(|| id.to_string(), str::to_owned);
+            nodes[&key]["aria"]["value"].as_str().unwrap_or_default()
+        });
+        runs.collect()
+    }
+
     /// The part of the tree under the first node of this role, or of this role and name.
     pub fn tree_of(&mut self, role: &str) -> String {
         let tree = self.tree();

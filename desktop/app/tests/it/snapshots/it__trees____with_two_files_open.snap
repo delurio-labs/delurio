@@ -12,7 +12,7 @@ Main "shop" on_action=["Focus"]
     Tab "graphs/cafe/pay/flow.yaml" on_action=["Click","Focus"] selected=true position_in_set=1
       Button "Close graphs/cafe/pay/flow.yaml" on_action=["Click","Focus"]
   TabPanel "graphs/cafe/pay/flow.yaml"
-    MultilineTextInput "graphs/cafe/pay/flow.yaml" on_action=["Focus","SetValue"] value="id: graphs/cafe/pay/flow.yaml\n" <- keyboard
+    MultilineTextInput "graphs/cafe/pay/flow.yaml" on_action=["Focus","SetValue"] <- keyboard
       TextRun value="id: graphs/cafe/pay/flow.yaml\n"
       TextRun value=""
   Region "Problems"
