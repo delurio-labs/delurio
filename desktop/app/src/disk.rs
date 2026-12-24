@@ -15,9 +15,8 @@ use crate::{panels::FilePanel, window::MainView};
 /// when it comes to the front, and before it saves.
 pub(crate) fn watch(view: &Entity<MainView>, cx: &mut App) {
     view.update(cx, |view, cx| {
-        let Some(folder) = view.folder() else { return };
         let (tell, mut changes) = mpsc::unbounded();
-        let started = Watch::new(folder, move |seen| {
+        let started = Watch::new(view.folder(), move |seen| {
             // what goes unseen is found when the window comes to the front
             if let Seen::Changed(paths) = seen {
                 let _ = tell.unbounded_send(paths);

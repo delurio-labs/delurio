@@ -25,7 +25,7 @@ impl Shop {
     /// The same, in an app that has a window already.
     async fn another(files: &[&str], cx: &mut TestAppContext) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
-        let mut desk = Desk::open_folder(Some(dir.path()), cx).await;
+        let mut desk = Desk::open_folder(dir.path(), cx).await;
         for file in files {
             std::fs::write(dir.path().join(file), format!("id: {file}\n")).expect("a file in it");
             desk.open_file(file);

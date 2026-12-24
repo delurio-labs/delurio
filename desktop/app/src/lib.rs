@@ -11,7 +11,9 @@ pub mod instance;
 pub mod journal;
 mod menu_bar;
 pub mod panels;
+pub mod recents;
 mod saving;
+pub mod start;
 pub mod theme;
 pub mod window;
 
@@ -23,5 +25,7 @@ pub fn init(cx: &mut App) {
     theme::init(cx);
     folders::init(cx);
     journal::init(cx);
+    recents::init(cx);
+    start::init(cx);
     commands::init(cx);
 }

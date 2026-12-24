@@ -1,11 +1,13 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
 //! the parts its check runs in; a [`Place`] reads its files, saves them ([`File`]) and is watched for changes ([`Watch`]).
-//! What is edited and not saved is kept in a [`Journal`], and [`git`] says what it knows of the folder.
+//! What is edited and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says
+//! what it knows of a folder.
 //! Nothing here draws, and opening a folder runs none of its code.
 
 mod file;
 pub mod git;
 mod journal;
+mod recent;
 mod save;
 mod watch;
 
@@ -20,6 +22,7 @@ use delurio_lang::Workspace;
 
 pub use file::{File, ReadOnly};
 pub use journal::{Edits, Journal};
+pub use recent::{Kind, Looked, Recents, RecentsFile, Row};
 pub use save::SaveError;
 pub use watch::{Seen, Watch};
 
@@ -41,6 +44,15 @@ pub enum OpenError {
     /// The path is not UTF-8, which the checker's paths are.
     #[error("the path {} is not valid Unicode", .0.display())]
     NotUnicode(PathBuf),
+}
+
+impl OpenError {
+    /// Whether nothing is at the path any more. A path that leads through a file is one.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        let Self::Unreachable { source, .. } = self else { return false };
+        matches!(source.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+    }
 }
 
 /// A folder that is there and can be read, before anything in it is.

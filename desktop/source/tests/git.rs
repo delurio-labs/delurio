@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, io};
 
 use delurio_desktop_source::git::{Change, GitError, Head, Repository};
-use delurio_desktop_source::{Place, Seen, Watch};
+use delurio_desktop_source::{Kind, Place, Recents, Seen, Watch};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -119,14 +119,57 @@ fn every_worktree_is_listed_with_its_branch() -> Outcome {
     let beside = shop.dir.path().join("shop pay");
     // asked from one of them, it is all of them
     let listed = of(&beside)?.worktrees()?;
+    let mains: Vec<_> = listed.iter().map(|one| one.is_main).collect();
     let listed: Vec<_> = listed.iter().map(|one| (one.path.file_name(), one.head.clone(), one.is_gone)).collect();
     let branch = |name: &str| Head::Branch(name.to_owned());
     let folder = |name: &'static str| Some(std::ffi::OsStr::new(name));
     assert_eq!(listed.len(), 3);
+    assert_eq!(mains, [true, false, false]);
     assert_eq!(listed[0], (folder("shop"), branch("main"), false));
     assert!(listed.contains(&(folder("shop pay"), branch("pay"), false)), "{listed:?}");
     assert!(listed.contains(&(folder("gone"), branch("gone"), true)), "{listed:?}");
     assert_eq!(of(&beside)?.head()?, branch("pay"));
+    Ok(())
+}
+
+#[test]
+fn folders_are_grouped_by_the_repository_they_are_in() -> Outcome {
+    let shop = Shop::new()?;
+    shop.commit(&[("graphs/flow.yaml", "id: a\n")])?;
+    shop.git(&["worktree", "add", "--quiet", "../pay", "-b", "feat/pay"]);
+    shop.git(&["clone", "--quiet", "--bare", ".", "../bare"]);
+    let beside = |name: &str| shop.dir.path().join(name);
+    let bare = git_in(&beside("bare")).args(["worktree", "add", "--quiet", "../fix", "-b", "fix"]).status()?;
+    assert!(bare.success());
+    fs::create_dir(beside("notes"))?;
+
+    let mut recents = Recents::default();
+    for folder in ["fix", "notes", "pay", "shop/graphs"] {
+        recents.add(&Place::of(&beside(folder))?);
+    }
+    let looked = recents.look(usize::MAX);
+    assert!(recents.take(looked));
+    let rows: Vec<_> = recents.rows().into_iter().map(|row| (row.kind, row.is_nested)).collect();
+    let expected = [
+        // never opened, it heads its group
+        (Kind::Repository("shop".to_owned()), false),
+        (Kind::Loose("graphs".to_owned()), true),
+        (Kind::Worktree("feat/pay".to_owned()), true),
+        (Kind::Loose("notes".to_owned()), false),
+        (Kind::Worktree("fix".to_owned()), false),
+    ];
+    assert_eq!(rows, expected);
+
+    // gone, a worktree stays where it was; on another branch, it says so
+    fs::remove_dir_all(beside("pay"))?;
+    git_in(&beside("fix")).args(["switch", "--quiet", "--create", "later"]).status()?;
+    let looked = recents.look(usize::MAX);
+    assert!(recents.take(looked));
+    let rows: Vec<_> = recents.rows().into_iter().map(|row| (row.kind, row.is_nested)).collect();
+    assert_eq!(rows[2], expected[2]);
+    assert_eq!(rows[4].0, Kind::Worktree("later".to_owned()));
+    let looked = recents.look(usize::MAX);
+    assert!(!recents.take(looked), "nothing is new");
     Ok(())
 }
 
@@ -337,6 +380,10 @@ fn a_repository_runs_none_of_its_programs() -> Outcome {
     let repository = hostile.shop.repository()?;
     assert_eq!(repository.head()?, Head::Branch("main".to_owned()));
     assert_eq!(repository.worktrees()?.len(), 1);
+    let mut recents = Recents::default();
+    recents.add(&Place::of(&hostile.shop.path(""))?);
+    let looked = recents.look(1);
+    assert!(recents.take(looked), "the start window's look is one more question");
     let mut expected: BTreeMap<_, _> = READ.map(|file| (format!("{file}.yaml"), Change::Modified)).into();
     expected.insert("included.config".to_owned(), Change::Added);
     assert_eq!(repository.changed(None)?, expected);

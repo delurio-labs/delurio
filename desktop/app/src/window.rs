@@ -5,7 +5,7 @@ use std::{cell::Cell, collections::BTreeSet, io, path::PathBuf, rc::Rc};
 use delurio_desktop_source::{Edits, File, Place, ReadOnly, Watch};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions,
     base::{
@@ -22,17 +22,17 @@ use crate::{
     closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems, GoToReferences,
-        HidePanel, NextFile, NextPart, PreviousFile, PreviousPart, Save,
+        HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Save,
     },
     disk,
     docks::Docks,
-    journal,
+    folders, journal,
     menu_bar::MenuBar,
     panels::{Did, FilePanel, News, Side, SidePanel},
     saving, theme,
 };
 
-/// The app's name. A window with no folder has it for its title, and a screen reader calls its content so.
+/// The app's name. The start window has it for its title, and a screen reader calls its content so.
 pub const NAME: &str = "delurio";
 
 /// The app's id, which a Linux desktop matches the window to its desktop entry by.
@@ -57,8 +57,8 @@ impl Way {
 
 /// The window's content.
 pub struct MainView {
-    folder: Option<Place>,
-    /// The folder's name and its branch, or else the app's name.
+    folder: Place,
+    /// The folder's name and its branch.
     name: SharedString,
     branch: Branch,
     /// Where the keyboard is when no part of the window has it, so that its keys still work.
@@ -98,14 +98,14 @@ struct Part {
 }
 
 impl MainView {
-    fn new(folder: Option<&Place>, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    fn new(folder: &Place, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let no_file = Rc::new(Cell::new(true));
         let view = cx.weak_entity();
         let docks = cx.new(|cx| {
             let look = Docks { edges: DockSkin::new(cx), view, no_file: no_file.clone() };
             DockArea::new("docks", None, window, cx).with_renderer(Rc::new(look))
         });
-        let sides = Side::ALL.map(|side| cx.new(|cx| SidePanel::new(side, folder.is_some(), window, cx)));
+        let sides = Side::ALL.map(|side| cx.new(|cx| SidePanel::new(side, window, cx)));
         docks.update(cx, |docks, cx| {
             let [files, outline, references, problems] = sides.clone();
             let alone = |panel| DockLayout::tabs().panel(panel);
@@ -122,11 +122,11 @@ impl MainView {
         sides[0].read(cx).content().focus(window, cx);
 
         Self {
-            folder: folder.cloned(),
+            folder: folder.clone(),
             name: name(folder, None),
             branch: Branch::default(),
             keyboard: cx.focus_handle(),
-            menu_bar: cx.new(MenuBar::new),
+            menu_bar: cx.new(|cx| MenuBar::new(commands::folder_menus, cx)),
             docks,
             sides,
             files: Vec::new(),
@@ -155,8 +155,7 @@ impl MainView {
     ///
     /// # Errors
     ///
-    /// The task ends with the system's error when the file cannot be read, and with
-    /// [`NotFound`](io::ErrorKind::NotFound) when no folder is open.
+    /// The task ends with the system's error when the file cannot be read.
     pub fn open_path(
         &mut self,
         path: impl Into<SharedString>,
@@ -164,7 +163,7 @@ impl MainView {
         cx: &mut Context<'_, Self>,
     ) -> Task<io::Result<()>> {
         let path = path.into();
-        let Some(folder) = self.folder.clone() else { return Task::ready(Err(io::ErrorKind::NotFound.into())) };
+        let folder = self.folder.clone();
         cx.spawn_in(window, async move |view, cx| {
             let name = path.clone();
             let file = cx.background_spawn(async move { folder.read(&name) }).await?;
@@ -220,7 +219,7 @@ impl MainView {
                 view.not_saved = None;
                 view.said = None;
                 view.mark_edited(window, cx);
-                journal::follow(view.folder.as_ref(), file, cx);
+                journal::follow(&view.folder, file, cx);
                 let file = file.read(cx);
                 if file.is_in_question() && !file.is_edited(cx) {
                     // the edits it asked about are undone: the file on disk is the one to show
@@ -232,7 +231,7 @@ impl MainView {
         .detach();
         cx.observe_in(&file, window, |view, file, window, cx| {
             view.mark_edited(window, cx);
-            journal::follow(view.folder.as_ref(), &file, cx);
+            journal::follow(&view.folder, &file, cx);
         })
         .detach();
         self.files.push(file.clone());
@@ -305,8 +304,8 @@ impl MainView {
 
     /// The folder the window is for.
     #[must_use]
-    pub fn folder(&self) -> Option<&Place> {
-        self.folder.as_ref()
+    pub fn folder(&self) -> &Place {
+        &self.folder
     }
 
     /// Has `watch` say when the folder changes.
@@ -320,8 +319,7 @@ impl MainView {
 
     /// Watches the folders outside this one that the open files are in.
     fn watch_outside(&mut self, cx: &Context<'_, Self>) {
-        let Some(folder) = &self.folder else { return };
-        let outside = self.files.iter().filter_map(|file| folder.folder_outside(file.read(cx).path()));
+        let outside = self.files.iter().filter_map(|file| self.folder.folder_outside(file.read(cx).path()));
         for folder in outside.collect::<Vec<_>>() {
             self.watch_folder(folder);
         }
@@ -346,7 +344,7 @@ impl MainView {
 
     /// Names the window after its folder and the folder's branch.
     pub(crate) fn rename(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let name = name(self.folder.as_ref(), self.branch.name.as_ref());
+        let name = name(&self.folder, self.branch.name.as_ref());
         if name != self.name {
             window.set_window_title(&name);
             self.name = name;
@@ -356,7 +354,6 @@ impl MainView {
 
     /// Reads the open files again. One that changed on disk is shown as it is there now; one with edits is asked about.
     pub fn look_at_disk(&mut self, cx: &mut Context<'_, Self>) {
-        let Some(folder) = self.folder.clone() else { return };
         if self.looking {
             self.look_again = true;
             return;
@@ -365,6 +362,7 @@ impl MainView {
             return;
         }
         self.looking = true;
+        let folder = self.folder.clone();
         let files = self.files.iter().map(|file| (file.clone(), file.read(cx).path().clone(), file.read(cx).turn()));
         let files: Vec<_> = files.collect();
         let paths: Vec<_> = files.iter().map(|(_, path, _)| path.clone()).collect();
@@ -462,8 +460,7 @@ impl MainView {
 
     /// Says that a file could not be saved, and why.
     pub(crate) fn say_not_saved(&mut self, file: &str, why: &str, cx: &mut Context<'_, Self>) {
-        let kept =
-            if journal::holds(self.folder.as_ref(), file, cx) { "kept, here and in the journal" } else { "kept here" };
+        let kept = if journal::holds(&self.folder, file, cx) { "kept, here and in the journal" } else { "kept here" };
         self.not_saved = Some(format!("{file} couldn't be saved: {why}. Your edits are {kept}.").into());
         cx.notify();
     }
@@ -602,6 +599,7 @@ impl Render for MainView {
             .test_support()
             .key_context(commands::CONTEXT)
             .track_focus(&self.keyboard)
+            .on_action(|_: &OpenFolder, _, cx| folders::choose(cx))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &CloseFile, window, cx| {
                 if let Some(file) = this.front_file().cloned() {
@@ -644,31 +642,42 @@ impl Render for MainView {
     }
 }
 
-fn name(folder: Option<&Place>, branch: Option<&SharedString>) -> SharedString {
-    match (folder, branch) {
-        (Some(folder), Some(branch)) => format!("{}, {branch}", folder.name()).into(),
-        (Some(folder), None) => folder.name().to_owned().into(),
-        (None, _) => NAME.into(),
+fn name(folder: &Place, branch: Option<&SharedString>) -> SharedString {
+    match branch {
+        Some(branch) => format!("{}, {branch}", folder.name()).into(),
+        None => folder.name().to_owned().into(),
     }
 }
 
-/// Opens a window for the folder, centred on the main display. [`crate::folders::open`] is the way in: it knows
-/// whether the folder has a window already.
-pub(crate) fn open(folder: Option<&Place>, cx: &mut App) -> Task<anyhow::Result<(AnyWindowHandle, Entity<MainView>)>> {
+/// Opens a window of the app, centred on the main display.
+pub(crate) fn open_window<V: Render>(
+    title: SharedString,
+    size: Size<Pixels>,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<anyhow::Result<(AnyWindowHandle, Entity<V>)>> {
     // with no display named, GPUI on Linux starts without one and gives a window nobody can see or close
     if cx.compositor_name() == "headless" {
         return Task::ready(Err(anyhow::anyhow!("there is no display: neither WAYLAND_DISPLAY nor DISPLAY names one")));
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1280.), px(800.)), cx))),
-        titlebar: Some(TitlebarOptions { title: Some(name(folder, None)), ..Default::default() }),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+        titlebar: Some(TitlebarOptions { title: Some(title), ..Default::default() }),
         app_id: Some(APP_ID.into()),
         ..Default::default()
     };
-    let folder = folder.cloned();
     gpui_kit::open_window(options, cx, move |window, cx| {
         theme::follow_system(window, cx);
-        let view = cx.new(|cx| MainView::new(folder.as_ref(), window, cx));
+        build(window, cx)
+    })
+}
+
+/// Opens a window for the folder. [`crate::folders::open`] is the way in: it knows whether the folder has a window
+/// already.
+pub(crate) fn open(folder: &Place, cx: &mut App) -> Task<anyhow::Result<(AnyWindowHandle, Entity<MainView>)>> {
+    let (title, folder) = (name(folder, None), folder.clone());
+    open_window(title, size(px(1280.), px(800.)), cx, move |window, cx| {
+        let view = cx.new(|cx| MainView::new(&folder, window, cx));
         let content = view.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
             content.upgrade().is_none_or(|view| closing::may_close(&view, window, cx))

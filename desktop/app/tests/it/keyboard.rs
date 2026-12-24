@@ -136,5 +136,5 @@ async fn opening_an_open_file_shows_its_tab_and_keeps_its_edits(cx: &mut TestApp
 async fn the_window_closes_by_key(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx).await;
     desk.cx.simulate_keystrokes(&main_key("shift-w"));
-    assert_eq!(cx.windows().len(), 0);
+    assert!(!desk.is_open());
 }

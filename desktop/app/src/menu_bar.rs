@@ -5,7 +5,7 @@
 //! itself instead of the view the person came from. Its popup menu does both right and is used here.
 
 use gpui_kit::{
-    ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    App, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     KeyBinding, MouseButton, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, anchored,
     base::{
@@ -21,13 +21,15 @@ use gpui_kit::{
     px,
 };
 
-use crate::commands::{self, Entry, MENU_NAMES};
+use crate::commands::{Entry, MenuModel};
 
 const CONTEXT: &str = "DelurioMenuBar";
 
 pub(crate) struct MenuBar {
-    /// The menus' names, which take the focus.
-    names: [FocusHandle; MENU_NAMES.len()],
+    /// The window's menus as they are now.
+    menus: fn(&App) -> Vec<MenuModel>,
+    /// The menus' names, and what takes the focus on each.
+    names: Vec<(&'static str, FocusHandle)>,
     /// The menu Tab stops at: the last one the keyboard was on.
     current: usize,
     open: Option<Open>,
@@ -42,7 +44,7 @@ struct Open {
 }
 
 impl MenuBar {
-    pub(crate) fn new(cx: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(menus: fn(&App) -> Vec<MenuModel>, cx: &mut Context<'_, Self>) -> Self {
         let here = Some(CONTEXT);
         cx.bind_keys([
             KeyBinding::new("left", SelectLeft, here),
@@ -52,7 +54,8 @@ impl MenuBar {
             KeyBinding::new("down", SelectDown, here),
             KeyBinding::new("escape", Cancel, here),
         ]);
-        Self { names: std::array::from_fn(|_| cx.focus_handle()), current: 0, open: None, came_from: None }
+        let names = menus(cx).into_iter().map(|menu| (menu.name, cx.focus_handle())).collect();
+        Self { menus, names, current: 0, open: None, came_from: None }
     }
 
     /// Moves the keyboard to the first menu, unopened.
@@ -63,7 +66,7 @@ impl MenuBar {
 
     /// Keeps where the person is, unless that is the bar itself.
     fn remember(&mut self, window: &Window, cx: &Context<'_, Self>) {
-        if self.open.is_none() && !self.names.iter().any(|name| name.is_focused(window)) {
+        if self.open.is_none() && !self.names.iter().any(|(_, name)| name.is_focused(window)) {
             self.came_from = window.focused(cx);
         }
     }
@@ -73,13 +76,13 @@ impl MenuBar {
         if self.open.is_some() {
             self.open(menu, window, cx);
         } else {
-            self.names[menu].focus(window, cx);
+            self.names[menu].1.focus(window, cx);
         }
         cx.notify();
     }
 
     fn step(&mut self, by: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        self.move_to((self.current + by) % MENU_NAMES.len(), window, cx);
+        self.move_to((self.current + by) % self.names.len(), window, cx);
     }
 
     /// Home and End, on the bar alone: in an open menu they are about its items, not about another menu.
@@ -90,8 +93,8 @@ impl MenuBar {
     }
 
     fn open(&mut self, menu: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
-        let Some(model) = commands::menus(cx).into_iter().nth(menu) else { return };
-        let target = self.came_from.clone().unwrap_or_else(|| self.names[menu].clone());
+        let Some(model) = (self.menus)(cx).into_iter().nth(menu) else { return };
+        let target = self.came_from.clone().unwrap_or_else(|| self.names[menu].1.clone());
         let popup = PopupMenu::build(window, cx, |popup, _, _| {
             let popup = popup.accessibility_label(model.name).action_context(target);
             model.entries.into_iter().fold(popup, |popup, entry| match entry {
@@ -147,9 +150,9 @@ impl Render for MenuBar {
             .test_support()
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &SelectRight, window, cx| this.step(1, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectLeft, window, cx| this.step(MENU_NAMES.len() - 1, window, cx)))
+            .on_action(cx.listener(|this, _: &SelectLeft, window, cx| this.step(this.names.len() - 1, window, cx)))
             .on_action(cx.listener(|this, _: &SelectFirst, window, cx| this.jump(0, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, window, cx| this.jump(MENU_NAMES.len() - 1, window, cx)))
+            .on_action(cx.listener(|this, _: &SelectLast, window, cx| this.jump(this.names.len() - 1, window, cx)))
             .on_action(cx.listener(|this, _: &SelectDown, window, cx| this.open(this.current, window, cx)))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.leave(window, cx)))
             .flex()
@@ -160,9 +163,9 @@ impl Render for MenuBar {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().title_bar)
-            .children(MENU_NAMES.into_iter().enumerate().map(|(menu, name)| {
+            .children(self.names.iter().enumerate().map(|(menu, &(name, ref handle))| {
                 let is_open = self.is_open(menu);
-                let handle = self.names[menu].clone().tab_stop(menu == self.current);
+                let handle = handle.clone().tab_stop(menu == self.current);
                 div()
                     .id(("menu", menu))
                     .role(Role::MenuItem)
@@ -170,7 +173,7 @@ impl Render for MenuBar {
                     .aria_expanded(is_open)
                     // counted from 0, as AccessKit does
                     .aria_position_in_set(menu)
-                    .aria_size_of_set(MENU_NAMES.len())
+                    .aria_size_of_set(self.names.len())
                     .test_support()
                     .track_focus(&handle)
                     .relative()
