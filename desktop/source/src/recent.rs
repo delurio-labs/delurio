@@ -310,7 +310,8 @@ mod tests {
             recents.add(&Place::of(folder)?);
         }
         let paths: Vec<_> = recents.rows().into_iter().map(|row| row.path).collect();
-        assert_eq!(paths, [shop.join("../shop"), notes]);
+        // as it was last asked for, which Windows writes without the `..`
+        assert_eq!(paths, [std::path::absolute(shop.join("../shop"))?, notes]);
         Ok(())
     }
 
