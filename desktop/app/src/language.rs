@@ -221,13 +221,24 @@ impl Language {
     }
 
     /// The server's answer, null when it has none.
-    fn ask(&mut self, method: &str, params: Value) -> impl Future<Output = Value> + use<> {
+    pub(crate) fn ask(&mut self, method: &str, params: Value) -> impl Future<Output = Value> + use<> {
         self.asked += 1;
         let id = RequestId::from(self.asked);
         let (answer, answered) = oneshot::channel();
         self.waiting.insert(id.clone(), answer);
         (self.server)(Request::new(id, method.to_owned(), params).into());
         answered.map(Result::unwrap_or_default)
+    }
+
+    /// The server's answer about a file.
+    pub(crate) fn ask_about(
+        &mut self,
+        file: &str,
+        method: &str,
+        mut params: Value,
+    ) -> impl Future<Output = Value> + use<> {
+        params["textDocument"] = json!({ "uri": self.uri(file) });
+        self.ask(method, params)
     }
 
     fn uri(&self, file: &str) -> String {

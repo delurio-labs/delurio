@@ -3,7 +3,7 @@
 
 use gpui_kit::{
     Action, App, KeyBinding, Menu, MenuItem, actions,
-    base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    base::input::{Copy, Cut, GoToDefinition, Paste, Redo, SelectAll, ShowCompletions, ShowHover, Undo},
 };
 
 use crate::{
@@ -85,6 +85,10 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new(main_key!("shift-m"), GoToProblems, here),
         KeyBinding::new("shift-escape", HidePanel, here),
         KeyBinding::new("f10", GoToMenuBar, here),
+        KeyBinding::new("f12", GoToDefinition, here),
+        KeyBinding::new(main_key!("i"), ShowHover, here),
+        // on a Mac too: with Command it is the system's search
+        KeyBinding::new("ctrl-space", ShowCompletions, here),
     ]);
     // the window it was pressed in can be asked about only once it is done with the key
     cx.on_action(|_: &Quit, cx| cx.defer(closing::quit));
@@ -201,6 +205,10 @@ pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
                 command("Copy", Copy),
                 command("Paste", Paste),
                 command("Select all", SelectAll),
+                Entry::Separator,
+                command("Complete the name", ShowCompletions),
+                command("What is this name?", ShowHover),
+                command("Go to definition", GoToDefinition),
             ],
         },
         MenuModel { name: "View", entries: view },

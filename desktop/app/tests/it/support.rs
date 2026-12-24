@@ -150,6 +150,15 @@ impl Desk {
         self.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).text(cx).to_string())
     }
 
+    /// The caret's line and character in the file in front, from 0.
+    pub fn caret(&mut self) -> (usize, usize) {
+        let text = self.text();
+        let view = self.view.clone();
+        let at = self.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).caret(cx));
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        (text[..at].matches('\n').count(), line.chars().count())
+    }
+
     /// The name on each tab, and which one is in front.
     pub fn tabs(&mut self) -> Vec<(String, bool)> {
         let tree = self.tree();

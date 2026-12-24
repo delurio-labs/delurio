@@ -161,3 +161,111 @@ async fn a_file_that_changed_on_disk_is_judged_as_it_is_there(cx: &mut TestAppCo
     let marks = desk.marks_when(says("T0: "));
     assert!(marks.iter().any(|(on, _)| on.contains("flaw")), "{marks:#?}");
 }
+
+/// The screens of that flow.
+const UI: &str = "\
+schema: delurio-graph/0
+kind: ui
+id: shop.pay.ui
+flow: shop.pay
+nodes:
+  # 😀 ğşıİ 日本語
+  heading: { type: text, text: Öde, in: [asking] }
+";
+
+/// What is selected in the file in front, and the file.
+fn selected(desk: &mut Desk) -> (String, String) {
+    let view = desk.view.clone();
+    desk.cx.update(|_, cx| {
+        let file = view.read(cx).front_file().expect("a file is open").read(cx);
+        (file.path().to_string(), file.selected(cx).to_string())
+    })
+}
+
+/// The names offered at the caret.
+fn offered(desk: &mut Desk) -> Vec<String> {
+    let tree = desk.tree();
+    let menu = tree.lines().skip_while(|line| !line.starts_with("  List "));
+    let names = menu.filter_map(|line| line.trim_start().strip_prefix("MenuItem \""));
+    names.map(|line| line.split('"').next().unwrap_or_default().to_owned()).collect()
+}
+
+const NONE: [&str; 0] = [];
+
+/// Moves the caret into `paid` of `PAY: { target: paid }`.
+const TO_PAID: &str = "down down down down down down down down down end left left left";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn f12_goes_to_where_a_name_is_given(cx: &mut TestAppContext) {
+    let mut desk = shop(cx).await;
+    desk.press(TO_PAID);
+    desk.press("f12");
+    let there = desk.when(selected, |(_, words)| !words.is_empty());
+    assert_eq!(there, (FLOW.to_owned(), "paid".to_owned()));
+    // the one that gives it, not the one that names it
+    desk.press("left");
+    assert_eq!(desk.caret(), (14, 2));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn f12_opens_the_file_a_name_is_given_in(cx: &mut TestAppContext) {
+    let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, PAY), ("pay/ui.yaml", UI)], cx).await;
+    desk.open_path("pay/ui.yaml").await;
+    // on `asking` of the last line, after a comment whose characters are of every length
+    desk.press("down down down down down down end left left left");
+    desk.press("f12");
+    let there = desk.when(selected, |(file, words)| file == FLOW && !words.is_empty());
+    assert_eq!(there.1, "asking");
+    assert_eq!(desk.tabs(), [("pay/ui.yaml".to_owned(), false), (FLOW.to_owned(), true)]);
+    assert_eq!(desk.keyboard(), format!("MultilineTextInput \"{FLOW}\""));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn a_name_is_offered_as_one_types_it(cx: &mut TestAppContext) {
+    let mut desk = shop(cx).await;
+    desk.press(TO_PAID);
+    desk.press("right backspace backspace i");
+    assert_eq!(desk.when(offered, |names| !names.is_empty()), ["paid"]);
+    desk.press("enter");
+    desk.when(Desk::text, |text| text == PAY);
+
+    // the whole name typed leaves nothing to choose
+    desk.press("backspace d");
+    desk.marks_when(<[_]>::is_empty);
+    assert_eq!(offered(&mut desk), NONE);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn every_name_that_fits_is_offered_by_key(cx: &mut TestAppContext) {
+    let mut desk = shop(cx).await;
+    desk.press(TO_PAID);
+    desk.press("right backspace backspace backspace backspace ctrl-space");
+    // in the order the flow gives them
+    assert_eq!(desk.when(offered, |names| !names.is_empty()), ["asking", "alone", "paid"]);
+    let said = "Status \"3 names offered: asking, alone, paid\"";
+    assert!(desk.tree().contains(said), "a screen reader is told: {}", desk.tree());
+    desk.press("escape");
+    assert_eq!(offered(&mut desk), NONE);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
+async fn a_name_says_what_it_is(cx: &mut TestAppContext) {
+    let mut desk = shop(cx).await;
+    desk.press(TO_PAID);
+    desk.press(&main_key("i"));
+    let words = "state paid · flow shop.pay\\nÖdendi\\nan exit (type: final)";
+    desk.when(Desk::tree, |tree| tree.contains(&format!("Status \"{words}")));
+
+    // told until the caret moves, and that there is nothing to tell too
+    desk.press("home");
+    assert!(!desk.tree().contains("Status"));
+    desk.press(&main_key("i"));
+    desk.when(Desk::tree, |tree| tree.contains("Status \"Nothing is known of this place.\""));
+    desk.press("f12");
+    desk.when(Desk::tree, |tree| tree.contains("Status \"This is given nowhere in the folder.\""));
+}
