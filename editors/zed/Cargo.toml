@@ -1,0 +1,20 @@
+# The Zed extension: a workspace of its own, as Zed builds it, so the CLI's workspace (`crates/*`) never holds it.
+[workspace]
+resolver = "3"
+
+[package]
+name = "delurio-zed"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+repository = "https://github.com/delurio-labs/delurio"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false # what it decides is in host.js, server.js and schemas.js, which Node's tests hold
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+zed_extension_api = "0.7.0"

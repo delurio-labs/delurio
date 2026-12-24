@@ -1,0 +1,4 @@
+.zed-test/
+extension.wasm
+headless/last.png
+target/

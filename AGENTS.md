@@ -21,6 +21,8 @@ format; [README.md](README.md) is what the commands do.
   opens a folder of graphs, reads, saves and watches its files, keeps the journal of unsaved edits and asks git about
   the folder. Its workflow is `.github/workflows/desktop.yml`.
 - `editors/vscode`: a dev extension that starts the pinned `delurio lsp` in VS Code (its README.md); never published.
+- `editors/zed`: the same for Zed (its README.md): a Cargo workspace of its own, built to WebAssembly, which chooses the
+  delurio and the schemas with `editors/vscode`'s `server.js` and `schemas.js`; never published.
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
 - `alias/`: the npm package `delurio`, @delurio/cli at the same version under its own name (`pnpm dlx delurio init`).
