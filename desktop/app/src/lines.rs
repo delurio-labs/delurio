@@ -24,7 +24,11 @@ use crate::places;
 /// and no longer one.
 const MOST: usize = u8::MAX as usize;
 
-/// How long an edit of many places is looked at for the lines it left alone. After that, more of them are made again.
+/// An edit of no more lines than this, before and after, is looked at to the end for the lines it left alone. That takes
+/// a few milliseconds at most, and on a busy machine a clock could run out before the first line.
+const FEW: usize = 500;
+
+/// How long an edit of more lines is looked at. After that, more of them are made again.
 const PATIENCE: Duration = Duration::from_millis(5);
 
 /// The lines of a text, as they were when it was last followed.
@@ -75,7 +79,8 @@ impl Lines {
         let mut left = self.all.splice(first..first + old.len(), []).map(Some).collect::<Vec<_>>();
         let mut next = self.next;
         let mut lines = Vec::with_capacity(new.len());
-        let ops = similar::capture_diff_slices_deadline(Algorithm::Myers, old, new, Some(Instant::now() + PATIENCE));
+        let deadline = (old.len() + new.len() > FEW).then(|| Instant::now() + PATIENCE);
+        let ops = similar::capture_diff_slices_deadline(Algorithm::Myers, old, new, deadline);
         for op in ops {
             let (was, is) = (op.old_range(), op.new_range());
             let is_same = matches!(op, DiffOp::Equal { .. });
