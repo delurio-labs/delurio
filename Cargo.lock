@@ -457,7 +457,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "delurio"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "crossbeam-channel",
  "delurio-check",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-check"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "delurio-core",
  "delurio-lang",
@@ -485,7 +485,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-core"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "fixed_decimal",
  "icu_collator",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-lang"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "delurio-core",
  "libc",
@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-node"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "delurio",
  "delurio-core",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-page"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "delurio-core",
  "indexmap",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-replay"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
