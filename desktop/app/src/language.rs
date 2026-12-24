@@ -4,7 +4,7 @@
 //! are checks in a process of their own.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fmt::Write as _,
     future::Future,
     io, thread,
@@ -97,6 +97,25 @@ impl Found {
     /// The finding in words, its tier first, then its age when the text changed since its check.
     #[must_use]
     pub fn words(&self, now: SystemTime) -> String {
+        self.said(now, &self.rule)
+    }
+
+    /// The same, with the place it is at.
+    pub(crate) fn words_at(&self, place: &str, now: SystemTime) -> String {
+        self.said(now, &format!("{}, {place}", self.rule))
+    }
+
+    /// What it finds, however old it is and whichever tier found it.
+    pub(crate) fn about(&self) -> String {
+        format!("{} {}", self.rule, self.message)
+    }
+
+    /// The version that found it, in a folder that pins none.
+    pub(crate) fn unpinned(&self) -> Option<&str> {
+        self.from.as_deref()?.strip_suffix(", no pin")
+    }
+
+    fn said(&self, now: SystemTime, rule: &str) -> String {
         let mut words = self.tier.clone().unwrap_or_default();
         if let Some(since) = self.old_since {
             let _ = write!(words, ", {} old", age(now.duration_since(since).unwrap_or_default()));
@@ -107,7 +126,7 @@ impl Found {
         if !words.is_empty() {
             words.push_str(": ");
         }
-        let _ = write!(words, "{} ({})", self.message, self.rule);
+        let _ = write!(words, "{} ({rule})", self.message);
         words
     }
 }
@@ -145,9 +164,9 @@ pub(crate) struct Language {
     root: String,
     server: Box<dyn Fn(Message)>,
     asked: i32,
-    waiting: HashMap<RequestId, oneshot::Sender<Value>>,
+    waiting: HashMap<RequestId, oneshot::Sender<Result<Value, String>>>,
     open: HashMap<String, Open>,
-    found: HashMap<String, Vec<Found>>,
+    found: BTreeMap<String, Vec<Found>>,
     /// Says the ages anew, while there are any.
     ages: Option<Task<()>>,
 }
@@ -201,14 +220,17 @@ impl Language {
                 asked: 0,
                 waiting: HashMap::new(),
                 open: HashMap::new(),
-                found: HashMap::new(),
+                found: BTreeMap::new(),
                 ages: None,
             };
             drop(language.ask(
                 "initialize",
                 json!({
                     "rootUri": uri_of(&language.root),
-                    "capabilities": { "experimental": { (delurio_lsp::AGES_CAPABILITY): true } },
+                    "capabilities": { "experimental": {
+                        (delurio_lsp::AGES_CAPABILITY): true,
+                        (delurio_lsp::KINDS_CAPABILITY): true,
+                    } },
                 }),
             ));
             language.tell("initialized", json!({}));
@@ -222,12 +244,17 @@ impl Language {
 
     /// The server's answer, null when it has none.
     pub(crate) fn ask(&mut self, method: &str, params: Value) -> impl Future<Output = Value> + use<> {
+        self.ask_or_why(method, params).map(Result::unwrap_or_default)
+    }
+
+    /// The server's answer, or its words for why it gives none.
+    fn ask_or_why(&mut self, method: &str, params: Value) -> impl Future<Output = Result<Value, String>> + use<> {
         self.asked += 1;
         let id = RequestId::from(self.asked);
         let (answer, answered) = oneshot::channel();
         self.waiting.insert(id.clone(), answer);
         (self.server)(Request::new(id, method.to_owned(), params).into());
-        answered.map(Result::unwrap_or_default)
+        answered.map(|answer| answer.unwrap_or_else(|_| Err("the checker stopped".to_owned())))
     }
 
     /// The server's answer about a file.
@@ -239,6 +266,17 @@ impl Language {
     ) -> impl Future<Output = Value> + use<> {
         params["textDocument"] = json!({ "uri": self.uri(file) });
         self.ask(method, params)
+    }
+
+    /// The same, or why there is none.
+    pub(crate) fn ask_about_or_why(
+        &mut self,
+        file: &str,
+        method: &str,
+        mut params: Value,
+    ) -> impl Future<Output = Result<Value, String>> + use<> {
+        params["textDocument"] = json!({ "uri": self.uri(file) });
+        self.ask_or_why(method, params)
     }
 
     fn uri(&self, file: &str) -> String {
@@ -256,7 +294,7 @@ impl Language {
             Message::Response(response) => {
                 if let Some(answer) = self.waiting.remove(&response.id) {
                     // whoever asked may have gone on
-                    let _ = answer.send(response.response_result.unwrap_or_default());
+                    let _ = answer.send(response.response_result.map_err(|error| error.message));
                 }
             }
             Message::Notification(said) if said.method == "textDocument/publishDiagnostics" => {
@@ -323,6 +361,11 @@ impl Language {
     /// What was found in a file, from its top.
     pub(crate) fn found(&self, file: &str) -> &[Found] {
         self.found.get(file).map_or(&[], Vec::as_slice)
+    }
+
+    /// What was found in the folder, file by file.
+    pub(crate) fn all_found(&self) -> impl Iterator<Item = (&str, &[Found])> {
+        self.found.iter().map(|(file, found)| (file.as_str(), found.as_slice()))
     }
 
     /// Gives the server the file's text as it is on screen, whether or not it had one before.

@@ -51,6 +51,13 @@ pub(crate) fn place_of(text: &Rope, byte: usize) -> Position {
     Position::new(count(row), count(column))
 }
 
+/// The line a byte is on, without its end.
+pub(crate) fn line_at(text: &Rope, byte: usize) -> String {
+    let start = text.line_start_offset(text.offset_to_point(byte).row);
+    let end = start + text.line_len(text.offset_to_point(byte).row);
+    text.slice(start..end).to_string()
+}
+
 /// The same range as the editor counts it.
 pub(crate) fn for_editor(text: &Rope, bytes: &Range<usize>) -> lsp_types::Range {
     lsp_types::Range::new(text.offset_to_position(bytes.start), text.offset_to_position(bytes.end))

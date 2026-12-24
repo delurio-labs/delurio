@@ -1,15 +1,15 @@
-//! What the window's docks hold: the side panels, and a tab for each open file. What the side panels list comes with
-//! the folder; until then each says it is empty.
+//! What the window's docks hold: the side panels, and a tab for each open file.
 
 use std::{ops::Range, time::SystemTime};
 
 use delurio_desktop_source::{File, ReadOnly};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window,
+    KeyBinding, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
     base::{
         TestSupportExt as _,
+        actions::{SelectDown, SelectFirst, SelectLast, SelectUp},
         dock::{DockPlacement, Panel, PanelEvent},
         input::{Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, ShowHover},
     },
@@ -18,10 +18,18 @@ use gpui_kit::{
         input::{Editor, EditorState, InputEvent, Rope},
         live_region::LiveRegion,
     },
-    div, px,
+    div,
+    prelude::FluentBuilder as _,
+    px,
 };
 
-use crate::{language::Found, places, tongue};
+use crate::{
+    history::Edit,
+    language::Found,
+    places,
+    rows::{self, Row},
+    tongue,
+};
 
 /// A side panel of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,14 +75,34 @@ impl Side {
         }
     }
 
+    /// What it says before anything is listed in it.
     fn empty(self) -> &'static str {
         match self {
             Self::Files => "The folder's files are not listed yet.",
-            Self::Outline => "No outline.",
-            Self::References => "No references.",
-            Self::Problems => "The findings are not listed here yet. They are marked in the text.",
+            Self::Outline => NO_OUTLINE,
+            Self::References => "Shift+F12 lists here where the name at the caret is used.",
+            Self::Problems => NOT_CHECKED,
         }
     }
+}
+
+/// What the outline says with no file in front.
+pub(crate) const NO_OUTLINE: &str = "No file is open.";
+
+/// What the problems say in an app that judges nothing.
+pub(crate) const NOT_CHECKED: &str = "This folder isn't checked.";
+
+/// The key context of a side panel's rows.
+const LIST: &str = "DelurioRows";
+
+pub(crate) fn init(cx: &mut App) {
+    let here = Some(LIST);
+    cx.bind_keys([
+        KeyBinding::new("up", SelectUp, here),
+        KeyBinding::new("down", SelectDown, here),
+        KeyBinding::new("home", SelectFirst, here),
+        KeyBinding::new("end", SelectLast, here),
+    ]);
 }
 
 /// A side panel: a region with its heading and its list.
@@ -84,15 +112,40 @@ pub(crate) struct SidePanel {
     /// The dock's frame around the panel, no stop of Tab's. The dock tracks what [`Focusable`] gives it ahead of all
     /// that it draws: were that the list, Shift-Tab would stay on it, and in a file Tab would pass the tabs by.
     frame: FocusHandle,
+    /// The one stop of Tab's in the panel: the row the keyboard was last on, or the list while it has none.
     list: FocusHandle,
+    rows: Vec<Row>,
+    /// That row, by its place in `rows`.
+    current: usize,
+    /// What the list says while it has no row.
+    empty: SharedString,
+    /// What is said over the rows.
+    note: Option<SharedString>,
+    scroll: ScrollHandle,
     _framed: Subscription,
 }
+
+/// The person chose a row: the file and the place in it to go to.
+pub(crate) struct Chosen(pub(crate) SharedString, pub(crate) lsp_types::Range);
+
+impl EventEmitter<Chosen> for SidePanel {}
 
 impl SidePanel {
     pub(crate) fn new(side: Side, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let frame = cx.focus_handle();
         let framed = cx.on_focus(&frame, window, |this, window, cx| this.list.focus(window, cx));
-        Self { side, shown: true, frame, list: cx.focus_handle().tab_stop(true), _framed: framed }
+        Self {
+            side,
+            shown: true,
+            frame,
+            list: cx.focus_handle().tab_stop(true),
+            rows: Vec::new(),
+            current: 0,
+            empty: side.empty().into(),
+            note: None,
+            scroll: ScrollHandle::new(),
+            _framed: framed,
+        }
     }
 
     /// What takes the keyboard in the panel: its list.
@@ -111,6 +164,92 @@ impl SidePanel {
     pub(crate) fn set_shown(&mut self, shown: bool, cx: &mut Context<'_, Self>) {
         self.shown = shown;
         cx.notify();
+    }
+
+    pub(crate) fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// Lists these rows, or says `empty` when there are none. The keyboard stays on the row it is on.
+    pub(crate) fn list(&mut self, rows: Vec<Row>, empty: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+        let empty = empty.into();
+        if self.rows != rows || self.empty != empty {
+            self.current = rows::stay(&self.rows, self.current, &rows);
+            (self.rows, self.empty) = (rows, empty);
+            cx.notify();
+        }
+    }
+
+    /// Moves to the first row, for a list of something else than before.
+    pub(crate) fn go_to_first(&mut self, cx: &mut Context<'_, Self>) {
+        self.go_to(0, cx);
+    }
+
+    pub(crate) fn set_note(&mut self, note: Option<SharedString>, cx: &mut Context<'_, Self>) {
+        if self.note != note {
+            self.note = note;
+            cx.notify();
+        }
+    }
+
+    /// Makes this row the one the keyboard is on, when it is in the list, and brings it into view.
+    fn go_to(&mut self, at: usize, cx: &mut Context<'_, Self>) {
+        if at < self.rows.len() {
+            self.current = at;
+            self.scroll.scroll_to_item(at);
+            cx.notify();
+        }
+    }
+
+    fn row(&self, at: usize, row: &Row, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        let bring = view.clone();
+        let is_current = at == self.current;
+        let drawn = div()
+            .id(("row", at))
+            .role(Role::ListBoxOption)
+            .aria_label(row.words.clone())
+            .aria_selected(is_current)
+            .aria_position_in_set(at)
+            .aria_size_of_set(self.rows.len())
+            .test_support()
+            // it may be scrolled out of sight, and nobody should have to look for it
+            .on_a11y_action(accesskit::Action::ScrollIntoView, move |_, _, cx| {
+                // a row outlives its panel by no frame
+                let _ = bring.update(cx, |this, cx| {
+                    this.scroll.scroll_to_item(at);
+                    cx.notify();
+                });
+            })
+            .map(|this| {
+                if is_current {
+                    return this.track_focus(&self.list);
+                }
+                this.on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.go_to(at, cx);
+                        this.list.focus(window, cx);
+                    });
+                })
+            })
+            .flex_none()
+            .w_full()
+            .pr_2()
+            .py(px(1.))
+            .pl(px(8. + 12. * f32::from(u8::try_from(row.depth).unwrap_or(u8::MAX))))
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().transparent)
+            .focus(|style| style.border_color(cx.theme().ring))
+            .hover(|style| style.bg(cx.theme().accent))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.go_to(at, cx);
+                if let Some(row) = this.rows.get(at) {
+                    cx.emit(Chosen(row.path.clone(), row.range));
+                }
+            }))
+            .child(row.words.clone());
+        tongue::within(row.tongue.clone(), drawn)
     }
 }
 
@@ -134,7 +273,8 @@ impl Panel for SidePanel {
 
 impl Render for SidePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let (name, empty) = (self.side.name(), self.side.empty());
+        let name = self.side.name();
+        let rows: Vec<_> = self.rows.iter().enumerate().map(|(at, row)| self.row(at, row, cx)).collect();
         div()
             .id(name)
             .role(Role::Region)
@@ -159,28 +299,49 @@ impl Render for SidePanel {
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(name),
             )
+            .children(self.note.clone().map(|note| {
+                let drawn = div().id("note").role(Role::Label).aria_label(note.clone()).test_support();
+                drawn.flex_none().px_3().pb_2().text_sm().text_color(cx.theme().muted_foreground).child(note)
+            }))
             .child(
                 div()
                     .id("list")
                     .role(self.side.role())
                     .aria_label(name)
-                    // the list holds no row to read, so what it says instead goes with its name
-                    .aria_description(empty)
                     .test_support()
-                    .track_focus(&self.list)
+                    .key_context(LIST)
+                    .on_action(cx.listener(|this, _: &SelectUp, _, cx| {
+                        this.go_to(this.current.saturating_sub(1), cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.go_to(this.current + 1, cx)))
+                    .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.go_to(0, cx)))
+                    .on_action(cx.listener(|this, _: &SelectLast, _, cx| {
+                        this.go_to(this.rows.len().saturating_sub(1), cx);
+                    }))
+                    .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h(px(0.))
                     // clear of the line between two docks, which would cover the focus ring
                     .m_px()
                     .overflow_y_scroll()
-                    .px_3()
+                    .flex()
+                    .flex_col()
                     .py_1()
                     .border_1()
                     .border_color(cx.theme().transparent)
-                    .focus(|style| style.border_color(cx.theme().ring))
                     .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(empty),
+                    .map(|this| {
+                        if !rows.is_empty() {
+                            return this.px_1().children(rows);
+                        }
+                        // the list holds no row to read, so what it says instead goes with its name
+                        this.aria_description(self.empty.clone())
+                            .track_focus(&self.list)
+                            .focus(|style| style.border_color(cx.theme().ring))
+                            .px_3()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.empty.clone())
+                    }),
             )
     }
 }
@@ -195,6 +356,8 @@ pub struct FilePanel {
     disk: File,
     /// Its text, as the editor holds one.
     saved: Rope,
+    /// The text the window's history has of it.
+    known: Rope,
     /// What is on disk instead, until the person says which text to keep.
     changed: Option<File>,
     /// The question about that, and its first button.
@@ -249,6 +412,8 @@ pub(crate) enum Did {
     Refused,
     /// They saved it.
     Saved,
+    /// Nothing: it was read again from the disk. The text before.
+    Replaced(Rope),
 }
 
 impl EventEmitter<Did> for FilePanel {}
@@ -299,6 +464,7 @@ impl FilePanel {
             frame,
             editor,
             disk: file,
+            known: saved.clone(),
             saved,
             changed: None,
             question: (cx.focus_handle(), cx.focus_handle()),
@@ -326,6 +492,52 @@ impl FilePanel {
             let bytes = places::bytes_of(editor.text(), range);
             editor.set_selected_range(bytes, cx);
         });
+    }
+
+    /// What the person did to the text since this was last asked: the text before, the one now, and whether an input
+    /// method is still at it.
+    pub(crate) fn take_edit(&mut self, cx: &App) -> Option<(Rope, Rope, bool)> {
+        let editor = self.editor.read(cx);
+        if *editor.text() == self.known {
+            return None;
+        }
+        let now = editor.text().clone();
+        Some((std::mem::replace(&mut self.known, now.clone()), now, editor.is_composing()))
+    }
+
+    /// Makes an edit that is not typed: a rename, or a step of the history. The caret goes to the end of what changed,
+    /// or with `is_still` stays by the words it is at.
+    pub(crate) fn make(&mut self, edit: &Edit, is_still: bool, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.editor.update(cx, |editor, cx| {
+            let (text, scrolled) = (editor.text().clone(), editor.scroll_offset());
+            let caret = match edit.patches.first() {
+                Some(patch) if !is_still => patch.after.end,
+                _ => edit.moved(&(editor.cursor()..editor.cursor())).end,
+            };
+            // from the end, so that the places before stay as they are
+            let changes = edit.patches.iter().rev().map(|patch| lsp_types::TextEdit {
+                range: places::for_editor(&text, &patch.before),
+                new_text: edit.after.slice(patch.after.clone()).to_string(),
+            });
+            editor.apply_lsp_edits(&changes.collect(), window, cx);
+            editor.set_selected_range(caret..caret, cx);
+            if is_still {
+                editor.set_scroll_offset(scrolled, cx);
+            }
+            self.known = editor.text().clone();
+        });
+        debug_assert!(self.known == edit.after, "the edit is of another text");
+    }
+
+    /// Why nothing can be written in it now.
+    pub(crate) fn why_locked(&self, cx: &App) -> Option<SharedString> {
+        let why = self.disk.read_only().filter(|_| self.is_locked(cx))?;
+        Some(why_read_only(&self.path, why))
+    }
+
+    /// The language it is in.
+    pub(crate) fn tongue(&self) -> &SharedString {
+        &self.tongue
     }
 
     /// Shows what was found in the file.
@@ -598,7 +810,9 @@ impl FilePanel {
     /// Shows the file as it is on disk.
     fn take(&mut self, now: File, window: &mut Window, cx: &mut Context<'_, Self>) {
         if now.text() != &*self.text(cx) {
+            let before = self.editor.read(cx).text().clone();
             self.show(now.text().to_owned(), window, cx);
+            cx.emit(Did::Replaced(before));
         }
         self.saved = self.editor.read(cx).text().clone();
         self.disk = now;
@@ -616,6 +830,7 @@ impl FilePanel {
             editor.set_value(text, window, cx);
             editor.set_selected_range(caret..caret, cx);
             editor.set_scroll_offset(scrolled, cx);
+            self.known = editor.text().clone();
         });
         self.mark_found(cx);
     }
@@ -757,7 +972,7 @@ fn would_edit(event: &KeyDownEvent) -> bool {
     matches!(key.key.as_str(), "backspace" | "delete") || !is_command && (key.key_char.is_some() || key.key == "enter")
 }
 
-fn why_read_only(path: &str, why: ReadOnly) -> SharedString {
+pub(crate) fn why_read_only(path: &str, why: ReadOnly) -> SharedString {
     match why {
         ReadOnly::Generated => format!("{path} is read-only: it is generated."),
         ReadOnly::Outside => format!("{path} is read-only: a link leads to it from outside this folder."),

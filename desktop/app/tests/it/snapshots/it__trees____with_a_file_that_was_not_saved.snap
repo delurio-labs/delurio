@@ -16,10 +16,10 @@ Main "shop" on_action=["Focus"]
       TextRun value=""
   Region "Problems"
     Heading "Problems" level=2
-    ListBox "Problems" on_action=["Focus"] description="The findings are not listed here yet. They are marked in the text."
+    ListBox "Problems" on_action=["Focus"] description="This folder isn't checked."
   Region "Outline"
     Heading "Outline" level=2
-    ListBox "Outline" on_action=["Focus"] description="No outline."
+    ListBox "Outline" on_action=["Focus"] description="This folder isn't checked."
   Region "References"
     Heading "References" level=2
-    ListBox "References" on_action=["Focus"] description="No references."
+    ListBox "References" on_action=["Focus"] description="Shift+F12 lists here where the name at the caret is used."

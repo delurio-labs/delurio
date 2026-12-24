@@ -1,6 +1,13 @@
 //! The editor's window: the menu bar, the docks with the side panels, and the open files between them.
 
-use std::{cell::Cell, collections::BTreeSet, io, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::PathBuf,
+    rc::Rc,
+    time::SystemTime,
+};
 
 use delurio_desktop_source::{Edits, File, Place, ReadOnly, Watch};
 use gpui_kit::{
@@ -13,25 +20,29 @@ use gpui_kit::{
         dock::{DockArea, DockLayout, DockPlacement},
         input::{Copy, Cut, GoToDefinition, Paste, Redo, SelectAll, ShowCompletions, ShowHover, Undo},
     },
-    component::{ActiveTheme as _, dock::DockSkin},
+    component::{ActiveTheme as _, dock::DockSkin, input::Rope},
     div, px, size,
 };
+use lsp_types::{Location, Position, Range};
+use serde_json::{Map, Value, json};
 
 use crate::{
     answers,
     branch::Branch,
     closing::{self, Closing},
     commands::{
-        self, CloseFile, CloseWindow, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems, GoToReferences,
-        HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Save,
+        self, CloseFile, CloseWindow, FindReferences, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems,
+        GoToReferences, HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Rename, Save,
     },
     disk,
     docks::Docks,
-    folders, journal,
-    language::{Change, Language, News},
+    folders,
+    history::{Edit, History, Step},
+    journal,
+    language::{Change, Found, Language, News},
     menu_bar::MenuBar,
-    panels::{self, Did, FilePanel, Side, SidePanel},
-    saving, theme, tongue,
+    panels::{self, Chosen, Did, FilePanel, Side, SidePanel},
+    places, rename, rows, saving, theme, tongue,
 };
 
 /// The app's name. The start window has it for its title, and a screen reader calls its content so.
@@ -40,7 +51,19 @@ pub const NAME: &str = "delurio";
 /// The app's id, which a Linux desktop matches the window to its desktop entry by.
 const APP_ID: &str = "io.delur.desktop";
 
-/// Which way to go through the files or the parts of the window. Past an end is the other end.
+/// Files read from the disk, by their path.
+pub(crate) type Read = BTreeMap<SharedString, io::Result<File>>;
+
+/// What was asked for the outline's panel.
+#[derive(Default)]
+struct Outline {
+    /// The file and the text it was last asked of.
+    of: Option<(SharedString, Rope)>,
+    /// Whether its answer is still to come.
+    is_asked: bool,
+}
+
+/// Which way to go through the files, the parts of the window or its history. Past an end is the other end.
 #[derive(Clone, Copy)]
 enum Way {
     Next,
@@ -73,6 +96,9 @@ pub struct MainView {
     /// The file in front, by its place in `files`; past the end when none is open.
     front: usize,
     no_file: Rc<Cell<bool>>,
+    /// What the person did to the files' texts.
+    history: History,
+    outline: Outline,
     /// Whether an Edit command is on its way to the file in front, which may send it back up.
     editing: bool,
     /// Why a file was not saved, until the next edit.
@@ -131,8 +157,14 @@ impl MainView {
         if let Some(language) = &language {
             cx.subscribe(language, |view, _, news, cx| view.hear(news, cx)).detach();
         }
+        for side in &sides {
+            cx.subscribe_in(side, window, |view, _, Chosen(path, range), window, cx| {
+                view.go_to_range(path, *range, window, cx);
+            })
+            .detach();
+        }
 
-        Self {
+        let view = Self {
             folder: folder.clone(),
             name: name(folder, None),
             branch: Branch::default(),
@@ -143,6 +175,8 @@ impl MainView {
             files: Vec::new(),
             front: 0,
             no_file,
+            history: History::default(),
+            outline: Outline::default(),
             editing: false,
             not_saved: None,
             said: not_judged,
@@ -160,7 +194,9 @@ impl MainView {
                     view.look_at_branch(cx);
                 }
             }),
-        }
+        };
+        view.list_found(cx);
+        view
     }
 
     /// Reads a file of the folder and opens it. `path` is its path from the folder, `/` between its parts.
@@ -228,8 +264,14 @@ impl MainView {
         let file = cx.new(|cx| FilePanel::new(path, file, window, cx));
         cx.subscribe_in(&file, window, |view, file, did: &Did, window, cx| match did {
             Did::Edited => {
-                view.not_saved = None;
-                view.said = None;
+                // none when the window made the edit
+                if let Some((before, after, is_composing)) = file.update(cx, |file, cx| file.take_edit(cx)) {
+                    view.not_saved = None;
+                    view.said = None;
+                    let edit = Edit::between(file.read(cx).path().clone(), before, after);
+                    view.move_references(&edit, cx);
+                    view.history.typed(edit, is_composing);
+                }
                 view.mark_edited(window, cx);
                 journal::follow(&view.folder, file, cx);
                 view.show_text_to_language(file, cx);
@@ -240,6 +282,11 @@ impl MainView {
                 }
             }
             Did::Refused => view.say("This file is read-only. Nothing was changed.", cx),
+            Did::Replaced(before) => {
+                let (path, now) = (file.read(cx).path().clone(), file.read(cx).editor().read(cx).text().clone());
+                view.history.forget(&path);
+                view.move_references(&Edit::between(path, before.clone(), now), cx);
+            }
             Did::Saved => {
                 view.show_text_to_language(file, cx);
                 if let Some(language) = &view.language {
@@ -293,7 +340,13 @@ impl MainView {
         let Some(path) = self.language.as_ref().and_then(|language| language.read(cx).file_at(uri)) else {
             return self.say("That is given in a file outside this folder.", cx);
         };
-        if let Some(open) = self.files.iter().find(|file| *file.read(cx).path() == path).cloned() {
+        self.go_to_range(&path.into(), range, window, cx);
+    }
+
+    /// Goes to a place in a file of the folder.
+    fn go_to_range(&mut self, path: &SharedString, range: Range, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let path = path.clone();
+        if let Some(open) = self.file(&path, cx).cloned() {
             self.show_file(&open, window, cx);
             return open.update(cx, |file, cx| file.go_to(range, cx));
         }
@@ -303,7 +356,7 @@ impl MainView {
             // a window closed meanwhile shows no place
             let _ = view.update(cx, |view, cx| match opened {
                 Ok(()) => {
-                    if let Some(file) = view.files.iter().find(|file| *file.read(cx).path() == path).cloned() {
+                    if let Some(file) = view.file(&path, cx).cloned() {
                         file.update(cx, |file, cx| file.go_to(range, cx));
                     }
                 }
@@ -331,13 +384,16 @@ impl MainView {
     fn hear(&mut self, news: &News, cx: &mut Context<'_, Self>) {
         match news {
             News::Found(path) => {
-                if let Some(file) = self.files.iter().find(|file| file.read(cx).path() == path).cloned() {
+                if let Some(file) = self.file(path, cx).cloned() {
                     self.show_found(&file, cx);
                 }
+                self.list_found(cx);
             }
             News::Said(words) => self.say(words.clone(), cx),
             News::Stopped => {
                 self.language = None;
+                self.list_found(cx);
+                self.read_outline(cx);
                 self.say(not_judged("the checker stopped"), cx);
             }
         }
@@ -355,6 +411,7 @@ impl MainView {
         let Some(at) = self.files.iter().position(|open| open == file) else { return false };
         self.front = at;
         self.docks.update(cx, |docks, cx| docks.select_panel(file.entity_id().into(), window, cx));
+        self.read_outline(cx);
         cx.notify();
         true
     }
@@ -380,6 +437,7 @@ impl MainView {
         let was_front = at == self.front;
         let had_keyboard = file.focus_handle(cx).contains_focused(window, cx);
         self.files.remove(at);
+        self.history.forget(file.read(cx).path());
         if let Some(language) = &self.language {
             let path = file.read(cx).path().clone();
             language.update(cx, |language, _| language.close(&path));
@@ -403,6 +461,7 @@ impl MainView {
     fn mark_edited(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         window.set_window_edited(self.files.iter().any(|file| file.read(cx).is_edited(cx)));
         self.docks.update(cx, |_, cx| cx.notify());
+        self.read_outline(cx);
         cx.notify();
     }
 
@@ -527,7 +586,7 @@ impl MainView {
     }
 
     /// Says something of a file, until the next edit.
-    fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+    pub(crate) fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
         self.said = Some(text.into());
         cx.notify();
     }
@@ -579,6 +638,308 @@ impl MainView {
     #[must_use]
     pub fn front_file(&self) -> Option<&Entity<FilePanel>> {
         self.files.get(self.front)
+    }
+
+    fn file(&self, path: &str, cx: &App) -> Option<&Entity<FilePanel>> {
+        self.files.iter().find(|file| file.read(cx).path() == path)
+    }
+
+    pub(crate) fn language(&self) -> Option<&Entity<Language>> {
+        self.language.as_ref()
+    }
+
+    /// The file in front, its text, and the caret's place as the language server counts it.
+    pub(crate) fn caret(&self, cx: &App) -> Option<(SharedString, Rope, Position)> {
+        let file = self.front_file()?.read(cx);
+        let text = file.editor().read(cx).text().clone();
+        let place = places::place_of(&text, file.caret(cx));
+        Some((file.path().clone(), text, place))
+    }
+
+    /// Lists what was found in the folder.
+    fn list_found(&self, cx: &mut Context<'_, Self>) {
+        let Some(language) = &self.language else {
+            return self.side(Side::Problems).update(cx, |panel, cx| {
+                panel.list(Vec::new(), panels::NOT_CHECKED, cx);
+                panel.set_note(None, cx);
+            });
+        };
+        let (now, language) = (SystemTime::now(), language.read(cx));
+        let found = || language.all_found();
+        let rows = found().flat_map(|(file, found)| rows::of_found(file, found, now)).collect();
+        let note = found().flat_map(|(_, found)| found).find_map(Found::unpinned).map(|own| {
+            format!(
+                "This repository pins no version of delurio, so these findings are this app's {own}. Pin a version, so \
+                 every editor, the CLI and the panel check with the same one."
+            )
+            .into()
+        });
+        self.side(Side::Problems).update(cx, |panel, cx| {
+            panel.list(rows, "No findings. The whole folder is checked each time a file is saved.", cx);
+            panel.set_note(note, cx);
+        });
+    }
+
+    /// Lists the names of the file in front, unless its text is the one they were read from. One question at a time:
+    /// what is typed meanwhile is asked about after it.
+    fn read_outline(&mut self, cx: &mut Context<'_, Self>) {
+        if self.outline.is_asked {
+            return;
+        }
+        let panel = self.side(Side::Outline).clone();
+        let front = self.front_file().map(|file| (file.read(cx).path(), file.read(cx).editor().read(cx).text()));
+        let (Some((path, text)), Some(language)) = (front, self.language.clone()) else {
+            let empty = if front.is_none() { panels::NO_OUTLINE } else { panels::NOT_CHECKED };
+            self.outline.of = None;
+            return panel.update(cx, |panel, cx| panel.list(Vec::new(), empty, cx));
+        };
+        if self.outline.of.as_ref().is_some_and(|(of, as_it_was)| of == path && as_it_was == text) {
+            return;
+        }
+        let (path, text) = (path.clone(), text.clone());
+        let asked = language.update(cx, |language, _| {
+            language.see(&path, &text);
+            language.ask_about(&path, "textDocument/documentSymbol", json!({}))
+        });
+        self.outline.of = Some((path.clone(), text));
+        self.outline.is_asked = true;
+        cx.spawn(async move |view, cx| {
+            let names: Vec<rows::Symbol> = serde_json::from_value(asked.await).unwrap_or_default();
+            // a window closed meanwhile lists nothing
+            let _ = view.update(cx, |view, cx| {
+                view.outline.is_asked = false;
+                if let Some(file) = view.front_file().map(|file| file.read(cx)).filter(|file| *file.path() == path) {
+                    let rows = rows::of_names(&path, file.tongue(), names);
+                    panel.update(cx, |panel, cx| {
+                        let is_other = panel.rows().first().is_some_and(|row| row.path != path);
+                        panel.list(rows, "This file gives no names.", cx);
+                        if is_other {
+                            panel.go_to_first(cx);
+                        }
+                    });
+                }
+                view.read_outline(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Lists where the name at the caret is used, and moves the keyboard there.
+    fn find_references(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some((file, text, place)) = self.caret(cx) else { return };
+        let Some(language) = self.language.clone() else { return self.say(panels::NOT_CHECKED, cx) };
+        let asked = language.update(cx, |language, _| {
+            language.see(&file, &text);
+            let of = json!({ "position": place, "context": { "includeDeclaration": true } });
+            language.ask_about(&file, "textDocument/references", of)
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let places: Option<Vec<Location>> = serde_json::from_value(asked.await).unwrap_or_default();
+            let Ok((places, read)) = view.update(cx, |view, cx| {
+                let file_at = |place: Location| Some((view.file_at(place.uri.as_str(), cx)?, place.range));
+                let places: Vec<_> = places.unwrap_or_default().into_iter().filter_map(file_at).collect();
+                let read = view.read_closed(places.iter().map(|(path, _)| path), cx);
+                (places, read)
+            }) else {
+                return;
+            };
+            let read = read.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                let row = |(path, range): &(SharedString, Range)| {
+                    // one gone meanwhile has no line to show
+                    rows::of_reference(path, &view.text_of(path, &read, cx).unwrap_or_default(), *range)
+                };
+                let mut rows: Vec<_> = places.iter().map(row).collect();
+                rows.sort_by(rows::order);
+                view.side(Side::References).update(cx, |panel, cx| {
+                    panel.list(rows, "Nothing is known of the place the caret was on.", cx);
+                    panel.go_to_first(cx);
+                });
+                view.go_to(Side::References, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Has the references listed go along with an edit.
+    fn move_references(&self, edit: &Edit, cx: &mut Context<'_, Self>) {
+        self.side(Side::References).update(cx, |panel, cx| {
+            if panel.rows().iter().any(|row| row.path == edit.path) {
+                let rows = rows::follow(panel.rows(), edit);
+                panel.list(rows, "", cx);
+            }
+        });
+    }
+
+    fn file_at(&self, uri: &str, cx: &App) -> Option<SharedString> {
+        Some(self.language.as_ref()?.read(cx).file_at(uri)?.into())
+    }
+
+    /// The places of a server's edit, file by file.
+    ///
+    /// # Errors
+    ///
+    /// When one is outside this folder, or none the window can read.
+    pub(crate) fn places_in(
+        &self,
+        changes: &Map<String, Value>,
+        cx: &App,
+    ) -> Result<BTreeMap<SharedString, Vec<Range>>, String> {
+        let of_file = |(uri, edits): (&String, &Value)| {
+            let path = self.file_at(uri, cx).ok_or("not renamed: a file outside this folder names it")?;
+            let edits: Vec<lsp_types::TextEdit> =
+                serde_json::from_value(edits.clone()).map_err(|error| error.to_string())?;
+            Ok((path, edits.into_iter().map(|edit| edit.range).collect()))
+        };
+        changes.iter().map(of_file).collect()
+    }
+
+    /// Reads those of the files that are not open.
+    pub(crate) fn read_closed<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a SharedString>,
+        cx: &Context<'_, Self>,
+    ) -> Task<Read> {
+        let closed: BTreeSet<_> = paths.filter(|path| self.file(path, cx).is_none()).cloned().collect();
+        let folder = self.folder.clone();
+        cx.background_spawn(async move {
+            let read = |path: SharedString| {
+                let file = folder.read(&path);
+                (path, file)
+            };
+            closed.into_iter().map(read).collect()
+        })
+    }
+
+    /// The text of a file: the one on screen, or the one just read.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not be read.
+    pub(crate) fn text_of(&self, path: &SharedString, read: &Read, cx: &App) -> Result<Rope, String> {
+        if let Some(open) = self.file(path, cx) {
+            return Ok(open.read(cx).editor().read(cx).text().clone());
+        }
+        match read.get(path) {
+            Some(Ok(file)) => Ok(Rope::from(file.text())),
+            Some(Err(error)) => Err(format!("{path} couldn't be opened: {error}")),
+            None => Err(format!("{path} was closed meanwhile. Try again")),
+        }
+    }
+
+    /// Makes a step's edits in every file, or in none. A file that is not open is opened; the one in front stays there.
+    ///
+    /// # Errors
+    ///
+    /// The file that takes no edit, or has another text than the step is of.
+    pub(crate) fn make(
+        &mut self,
+        step: &Step,
+        read: &Read,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        for edit in &step.edits {
+            let path = &edit.path;
+            if self.text_of(path, read, cx)? != edit.before {
+                return Err(format!("{path} changed since"));
+            }
+            let why = match self.file(path, cx) {
+                Some(open) => open.read(cx).why_locked(cx),
+                None => read[path].as_ref().ok().and_then(File::read_only).map(|why| panels::why_read_only(path, why)),
+            };
+            if let Some(why) = why {
+                return Err(why.into());
+            }
+        }
+
+        let front = self.front_file().cloned();
+        // a person who typed looks at where they did; what was written in many files moves nobody
+        let is_still = step.name.is_some();
+        for edit in &step.edits {
+            let file = match (self.file(&edit.path, cx), read.get(&edit.path)) {
+                (Some(open), _) => open.clone(),
+                (None, Some(Ok(file))) => self.add_file(edit.path.clone(), file.clone(), window, cx),
+                (None, _) => continue,
+            };
+            file.update(cx, |file, cx| file.make(edit, is_still, window, cx));
+            self.move_references(edit, cx);
+        }
+        if let Some(front) = front {
+            self.bring_forward(&front, window, cx);
+        }
+        Ok(())
+    }
+
+    /// Takes note of a step that was just made.
+    pub(crate) fn made(&mut self, step: Step) {
+        self.history.made(step);
+    }
+
+    /// F(desktop.local.edit) `UNDO`: takes the last step back, in whichever files it was made, or makes it again.
+    fn step_history(&mut self, way: Way, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.history.is_waiting {
+            return;
+        }
+        let step = match way {
+            Way::Previous => self.history.undo(),
+            Way::Next => self.history.redo(),
+        };
+        let Some(step) = step else { return };
+        let edits = if matches!(way, Way::Previous) { step.reversed() } else { step.clone() };
+        if edits.edits.iter().all(|edit| self.file(&edit.path, cx).is_some()) {
+            return self.stepped(way, step, &edits, &Read::new(), window, cx);
+        }
+        self.history.is_waiting = true;
+        let read = self.read_closed(edits.edits.iter().map(|edit| &edit.path), cx);
+        cx.spawn_in(window, async move |view, cx| {
+            let read = read.await;
+            // a window closed meanwhile has no history
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.history.is_waiting = false;
+                view.stepped(way, step, &edits, &read, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn stepped(
+        &mut self,
+        way: Way,
+        step: Step,
+        edits: &Step,
+        read: &Read,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.not_saved = None;
+        self.said = None;
+        let is_undo = matches!(way, Way::Previous);
+        if let Err(why) = self.make(edits, read, window, cx) {
+            let what = if is_undo { "undone" } else { "redone" };
+            return self.say(format!("That can't be {what}: {}", rename::sentence(&why)), cx);
+        }
+        if let Some(name) = &step.name {
+            self.say(format!("{}: {name}.", if is_undo { "Undone" } else { "Redone" }), cx);
+        }
+        let front = self.front_file().map(|file| file.read(cx).path().clone());
+        let is_in_front = edits.edits.iter().any(|edit| Some(&edit.path) == front.as_ref());
+        let there = if is_in_front { front } else { edits.edits.first().map(|edit| edit.path.clone()) };
+        if let Some(file) = there.and_then(|path| self.file(&path, cx).cloned()) {
+            self.show_file(&file, window, cx);
+        }
+        if is_undo {
+            self.history.was_undone(step);
+        } else {
+            self.history.was_redone(step);
+        }
+    }
+
+    /// Whether the keyboard is in a field of its own inside the file in front, such as its search.
+    fn is_in_a_field(&self, window: &Window, cx: &App) -> bool {
+        self.front_file().is_some_and(|file| {
+            file.focus_handle(cx).contains_focused(window, cx) && !file.read(cx).content(cx).is_focused(window)
+        })
     }
 
     /// Whether a side panel is on screen.
@@ -724,8 +1085,21 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &GoToMenuBar, window, cx| {
                 this.menu_bar.update(cx, |menu_bar, cx| menu_bar.enter(window, cx));
             }))
-            .on_action(cx.listener(|this, action: &Undo, window, cx| this.edit(action, window, cx)))
-            .on_action(cx.listener(|this, action: &Redo, window, cx| this.edit(action, window, cx)))
+            // ahead of the editor, whose own history knows one file
+            .capture_action(cx.listener(|this, _: &Undo, window, cx| {
+                if !this.is_in_a_field(window, cx) {
+                    cx.stop_propagation();
+                    this.step_history(Way::Previous, window, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| {
+                if !this.is_in_a_field(window, cx) {
+                    cx.stop_propagation();
+                    this.step_history(Way::Next, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
+            .on_action(cx.listener(|this, _: &Rename, window, cx| rename::ask(this, window, cx)))
             .on_action(cx.listener(|this, action: &Cut, window, cx| this.edit(action, window, cx)))
             .on_action(cx.listener(|this, action: &Copy, window, cx| this.edit(action, window, cx)))
             .on_action(cx.listener(|this, action: &Paste, window, cx| this.edit(action, window, cx)))
