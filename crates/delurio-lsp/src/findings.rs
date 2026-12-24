@@ -11,9 +11,13 @@
 //! as T0's are the same findings of a newer text; a check that gave no findings (CHECK_TOO_LARGE, CHECK_FAILED) says
 //! so in one finding and leaves the tier below it shown. A T1 or T2 finding older than the text says its tier and its
 //! age in its words (`stale-findings-say-their-age`); every finding says its tier in its `source`, and with no pin,
-//! the version that gave it (`unpinned-findings-say-so`).
+//! the version that gave it (`unpinned-findings-say-so`). An editor with words of its own for the age, as the desktop
+//! has, asks for it apart (`AGES_CAPABILITY`): each finding's `data` then holds when its check read the text
+//! (`checkedAt`, in ms of the Unix epoch), and the message says no age.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::LazyLock;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -76,10 +80,12 @@ pub(crate) struct Findings {
     pub published: HashMap<String, Published>,
     /// the working directory of the check children: a broken graph's `graph` is its folder from there
     cwd: String,
+    /// whether the editor says the ages itself
+    ages_apart: bool,
 }
 
 impl Findings {
-    pub fn new(cwd: String) -> Findings {
+    pub fn new(cwd: String, ages_apart: bool) -> Findings {
         Findings {
             t0: HashMap::new(),
             loads: HashMap::new(),
@@ -88,6 +94,7 @@ impl Findings {
             refusal: None,
             published: HashMap::new(),
             cwd,
+            ages_apart,
         }
     }
 
@@ -162,7 +169,12 @@ impl Findings {
             let refusal = self.refusal.as_ref().is_some_and(|r| std::ptr::eq(r, d));
             let stale = d.tier != Tier::T0 && !refusal && d.stale(snap);
             stale_any |= stale;
-            out.push(lsp_diagnostic(d, snap, stale, if refusal { None } else { Some(label) }));
+            let mut said = lsp_diagnostic(d, snap, stale && !self.ages_apart, if refusal { None } else { Some(label) });
+            said["data"]["stale"] = json!(stale);
+            if self.ages_apart {
+                said["data"]["checkedAt"] = json!(epoch_ms(d.age.at));
+            }
+            out.push(said);
         }
         (out, stale_any)
     }
@@ -188,9 +200,9 @@ impl Findings {
 }
 
 /// a finding as LSP's diagnostic: on its range in the snapshot's text, its rule as its code, its tier (and, with no
-/// pin, the version) as its source, its age in its words when it is older than the text; `tiered` None for the pin's
+/// pin, the version) as its source, its age in its words where they are to say it; `tiered` None for the pin's
 /// finding, which is of no tier
-fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, stale: bool, tiered: Option<Option<&str>>) -> Value {
+fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, say_age: bool, tiered: Option<Option<&str>>) -> Value {
     let f = &d.finding;
     let severity = match f.level {
         Level::Error => 1,
@@ -204,7 +216,7 @@ fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, stale: bool, tiered: Option<O
         Some(Some(label)) => format!("delurio {label} {tier}"),
     };
     let mut message = f.message.clone();
-    if stale {
+    if say_age {
         message.push_str(&format!(" ({tier}, checked {} ago: the text changed since)", ago(d.age)));
     }
     let mut out = json!({
@@ -213,7 +225,7 @@ fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, stale: bool, tiered: Option<O
         "code": f.rule,
         "source": source,
         "message": message,
-        "data": { "tier": tier, "generation": d.age.generation, "stale": stale, "version": VERSION },
+        "data": { "tier": tier, "generation": d.age.generation, "stale": false, "version": VERSION },
     });
     if !f.notes.is_empty() {
         let related: Vec<Value> = f
@@ -230,6 +242,18 @@ fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, stale: bool, tiered: Option<O
         out["relatedInformation"] = Value::Array(related);
     }
     out
+}
+
+/// an instant in ms of the Unix epoch: the same number each time it is asked, or a finding sent twice would not be the
+/// same one
+fn epoch_ms(at: Instant) -> u64 {
+    static START: LazyLock<(Instant, SystemTime)> = LazyLock::new(|| (Instant::now(), SystemTime::now()));
+    let (instant, system) = *START;
+    let then = match at.checked_duration_since(instant) {
+        Some(after) => system + after,
+        None => system - instant.duration_since(at),
+    };
+    then.duration_since(UNIX_EPOCH).ok().and_then(|d| u64::try_from(d.as_millis()).ok()).unwrap_or_default()
 }
 
 /// how long ago a check read its text, in the largest whole unit

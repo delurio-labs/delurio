@@ -59,6 +59,9 @@ pub const LSP_USAGE: &str = "  delurio lsp [--stdio]
 pub const PAUSE_SETTING: &str = "check.pauseMs";
 /// how long typing must pause before the unit's check runs, unless the setting says otherwise
 const PAUSE: Duration = Duration::from_millis(500);
+/// what an editor says at `initialize`, under its capabilities' `experimental`, to be given a finding's age apart from
+/// its words (`findings`)
+pub const AGES_CAPABILITY: &str = "delurioFindingAges";
 /// the least memory a check child is given: under it the child cannot even be started (the kernel ends an `execve`
 /// that cannot map the binary with SIGSEGV), so a setting below it is not taken
 pub const MIN_MEMORY_MB: u64 = 256;
@@ -149,6 +152,8 @@ struct Init {
     folder: String,
     /// whether it lets the server ask it to watch files (`workspace/didChangeWatchedFiles`'s dynamic registration)
     watch: bool,
+    /// whether it says a finding's age itself (`AGES_CAPABILITY`)
+    ages_apart: bool,
     limits: Limits,
     pause: Duration,
     /// what the server says of the settings it did not take, once it has started
@@ -166,6 +171,10 @@ impl Init {
             .unwrap_or_else(cwd);
         let watch = params
             .pointer("/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let ages_apart = params
+            .pointer(&format!("/capabilities/experimental/{AGES_CAPABILITY}"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let options = params.get("initializationOptions").cloned().unwrap_or(Value::Null);
@@ -199,7 +208,7 @@ impl Init {
             limits.save_only_after = Duration::from_millis(ms);
         }
         let pause = setting(PAUSE_SETTING).map_or(PAUSE, Duration::from_millis);
-        Init { folder, watch, limits, pause, said }
+        Init { folder, watch, ages_apart, limits, pause, said }
     }
 }
 
@@ -251,6 +260,7 @@ struct Server<'c> {
     connection: &'c Connection,
     folder: String,
     watch: bool,
+    ages_apart: bool,
     program: Program,
     limits: Limits,
     pause_after: Duration,
@@ -290,6 +300,7 @@ impl<'c> Server<'c> {
             ws: Workspace::on_disk(&init.folder),
             folder: init.folder,
             watch: init.watch,
+            ages_apart: init.ages_apart,
             program,
             limits: init.limits,
             pause_after: init.pause,
@@ -307,7 +318,7 @@ impl<'c> Server<'c> {
             preparing: HashMap::new(),
             next_prepared: 0,
             prepared: unbounded(),
-            findings: Findings::new(cwd()),
+            findings: Findings::new(cwd(), init.ages_apart),
             said_save_only: HashMap::new(),
             not_taken: init.said,
             next_request: 0,
@@ -435,7 +446,7 @@ impl<'c> Server<'c> {
         self.said_save_only.clear();
         // what the editor was sent stays known, so a finding of the old pin is taken back
         let published = std::mem::take(&mut self.findings.published);
-        self.findings = Findings::new(cwd());
+        self.findings = Findings::new(cwd(), self.ages_apart);
         self.findings.published = published;
         self.served = pin.served(&self.folder);
         let message = pin.message(&self.folder);
@@ -564,9 +575,13 @@ impl<'c> Server<'c> {
                     let Some(path) = change.get("uri").and_then(Value::as_str).and_then(path_of) else { continue };
                     // 1 made, 2 changed, 3 deleted
                     made_or_gone |= change.get("type").and_then(Value::as_u64) != Some(2);
-                    self.ws.changed_on_disk(&path);
-                    pin |= self.is_pin_file(&path);
-                    paths.push(path);
+                    let held = self.held_by(&path);
+                    made_or_gone |= !held.is_empty();
+                    for path in std::iter::once(path).chain(held) {
+                        self.ws.changed_on_disk(&path);
+                        pin |= self.is_pin_file(&path);
+                        paths.push(path);
+                    }
                 }
                 if pin {
                     self.read_pin();
@@ -596,6 +611,18 @@ impl<'c> Server<'c> {
             }
             _ => {}
         }
+    }
+
+    /// the graph files under a path that is a folder, or was one: made, moved or deleted whole, it is all the editor
+    /// names
+    fn held_by(&self, path: &str) -> BTreeSet<String> {
+        let mut held: BTreeSet<String> = self.index.files_under(path).map(str::to_string).collect();
+        if sources::is_dir(path) {
+            let mut now = Vec::new();
+            delurio_core::check::graph_files(path, &mut now);
+            held.extend(now.iter().map(|f| key(f)));
+        }
+        held
     }
 
     fn refresh_plan(&mut self) {

@@ -1048,6 +1048,11 @@ impl Index {
             .collect()
     }
 
+    /// the files under a folder that have names
+    pub fn files_under(&self, dir: &str) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str).filter(move |f| f.strip_prefix(dir).is_some_and(|r| r.starts_with('/')))
+    }
+
     pub fn file(&self, path: &str) -> &[Symbol] {
         self.files.get(path).map_or(&[], Vec::as_slice)
     }
