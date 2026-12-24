@@ -6,10 +6,17 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use anyhow::Context as _;
+use delurio_check::child::Program;
 use delurio_desktop::instance::{self, Instance};
-use delurio_desktop::{folders, journal, recents};
+use delurio_desktop::{folders, journal, language, recents};
+
+/// The hidden command a check runs as, in a process of its own: [`Program::this`].
+const CHECK: &str = "__check";
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).is_some_and(|first| first == CHECK) {
+        return u8::try_from(delurio_check::request::child_main()).map_or(ExitCode::FAILURE, ExitCode::from);
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -39,6 +46,12 @@ fn run() -> anyhow::Result<()> {
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         delurio_desktop::init(cx);
         folders::watch(cx);
+        match Program::this() {
+            Ok(check) => language::check_with(check, cx),
+            Err(error) => {
+                say(&anyhow::Error::new(error).context("no folder will be checked: this app cannot find itself"));
+            }
+        }
         // with none, quitting asks about edits that are not saved
         if let Some(place) = journal::place() {
             let _ = journal::keep_in(place, cx);

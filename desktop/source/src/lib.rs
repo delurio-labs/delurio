@@ -103,6 +103,14 @@ impl Place {
         self.real == real
     }
 
+    /// The path from the folder, `/` between its parts, of something in it, every link followed: what a [`Watch`] names.
+    /// Empty for the folder. None when it is not in it, or its name is not valid Unicode.
+    #[must_use]
+    pub fn name_of(&self, real: &Path) -> Option<String> {
+        let parts = real.strip_prefix(&self.real).ok()?.iter().map(|part| part.to_str());
+        Some(parts.collect::<Option<Vec<_>>>()?.join("/"))
+    }
+
     /// Whether both are one folder, by whatever paths and links they were reached.
     #[must_use]
     pub fn is_same(&self, other: &Self) -> bool {
@@ -174,6 +182,17 @@ mod tests {
         let flow = format!("{}/edit/flow.yaml", folder.workspace().root());
         let text = folder.workspace().snapshot().text(&flow);
         assert!(text.is_some_and(|text| text.contains("delurio-graph/0")), "{flow} is read from the disk");
+        Ok(())
+    }
+
+    #[test]
+    fn names_what_is_in_it_and_nothing_else() -> Result<(), OpenError> {
+        let place = Place::of(&notes())?;
+        let named = |path: &str| place.name_of(&place.real.join(path));
+        assert_eq!(named("edit").as_deref(), Some("edit"));
+        assert_eq!(named(&format!("edit{}flow.yaml", std::path::MAIN_SEPARATOR)).as_deref(), Some("edit/flow.yaml"));
+        assert_eq!(place.name_of(&place.real).as_deref(), Some(""));
+        assert_eq!(place.real.parent().and_then(|above| place.name_of(above)), None);
         Ok(())
     }
 

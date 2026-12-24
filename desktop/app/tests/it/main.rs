@@ -10,6 +10,7 @@ mod disk;
 mod instance;
 mod journal;
 mod keyboard;
+mod language;
 // a Mac draws the menus in its own bar, which no test can open
 #[cfg(not(target_os = "macos"))]
 mod menus;

@@ -1,9 +1,16 @@
 //! The app's window as a test drives it: by keyboard, and read through its accessibility tree.
 
-use std::{fmt::Write as _, path::Path, process::Command};
+use std::{
+    fmt::Write as _,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
 
+use delurio_check::child::Program;
 use delurio_desktop::{
-    folders,
+    folders, language,
     start::{Notice, StartView},
     window::MainView,
 };
@@ -42,6 +49,68 @@ impl Desk {
         let (window, view) =
             cx.update(|cx| folders::open(place, cx)).await.expect("a test window opens with no display");
         Self::of(window, view, cx)
+    }
+
+    /// Opens a folder that holds these files, in an app that judges it.
+    pub async fn judged(files: &[(&str, &str)], cx: &mut TestAppContext) -> Self {
+        Self::judged_by(env!("CARGO_BIN_EXE_delurio-desktop"), files, cx).await
+    }
+
+    /// The same, its checks run by this program.
+    pub async fn judged_by(program: &str, files: &[(&str, &str)], cx: &mut TestAppContext) -> Self {
+        // the server and its checks answer when they are ready
+        cx.executor().allow_parking();
+        cx.update(delurio_desktop::init);
+        let check = Program { path: program.into(), args: vec!["__check".to_owned()] };
+        cx.update(|cx| language::check_with(check, cx));
+        let dir = tempfile::tempdir().expect("a folder");
+        let shop = dir.path().join("shop");
+        std::fs::create_dir(&shop).expect("a folder in it");
+        for (path, text) in files {
+            let file = shop.join(path);
+            std::fs::create_dir_all(file.parent().expect("it is in the folder")).expect("its folder");
+            std::fs::write(file, text).expect("a file in it");
+        }
+        let desk = Self::open_folder(&shop, cx).await;
+        Self { dir: Some(dir), ..desk }
+    }
+
+    /// Where a file of the folder is on disk.
+    pub fn path(&mut self, file: &str) -> PathBuf {
+        let view = self.view.clone();
+        self.cx.update(|_, cx| view.read(cx).folder().path().join(file))
+    }
+
+    /// What is marked in the file in front: the words it is on, and what is said of them.
+    pub fn marks(&mut self) -> Vec<(String, String)> {
+        let text = self.text();
+        let view = self.view.clone();
+        let marks = self.cx.update(|_, cx| {
+            let file = view.read(cx).front_file().expect("a file is open").clone();
+            file.update(cx, |file, cx| file.marks(cx))
+        });
+        marks.into_iter().map(|(bytes, words)| (text[bytes].to_owned(), words)).collect()
+    }
+
+    /// Waits until the marks in the file in front are as they should be, and gives them.
+    #[track_caller]
+    pub fn marks_when(&mut self, are_so: impl Fn(&[(String, String)]) -> bool) -> Vec<(String, String)> {
+        self.when(Self::marks, |marks| are_so(marks))
+    }
+
+    /// Looks again until what is seen is as it should be: another thread or process has a part in it.
+    #[track_caller]
+    pub fn when<T: std::fmt::Debug>(&mut self, look: impl Fn(&mut Self) -> T, is_so: impl Fn(&T) -> bool) -> T {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.draw();
+            let seen = look(self);
+            if is_so(&seen) {
+                return seen;
+            }
+            assert!(Instant::now() < deadline, "after 20 seconds it is still {seen:#?}");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// The same, with these files open and the last of them in front.

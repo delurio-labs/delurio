@@ -27,8 +27,9 @@ use crate::{
     disk,
     docks::Docks,
     folders, journal,
+    language::{Change, Language, News},
     menu_bar::MenuBar,
-    panels::{Did, FilePanel, News, Side, SidePanel},
+    panels::{self, Did, FilePanel, Side, SidePanel},
     saving, theme,
 };
 
@@ -78,6 +79,8 @@ pub struct MainView {
     /// What the window last said of a file, until the next edit.
     said: Option<SharedString>,
     window: AnyWindowHandle,
+    /// What judges the folder; None in an app that judges nothing, or once it stopped.
+    language: Option<Entity<Language>>,
     /// Says when the folder changes on disk, once [`disk::watch`] asked it to.
     watch: Option<Watch>,
     /// The folders outside this one that a link leads to, which are watched apart.
@@ -120,6 +123,13 @@ impl MainView {
         });
         // N:desktop/text opens with the keyboard on the files
         sides[0].read(cx).content().focus(window, cx);
+        let (language, not_judged) = match Language::start(folder, cx) {
+            Ok(language) => (language, None),
+            Err(error) => (None, Some(not_judged(&error.to_string()))),
+        };
+        if let Some(language) = &language {
+            cx.subscribe(language, |view, _, news, cx| view.hear(news, cx)).detach();
+        }
 
         Self {
             folder: folder.clone(),
@@ -134,8 +144,9 @@ impl MainView {
             no_file,
             editing: false,
             not_saved: None,
-            said: None,
+            said: not_judged,
             window: window.window_handle(),
+            language,
             watch: None,
             watched: BTreeSet::new(),
             looking: false,
@@ -220,6 +231,7 @@ impl MainView {
                 view.said = None;
                 view.mark_edited(window, cx);
                 journal::follow(&view.folder, file, cx);
+                view.show_text_to_language(file, cx);
                 let file = file.read(cx);
                 if file.is_in_question() && !file.is_edited(cx) {
                     // the edits it asked about are undone: the file on disk is the one to show
@@ -227,20 +239,73 @@ impl MainView {
                 }
             }
             Did::Refused => view.say("This file is read-only. Nothing was changed.", cx),
+            Did::Saved => {
+                view.show_text_to_language(file, cx);
+                if let Some(language) = &view.language {
+                    language.read(cx).saved(file.read(cx).path());
+                }
+            }
         })
         .detach();
         cx.observe_in(&file, window, |view, file, window, cx| {
             view.mark_edited(window, cx);
             journal::follow(&view.folder, &file, cx);
+            // it may have been read again from the disk
+            view.show_text_to_language(&file, cx);
         })
         .detach();
         self.files.push(file.clone());
+        self.show_text_to_language(&file, cx);
+        // the folder's check may have found something in it before
+        self.show_found(&file, cx);
         self.no_file.set(false);
         self.docks.update(cx, |docks, cx| docks.add_panel(file.clone(), DockPlacement::Center, None, window, cx));
         if is_outside {
             self.watch_outside(cx);
         }
         file
+    }
+
+    /// Gives what judges the folder a file's text, when that is not what it has.
+    fn show_text_to_language(&self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
+        // a file being closed is seen once more
+        if let Some(language) = &self.language
+            && self.files.contains(file)
+        {
+            let file = file.read(cx);
+            let (path, text) = (file.path().clone(), file.editor().read(cx).text().clone());
+            language.update(cx, |language, _| language.see(&path, &text));
+        }
+    }
+
+    /// Shows what was found in a file.
+    fn show_found(&self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
+        if let Some(language) = &self.language {
+            let found = language.read(cx).found(file.read(cx).path()).to_vec();
+            file.update(cx, |file, cx| file.set_found(&found, cx));
+        }
+    }
+
+    /// Tells what judges the folder what became of its files on disk.
+    pub(crate) fn tell_of_disk(&self, changes: &[(String, Change)], cx: &App) {
+        if let Some(language) = &self.language {
+            language.read(cx).changed_on_disk(changes);
+        }
+    }
+
+    fn hear(&mut self, news: &News, cx: &mut Context<'_, Self>) {
+        match news {
+            News::Found(path) => {
+                if let Some(file) = self.files.iter().find(|file| file.read(cx).path() == path).cloned() {
+                    self.show_found(&file, cx);
+                }
+            }
+            News::Said(words) => self.say(words.clone(), cx),
+            News::Stopped => {
+                self.language = None;
+                self.say(not_judged("the checker stopped"), cx);
+            }
+        }
     }
 
     /// Shows an open file, and moves the keyboard to its text.
@@ -280,6 +345,10 @@ impl MainView {
         let was_front = at == self.front;
         let had_keyboard = file.focus_handle(cx).contains_focused(window, cx);
         self.files.remove(at);
+        if let Some(language) = &self.language {
+            let path = file.read(cx).path().clone();
+            language.update(cx, |language, _| language.close(&path));
+        }
         self.no_file.set(self.files.is_empty());
         self.docks.update(cx, |docks, cx| docks.remove_panel(file.clone(), window, cx));
 
@@ -413,11 +482,11 @@ impl MainView {
         };
         let path = file.read(cx).path().clone();
         match file.update(cx, |file, cx| file.see(now, window, cx)) {
-            Some(News::Reloaded) => self.say(format!("{path} changed on disk and was reloaded."), cx),
-            Some(News::Deleted) => {
+            Some(panels::News::Reloaded) => self.say(format!("{path} changed on disk and was reloaded."), cx),
+            Some(panels::News::Deleted) => {
                 self.say(format!("{path} was deleted on disk. Its text is kept here, not saved."), cx);
             }
-            Some(News::Back) => self.said = None,
+            Some(panels::News::Back) => self.said = None,
             None => {}
         }
     }
@@ -640,6 +709,11 @@ impl Render for MainView {
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
             .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
     }
+}
+
+/// Says that the folder's findings are not shown, and why.
+fn not_judged(why: &str) -> SharedString {
+    format!("This folder isn't checked: {why}. Open it again to check it.").into()
 }
 
 fn name(folder: &Place, branch: Option<&SharedString>) -> SharedString {
