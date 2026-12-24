@@ -11,7 +11,7 @@ use gpui_kit::{
     base::{
         TestSupportExt as _,
         dock::{DockPlacement, Panel, PanelEvent},
-        input::{Cut, Diagnostic, Paste, RopeExt as _},
+        input::{Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, ShowHover},
     },
     component::{
         ActiveTheme as _,
@@ -209,6 +209,10 @@ pub struct FilePanel {
     /// What was found on the caret's line, and that in words. A screen reader says the words whenever they change, so
     /// they stay while only an age grows.
     here: (Vec<Found>, SharedString),
+    /// The question about the caret's place that a key or a menu asked, and has no answer yet.
+    asked: Option<Asked>,
+    /// The answer, until the caret moves.
+    told: Option<(usize, Told)>,
     _framed: Subscription,
     _edited: Subscription,
     _moved: Subscription,
@@ -219,6 +223,21 @@ pub(crate) enum Unkept {
     /// Its edits: the file as known on disk, and the text.
     Edits(File, SharedString),
     NoEdits,
+}
+
+/// What the person asks of the place the caret is on. The mouse asks too, and gets its answer without a word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    WhatItIs,
+    WhereItIsGiven,
+}
+
+/// An answer in words.
+enum Told {
+    /// The editor's popover shows it, and only a screen reader needs to be told.
+    Shown(SharedString),
+    /// Nothing else shows it.
+    Here(&'static str),
 }
 
 /// What the person did to a file's text.
@@ -285,6 +304,8 @@ impl FilePanel {
             turn: 0,
             found: Vec::new(),
             here: (Vec::new(), SharedString::default()),
+            asked: None,
+            told: None,
             _framed: framed,
             _edited: edited,
             _moved: moved,
@@ -293,6 +314,14 @@ impl FilePanel {
 
     pub(crate) fn editor(&self) -> &Entity<EditorState> {
         &self.editor
+    }
+
+    /// Selects a range the language server gave, and brings it into view.
+    pub(crate) fn go_to(&mut self, range: lsp_types::Range, cx: &mut Context<'_, Self>) {
+        self.editor.update(cx, |editor, cx| {
+            let bytes = places::bytes_of(editor.text(), range);
+            editor.set_selected_range(bytes, cx);
+        });
     }
 
     /// Shows what was found in the file.
@@ -310,6 +339,40 @@ impl FilePanel {
             editor.diagnostics_mut().into_iter().flat_map(|shown| shown.iter().map(|mark| mark.range.clone())).collect()
         });
         places.into_iter().zip(self.found.iter().map(|found| found.words(now))).collect()
+    }
+
+    /// Takes the server's words for the name at the caret, or that it has none.
+    pub(crate) fn described(&mut self, words: Option<&str>, cx: &mut Context<'_, Self>) {
+        self.tell(Asked::WhatItIs, cx, || match words {
+            Some(words) => Told::Shown(spoken(words).into()),
+            None => Told::Here("Nothing is known of this place."),
+        });
+    }
+
+    /// Takes how many places the name at the caret is given in. The editor goes to the first.
+    pub(crate) fn found_definitions(&mut self, count: usize, cx: &mut Context<'_, Self>) {
+        if count == 0 {
+            self.tell(Asked::WhereItIsGiven, cx, || Told::Here("This is given nowhere in the folder."));
+        }
+    }
+
+    /// Takes the names offered at the caret. A screen reader is told of the first ones; the keyboard stays in the text.
+    pub(crate) fn offered(&mut self, names: &[&str], cx: &mut Context<'_, Self>) {
+        const SAID: usize = 5;
+        let words = match names {
+            [] => return,
+            [name] => format!("1 name offered: {name}"),
+            _ => format!("{} names offered: {}", names.len(), names[..names.len().min(SAID)].join(", ")),
+        };
+        self.told = Some((self.editor.read(cx).cursor(), Told::Shown(words.into())));
+        cx.notify();
+    }
+
+    fn tell(&mut self, answered: Asked, cx: &mut Context<'_, Self>, words: impl FnOnce() -> Told) {
+        if self.asked.take_if(|asked| *asked == answered).is_some() {
+            self.told = Some((self.editor.read(cx).cursor(), words()));
+            cx.notify();
+        }
     }
 
     /// Marks what was found where it is. The editor lets go of its marks with every change of the text.
@@ -336,7 +399,11 @@ impl FilePanel {
     /// Says what was found on the line the caret is on, when that is not what was said last.
     fn read_line(&mut self, cx: &mut Context<'_, Self>) {
         let editor = self.editor.read(cx);
-        let row = editor.text().offset_to_point(editor.cursor()).row;
+        let caret = editor.cursor();
+        let row = editor.text().offset_to_point(caret).row;
+        if self.told.take_if(|(at, _)| *at != caret).is_some() {
+            cx.notify();
+        }
         let is_here = |found: &&Found| (found.range.start.line as usize..=found.range.end.line as usize).contains(&row);
         let here: Vec<_> = self.found.iter().filter(is_here).cloned().collect();
         if here != self.here.0 {
@@ -362,6 +429,19 @@ impl FilePanel {
     #[must_use]
     pub fn text(&self, cx: &App) -> SharedString {
         self.editor.read(cx).value()
+    }
+
+    /// The byte the caret is before.
+    #[must_use]
+    pub fn caret(&self, cx: &App) -> usize {
+        self.editor.read(cx).cursor()
+    }
+
+    /// The words selected in it.
+    #[must_use]
+    pub fn selected(&self, cx: &App) -> SharedString {
+        let editor = self.editor.read(cx);
+        editor.text().slice(editor.selected_range()).to_string().into()
     }
 
     /// Whether the text is not the one on disk, as far as this app knows. An edit undone leaves none.
@@ -580,6 +660,8 @@ impl Render for FilePanel {
             .role(Role::TabPanel)
             .aria_label(self.path.clone())
             .test_support()
+            .capture_action(cx.listener(|this, _: &ShowHover, _, _| this.asked = Some(Asked::WhatItIs)))
+            .capture_action(cx.listener(|this, _: &GoToDefinition, _, _| this.asked = Some(Asked::WhereItIsGiven)))
             // a read-only editor leaves these to whatever holds it
             .on_action(cx.listener(|this, _: &Cut, _, cx| this.refuse(cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.refuse(cx)))
@@ -625,7 +707,20 @@ impl Render for FilePanel {
                     .border_color(cx.theme().border)
                     .text_sm()
             }))
+            .children(self.told.as_ref().map(|(_, told)| match told {
+                Told::Shown(words) => LiveRegion::new("told", words.clone()).absolute().size_0().overflow_hidden(),
+                Told::Here(words) => {
+                    let words = LiveRegion::new("told", *words).flex_none().px_3().py_1().text_sm();
+                    words.border_t_1().border_color(cx.theme().border)
+                }
+            }))
     }
+}
+
+/// The server's Markdown as it is said: with no mark for bold or code, and no empty line.
+fn spoken(markdown: &str) -> String {
+    let words = markdown.replace("**", "").replace('`', "");
+    words.lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 /// Words the editor's popover shows as they are: it reads Markdown.

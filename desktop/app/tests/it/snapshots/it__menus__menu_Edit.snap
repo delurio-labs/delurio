@@ -3,9 +3,12 @@ source: app/tests/it/menus.rs
 expression: "desk.tree_of(\"Menu\")"
 ---
 Menu "Edit" on_action=["Focus"] <- keyboard
-  MenuItem "Undo" on_action=["Click"] selected=false position_in_set=1 size_of_set=6
-  MenuItem "Redo" on_action=["Click"] selected=false position_in_set=2 size_of_set=6
-  MenuItem "Cut" on_action=["Click"] selected=false position_in_set=3 size_of_set=6
-  MenuItem "Copy" on_action=["Click"] selected=false position_in_set=4 size_of_set=6
-  MenuItem "Paste" on_action=["Click"] selected=false position_in_set=5 size_of_set=6
-  MenuItem "Select all" on_action=["Click"] selected=false position_in_set=6 size_of_set=6
+  MenuItem "Undo" on_action=["Click"] selected=false position_in_set=1 size_of_set=9
+  MenuItem "Redo" on_action=["Click"] selected=false position_in_set=2 size_of_set=9
+  MenuItem "Cut" on_action=["Click"] selected=false position_in_set=3 size_of_set=9
+  MenuItem "Copy" on_action=["Click"] selected=false position_in_set=4 size_of_set=9
+  MenuItem "Paste" on_action=["Click"] selected=false position_in_set=5 size_of_set=9
+  MenuItem "Select all" on_action=["Click"] selected=false position_in_set=6 size_of_set=9
+  MenuItem "Complete the name" on_action=["Click"] selected=false position_in_set=7 size_of_set=9
+  MenuItem "What is this name?" on_action=["Click"] selected=false position_in_set=8 size_of_set=9
+  MenuItem "Go to definition" on_action=["Click"] selected=false position_in_set=9 size_of_set=9

@@ -11,13 +11,14 @@ use gpui_kit::{
     base::{
         TestSupportExt as _,
         dock::{DockArea, DockLayout, DockPlacement},
-        input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+        input::{Copy, Cut, GoToDefinition, Paste, Redo, SelectAll, ShowCompletions, ShowHover, Undo},
     },
     component::{ActiveTheme as _, dock::DockSkin},
     div, px, size,
 };
 
 use crate::{
+    answers,
     branch::Branch,
     closing::{self, Closing},
     commands::{
@@ -255,6 +256,9 @@ impl MainView {
         })
         .detach();
         self.files.push(file.clone());
+        if let Some(language) = &self.language {
+            answers::give(&file, &language.clone(), cx.weak_entity(), cx);
+        }
         self.show_text_to_language(&file, cx);
         // the folder's check may have found something in it before
         self.show_found(&file, cx);
@@ -276,6 +280,37 @@ impl MainView {
             let (path, text) = (file.path().clone(), file.editor().read(cx).text().clone());
             language.update(cx, |language, _| language.see(&path, &text));
         }
+    }
+
+    /// Goes to a place the language server gave, in the file it is in.
+    pub(crate) fn go_to_place(
+        &mut self,
+        uri: &str,
+        range: lsp_types::Range,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(path) = self.language.as_ref().and_then(|language| language.read(cx).file_at(uri)) else {
+            return self.say("That is given in a file outside this folder.", cx);
+        };
+        if let Some(open) = self.files.iter().find(|file| *file.read(cx).path() == path).cloned() {
+            self.show_file(&open, window, cx);
+            return open.update(cx, |file, cx| file.go_to(range, cx));
+        }
+        let opened = self.open_path(path.clone(), window, cx);
+        cx.spawn_in(window, async move |view, cx| {
+            let opened = opened.await;
+            // a window closed meanwhile shows no place
+            let _ = view.update(cx, |view, cx| match opened {
+                Ok(()) => {
+                    if let Some(file) = view.files.iter().find(|file| *file.read(cx).path() == path).cloned() {
+                        file.update(cx, |file, cx| file.go_to(range, cx));
+                    }
+                }
+                Err(error) => view.say(format!("{path} couldn't be opened: {error}."), cx),
+            });
+        })
+        .detach();
     }
 
     /// Shows what was found in a file.
@@ -695,6 +730,9 @@ impl Render for MainView {
             .on_action(cx.listener(|this, action: &Copy, window, cx| this.edit(action, window, cx)))
             .on_action(cx.listener(|this, action: &Paste, window, cx| this.edit(action, window, cx)))
             .on_action(cx.listener(|this, action: &SelectAll, window, cx| this.edit(action, window, cx)))
+            .on_action(cx.listener(|this, action: &GoToDefinition, window, cx| this.edit(action, window, cx)))
+            .on_action(cx.listener(|this, action: &ShowHover, window, cx| this.edit(action, window, cx)))
+            .on_action(cx.listener(|this, action: &ShowCompletions, window, cx| this.edit(action, window, cx)))
             .size_full()
             .flex()
             .flex_col()
