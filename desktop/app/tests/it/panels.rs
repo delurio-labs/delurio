@@ -3,7 +3,7 @@
 use delurio_core::check::VERSION;
 use gpui_kit::TestAppContext;
 
-use crate::support::{Desk, main_key};
+use crate::support::{Desk, Hold, main_key};
 
 const FLOW: &str = "öde/flow.yaml";
 const UI: &str = "öde/ui.yaml";
@@ -41,10 +41,15 @@ fn pinned() -> String {
 }
 
 async fn shop(cx: &mut TestAppContext) -> Desk {
+    shop_held(cx).await.0
+}
+
+/// The same, with a hold on its checks.
+async fn shop_held(cx: &mut TestAppContext) -> (Desk, Hold) {
     let files = [("delurio.yaml", &*pinned()), (FLOW, PAY), (UI, SCREENS), ("öde/catalog/tr.json", "{}\n")];
-    let mut desk = Desk::judged(&files, cx).await;
+    let (mut desk, hold) = Desk::judged_held(&files, cx).await;
     desk.open_path(FLOW).await;
-    desk
+    (desk, hold)
 }
 
 /// Moves the caret to a line and a character of the file in front, both from 0.
@@ -91,13 +96,33 @@ async fn the_problems_of_every_file_are_listed_and_lead_to_their_place(cx: &mut 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_problem_older_than_its_text_says_its_age(cx: &mut TestAppContext) {
-    let mut desk = shop(cx).await;
+    let (mut desk, hold) = shop_held(cx).await;
+    let listed_when = |desk: &mut Desk, said: &str| {
+        let is_it = |row: &String| row.starts_with(&format!("{said}: state alone")) && row.contains(" 10:3)");
+        desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(is_it));
+    };
     desk.press("ctrl-end #");
+    listed_when(&mut desk, "T1");
     desk.press(&main_key("s"));
-    desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(|row| row.starts_with("T2: state alone")));
+    listed_when(&mut desk, "T2");
+    hold.on();
     desk.press("x");
-    let is_old = |row: &String| row.starts_with("T2, under a minute old: state alone") && row.contains(" 10:3)");
-    desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(is_old));
+    listed_when(&mut desk, "T2, under a minute old");
+}
+
+#[gpui_kit::test]
+async fn a_panel_drawn_alone_leaves_the_others_and_the_keyboard_in_the_tree(cx: &mut TestAppContext) {
+    let mut desk = Desk::with_files(&["one.yaml", "two.yaml"], cx).await;
+    desk.press("f6");
+    let whole = desk.tree();
+    assert!(whole.contains("<- keyboard"), "{whole}");
+    let view = desk.view.clone();
+    desk.cx.update(|_, cx| {
+        let file = view.read(cx).front_file().expect("a file is open").clone();
+        file.update(cx, |_, cx| cx.notify());
+    });
+    desk.cx.run_until_parked();
+    assert_eq!(desk.tree(), whole);
 }
 
 #[gpui_kit::test]
