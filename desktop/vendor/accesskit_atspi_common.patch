@@ -1,0 +1,91 @@
+diff --git a/src/adapter.rs b/src/adapter.rs
+index 6b7db3c..b704b0e 100644
+--- a/src/adapter.rs
++++ b/src/adapter.rs
+@@ -35,6 +35,68 @@ struct AdapterChangeHandler<'a> {
+     selection_changed: HashSet<NodeId>,
+ }
+ 
++/// Two versions of a node's text, without the runs at the start and the end that
++/// both have.
++struct TextDifference {
++    old_text: String,
++    new_text: String,
++    /// How many characters the runs left out at the start have.
++    prefix_usv_count: i32,
++}
++
++/// Leaves out the runs that did not change without copying them, so an edit of a
++/// long text costs little more than the runs it touched. A run is the same one if
++/// it has the same ID and the same text.
++fn text_difference(old_node: &Node, new_node: &Node) -> TextDifference {
++    fn run<'a>(node: &Node<'a>) -> Option<(NodeId, &'a str)> {
++        (node.role() == Role::TextRun).then(|| (node.id(), node.data().value().unwrap_or_default()))
++    }
++    fn runs(node: &Node, from: usize, count: usize) -> Option<String> {
++        node.child_ids()
++            .skip(from)
++            .take(count)
++            .map(|id| Some(run(&node.tree_state.node_by_id(id)?)?.1))
++            .collect()
++    }
++    let is_same = |(old, new): &(Node, Node)| run(old).is_some_and(|old| run(new) == Some(old));
++
++    let (old_len, new_len) = (old_node.children().len(), new_node.children().len());
++    let mut prefix_usv_count = 0;
++    let prefix = old_node
++        .children()
++        .zip(new_node.children())
++        .take_while(is_same)
++        .inspect(|(node, _)| {
++            let text = node.data().value().unwrap_or_default();
++            prefix_usv_count += text.chars().count() as i32;
++        })
++        .count();
++    let suffix = old_node
++        .children()
++        .rev()
++        .zip(new_node.children().rev())
++        .take(old_len.min(new_len) - prefix)
++        .take_while(is_same)
++        .count();
++    let between = |len: usize| len - prefix - suffix;
++    match (
++        runs(old_node, prefix, between(old_len)),
++        runs(new_node, prefix, between(new_len)),
++    ) {
++        (Some(old_text), Some(new_text)) => TextDifference {
++            old_text,
++            new_text,
++            prefix_usv_count,
++        },
++        // a run may be deeper in the tree, below a child that is none
++        _ => TextDifference {
++            old_text: old_node.document_range().text(),
++            new_text: new_node.document_range().text(),
++            prefix_usv_count: 0,
++        },
++    }
++}
++
+ impl<'a> AdapterChangeHandler<'a> {
+     fn new(adapter: &'a Adapter) -> Self {
+         Self {
+@@ -127,12 +189,14 @@ impl<'a> AdapterChangeHandler<'a> {
+             return;
+         }
+         self.checked_text_change.insert(id);
+-        let old_text = old_node.document_range().text();
+-        let new_text = new_node.document_range().text();
++        let TextDifference {
++            old_text,
++            new_text,
++            mut prefix_usv_count,
++        } = text_difference(old_node, new_node);
+ 
+         let mut old_chars = old_text.chars();
+         let mut new_chars = new_text.chars();
+-        let mut prefix_usv_count = 0;
+         let mut prefix_byte_count = 0;
+         loop {
+             match (old_chars.next(), new_chars.next()) {
