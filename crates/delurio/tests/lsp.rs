@@ -395,3 +395,27 @@ fn the_pin_is_read_again_when_its_file_changes_on_the_disk() {
     assert_eq!(unpinned.len(), own_t0.len());
     assert_eq!(c.shutdown(), 0);
 }
+
+#[test]
+fn a_folder_moved_on_the_disk_takes_its_names_along() {
+    let user = "schema: delurio-graph/0\nkind: ui\nid: deneme.düzenle.ui\nflow: deneme.düzenle\nnodes: {}\n";
+    let root = folder("moved", &[("g/düzenle/flow.yaml", FLOW), ("g/ekran/ui.yaml", user)]);
+    let (old, new) = (format!("{root}/g/düzenle"), format!("{root}/g/değiştir"));
+    let ui = format!("{root}/g/ekran/ui.yaml");
+    let (mut c, _) = Client::start(&root, json!({}), this_binary());
+    c.open(&ui, user);
+    let given_in = |c: &mut Client| {
+        let asked = json!({ "textDocument": { "uri": uri_of(&ui) }, "position": { "line": 3, "character": 8 } });
+        c.request("textDocument/definition", asked).response_result.unwrap()[0]["uri"].clone()
+    };
+    assert_eq!(given_in(&mut c), uri_of(&format!("{old}/flow.yaml")));
+
+    // an editor names the folders alone
+    std::fs::rename(&old, &new).unwrap();
+    c.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({ "changes": [{ "uri": uri_of(&old), "type": 3 }, { "uri": uri_of(&new), "type": 1 }] }),
+    );
+    assert_eq!(given_in(&mut c), uri_of(&format!("{new}/flow.yaml")));
+    assert_eq!(c.shutdown(), 0);
+}
