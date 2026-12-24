@@ -1,0 +1,38 @@
+diff --git a/src/input/base/a11y_text.rs b/src/input/base/a11y_text.rs
+index 4b381f6..ba98a4d 100644
+--- a/src/input/base/a11y_text.rs
++++ b/src/input/base/a11y_text.rs
+@@ -48,7 +48,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+         window: &Window,
+     ) -> Option<A11yTextRuns> {
+         let accessibility = self.accessibility.as_ref()?;
+-        if !window.is_a11y_active() || !accessibility.value_exposed() || self.masked {
++        if !window.is_a11y_active() || !accessibility.is_read() || self.masked {
+             return None;
+         }
+         let range = self.selected_range();
+diff --git a/src/input/base/state.rs b/src/input/base/state.rs
+index b2f4a58..2c986ba 100644
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -739,6 +739,11 @@ impl InputAccessibility {
+     pub fn value_exposed(&self) -> bool {
+         self.value_exposed
+     }
++
++    /// Whether the tree has the text: a presentational field has no node to hold it.
++    pub(super) fn is_read(&self) -> bool {
++        self.value_exposed && self.role.is_some()
++    }
+ }
+ 
+ /// Read-only styling data exposed to presentation facades.
+@@ -6177,7 +6182,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+             .as_ref()
+             .is_some_and(|accessibility| {
+                 expose_full_text
+-                    && accessibility.value_exposed
++                    && accessibility.is_read()
+                     && !self.masked
+                     && (window.is_a11y_active() || cfg!(feature = "test-support"))
+             })

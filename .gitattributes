@@ -1,1 +1,2 @@
 crates/delurio-page/vendor/** linguist-vendored -diff
+desktop/vendor/gpui-base/** linguist-vendored -diff
