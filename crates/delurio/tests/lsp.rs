@@ -71,6 +71,11 @@ struct Client {
 
 impl Client {
     fn start(root: &str, options: Value, program: Program) -> (Client, Value) {
+        Client::start_as(root, options, program, json!({}))
+    }
+
+    /// `start`, of an editor that says it takes these of delurio's own additions
+    fn start_as(root: &str, options: Value, program: Program, experimental: Value) -> (Client, Value) {
         let (server, client) = Connection::memory();
         let handle =
             std::thread::Builder::new().stack_size(256 * 1024 * 1024).spawn(move || serve(&server, program)).unwrap();
@@ -80,7 +85,7 @@ impl Client {
             json!({
                 "processId": null,
                 "rootUri": uri_of(root),
-                "capabilities": { "general": { "positionEncodings": ["utf-16"] } },
+                "capabilities": { "general": { "positionEncodings": ["utf-16"] }, "experimental": experimental },
                 "initializationOptions": options,
             }),
         );
@@ -323,6 +328,24 @@ fn the_answers_come_from_the_buffers() {
     assert_eq!(model["states"][2]["place"]["uri"], uri.as_str());
     assert_eq!(c.request("delurio/nothing", json!({})).response_result.unwrap_err().code, -32601);
     assert_eq!(c.shutdown(), 0);
+}
+
+#[test]
+fn an_outline_says_each_kind_in_the_graphs_words_to_an_editor_that_asks() {
+    let root = folder(
+        "kinds",
+        &[("delurio.yaml", &format!("delurio: {VERSION}\ngraphs: [g]\n")), ("g/düzenle/flow.yaml", FLOW)],
+    );
+    let flow = format!("{root}/g/düzenle/flow.yaml");
+    let asks = json!({ (delurio_lsp::KINDS_CAPABILITY): true });
+    for (experimental, kind) in [(asks, Some("state")), (json!({}), None)] {
+        let (mut c, _) = Client::start_as(&root, json!({}), this_binary(), experimental);
+        c.open(&flow, FLOW);
+        let of = json!({ "textDocument": { "uri": uri_of(&flow) } });
+        let outline = c.request("textDocument/documentSymbol", of).response_result.unwrap();
+        assert_eq!(outline[0]["delurioKind"].as_str(), kind, "{outline}");
+        assert_eq!(c.shutdown(), 0);
+    }
 }
 
 #[cfg(unix)]
