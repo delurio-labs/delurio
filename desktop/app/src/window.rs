@@ -31,7 +31,7 @@ use crate::{
     language::{Change, Language, News},
     menu_bar::MenuBar,
     panels::{self, Did, FilePanel, Side, SidePanel},
-    saving, theme,
+    saving, theme, tongue,
 };
 
 /// The app's name. The start window has it for its title, and a screen reader calls its content so.
@@ -696,7 +696,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        div()
+        let main = div()
             .id("main")
             .role(Role::Main)
             .aria_label(self.name.clone())
@@ -745,7 +745,8 @@ impl Render for MainView {
                 self.files.iter().filter(|file| file.read(cx).is_in_question()).map(|file| disk::question(file, cx)),
             )
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
-            .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
+            .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()));
+        tongue::within(tongue::OWN, main)
     }
 }
 

@@ -21,7 +21,7 @@ use gpui_kit::{
     div, px,
 };
 
-use crate::{language::Found, places};
+use crate::{language::Found, places, tongue};
 
 /// A side panel of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +204,8 @@ pub struct FilePanel {
     saving: bool,
     /// Moves with every save's start and end: what was read of the disk before is then out of date.
     turn: u32,
+    /// The language it is in.
+    tongue: SharedString,
     /// What was found in it, from its top.
     found: Vec<Found>,
     /// What was found on the caret's line, and that in words. A screen reader says the words whenever they change, so
@@ -291,6 +293,7 @@ impl FilePanel {
         let moved = cx.observe(&editor, |this, _, cx| this.read_line(cx));
         editor.update(cx, |editor, cx| editor.set_readonly(file.read_only().is_some(), cx));
         let saved = editor.read(cx).text().clone();
+        let tongue = tongue::of_file(&path, file.text());
         Self {
             path,
             frame,
@@ -302,6 +305,7 @@ impl FilePanel {
             kept: None,
             saving: false,
             turn: 0,
+            tongue,
             found: Vec::new(),
             here: (Vec::new(), SharedString::default()),
             asked: None,
@@ -377,6 +381,7 @@ impl FilePanel {
 
     /// Marks what was found where it is. The editor lets go of its marks with every change of the text.
     fn mark_found(&mut self, cx: &mut Context<'_, Self>) {
+        self.tongue = tongue::of_file(&self.path, &self.text(cx));
         let now = SystemTime::now();
         self.editor.update(cx, |editor, cx| {
             let text = editor.text().clone();
@@ -655,7 +660,7 @@ impl Panel for FilePanel {
 
 impl Render for FilePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        div()
+        let panel = div()
             .id("file")
             .role(Role::TabPanel)
             .aria_label(self.path.clone())
@@ -699,21 +704,21 @@ impl Render for FilePanel {
                 ),
             )
             .children((!self.here.1.is_empty()).then(|| {
-                LiveRegion::new("found-here", self.here.1.clone())
-                    .flex_none()
-                    .px_3()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_sm()
+                let words = LiveRegion::new("found-here", self.here.1.clone()).flex_none().px_3().py_1().text_sm();
+                tongue::within(tongue::OWN, words.border_t_1().border_color(cx.theme().border))
             }))
             .children(self.told.as_ref().map(|(_, told)| match told {
-                Told::Shown(words) => LiveRegion::new("told", words.clone()).absolute().size_0().overflow_hidden(),
+                // the names in it are the file's
+                Told::Shown(words) => {
+                    let words = LiveRegion::new("told", words.clone()).absolute().size_0().overflow_hidden();
+                    tongue::within(self.tongue.clone(), words)
+                }
                 Told::Here(words) => {
                     let words = LiveRegion::new("told", *words).flex_none().px_3().py_1().text_sm();
-                    words.border_t_1().border_color(cx.theme().border)
+                    tongue::within(tongue::OWN, words.border_t_1().border_color(cx.theme().border))
                 }
-            }))
+            }));
+        tongue::within(self.tongue.clone(), panel)
     }
 }
 
