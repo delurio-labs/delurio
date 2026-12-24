@@ -72,7 +72,7 @@ impl Side {
             Self::Files => "The folder's files are not listed yet.",
             Self::Outline => "No outline.",
             Self::References => "No references.",
-            Self::Problems => "No findings.",
+            Self::Problems => "The findings are not listed here yet. They are marked in the text.",
         }
     }
 }
