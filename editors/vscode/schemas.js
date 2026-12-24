@@ -1,7 +1,9 @@
-// The editor's schemas with no `delurio init` and nothing written into the repository: in a repository with a
-// delurio.yaml, every YAML file under its graphs folders, every binding and delurio.yaml itself are held to the schemas
-// of the delurio that serves the folder (server.js), given to the YAML extension (redhat.vscode-yaml) through its API.
+// The editor's schemas with no `delurio init` and nothing written into the repository: every YAML file under a
+// project's graphs folders, every binding and delurio.yaml itself are held to the schemas of the delurio that serves the
+// folder (server.js), given to the YAML extension (redhat.vscode-yaml) through its API.
 //
+// - The graphs folders are those delurio.yaml names. A repository with no delurio.yaml is served too, by its own install
+//   or the delurio on the PATH, and its graphs have their schemas too: those of its `graphs` folder, the default.
 // - The YAML extension asks its contributors before the settings and SchemaStore (yaml-language-server
 //   `getSchemaForResource`: only a file's own modeline or `$schema` comes first). A flow.yaml is held to delurio's
 //   flow, not to the catalog SchemaStore gives every file of that name, and the `.vscode/settings.json` an earlier
@@ -28,6 +30,9 @@ const CONFIG = 'config.schema.json';
 
 /** the file in a release's schemas folder that names the release (crates/delurio-core/src/init.rs `RELEASE_MARK`) */
 const RELEASE_MARK = '.release';
+
+/** the graphs folder of a project that names none (SPEC.md §14 `graphs`) */
+const DEFAULT_GRAPHS = 'graphs';
 
 /** a binding, wherever it is: the names `delurio init` holds to the graph schema (init.rs `settings`) */
 function isBinding(name) {
@@ -61,20 +66,60 @@ function graphFolders(pinFile) {
       }
     }
   }
-  if (named.length === 0) named = ['graphs'];
+  if (named.length === 0) named = [DEFAULT_GRAPHS];
   const dir = path.dirname(pinFile);
   return named.map((g) => path.resolve(dir, g));
 }
 
-/** the schema `file` is held to, by its place in its project: GRAPH, CONFIG or none */
-function schemaNameOf(file, pin) {
+/** folders no graphs are looked for in */
+const SKIPPED = new Set(['node_modules', 'target', 'dist', 'build', 'vendor']);
+/** how many folders are looked in before a folder is said to have no graphs */
+const MOST_FOLDERS = 20_000;
+
+/** whether a flow.yaml or a delurio.yaml is in `folder` or under it, the nearest folders first */
+function hasGraphs(folder) {
+  const queue = [folder];
+  for (let i = 0; i < queue.length && i < MOST_FOLDERS; i++) {
+    let entries;
+    try {
+      entries = fs.readdirSync(queue[i], { withFileTypes: true });
+    } catch {
+      continue; // a file opened alone, or a folder that cannot be read
+    }
+    for (const e of entries) {
+      if (e.isFile() && (e.name === 'flow.yaml' || e.name === server.FILE)) return true;
+      if (e.isDirectory() && !e.name.startsWith('.') && !SKIPPED.has(e.name)) queue.push(path.join(queue[i], e.name));
+    }
+  }
+  return false;
+}
+
+/**
+ * The project `folder` is in, `{ root, graphs }`: its folder and its graphs folders, absolute. With a delurio.yaml, what
+ * the file says. With none, the nearest folder at or above `folder`, up to the repository's root, whose `graphs` folder
+ * has a flow in it (another tool's `graphs` is not delurio's); null where there is none.
+ */
+function projectOf(folder) {
+  const pin = server.findPin(folder);
+  if (pin) return { root: path.dirname(pin.file), graphs: graphFolders(pin.file) };
+  let at = path.resolve(folder);
+  for (;;) {
+    const graphs = path.join(at, DEFAULT_GRAPHS);
+    if (hasGraphs(graphs)) return { root: at, graphs: [graphs] };
+    const up = path.dirname(at);
+    if (fs.existsSync(path.join(at, '.git')) || up === at) return null;
+    at = up;
+  }
+}
+
+/** the schema `file` is held to, by its place in its project (projectOf): GRAPH, CONFIG or none */
+function schemaNameOf(file, project) {
   const name = path.basename(file);
   if (name === server.FILE) return CONFIG;
   if (!name.endsWith('.yaml')) return null;
-  const root = path.dirname(pin.file);
   const inside = (dir) => file.startsWith(dir + path.sep);
-  if (graphFolders(pin.file).some(inside)) return GRAPH;
-  if (isBinding(name) && inside(root)) return GRAPH;
+  if (project.graphs.some(inside)) return GRAPH;
+  if (isBinding(name) && inside(project.root)) return GRAPH;
   return null;
 }
 
@@ -142,9 +187,9 @@ function contributor({ storage, serving, said = () => undefined, run = execFileS
     } catch {
       return undefined;
     }
-    const pin = server.findPin(path.dirname(file));
-    if (!pin) return undefined;
-    const name = schemaNameOf(file, pin);
+    const project = projectOf(path.dirname(file));
+    if (!project) return undefined;
+    const name = schemaNameOf(file, project);
     if (!name) return undefined;
     const command = serving(path.dirname(file));
     if (!command) return undefined;
@@ -165,4 +210,4 @@ function contributor({ storage, serving, said = () => undefined, run = execFileS
   };
 }
 
-module.exports = { GRAPH, CONFIG, graphFolders, schemaNameOf, schemasOf, contributor };
+module.exports = { GRAPH, CONFIG, graphFolders, hasGraphs, projectOf, schemaNameOf, schemasOf, contributor };

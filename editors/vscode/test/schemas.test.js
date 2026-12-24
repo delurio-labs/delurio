@@ -60,8 +60,8 @@ test('the graphs folders are the project file`s, from its folder; else graphs', 
 
 test('a graph under the graphs folders, a binding anywhere and the project file have a schema; nothing else', () => {
   const root = repo({ 'delurio.yaml': 'delurio: 0.28.0\ngraphs: [graphs]\n' });
-  const pin = { file: path.join(root, 'delurio.yaml'), version: '0.28.0' };
-  const of = (rel) => schemas.schemaNameOf(path.join(root, rel), pin);
+  const project = schemas.projectOf(path.join(root, 'graphs/edit'));
+  const of = (rel) => schemas.schemaNameOf(path.join(root, rel), project);
   assert.equal(of('delurio.yaml'), schemas.CONFIG);
   assert.equal(of('graphs/edit/flow.yaml'), schemas.GRAPH);
   assert.equal(of('graphs/domain.yaml'), schemas.GRAPH);
@@ -73,6 +73,23 @@ test('a graph under the graphs folders, a binding anywhere and the project file 
   assert.equal(of('compose.yaml'), null);
   assert.equal(of('graphsmore/flow.yaml'), null);
   assert.equal(of('graphs/catalog/en.json'), null);
+});
+
+test('with no project file, the graphs folder is the default one, where it has a flow in it', () => {
+  const flow = 'kind: flow\n';
+  const root = repo({ 'graphs/flows/edit/flow.yaml': flow, 'apps/web/package.json': '{}', 'compose.yaml': '' });
+  const project = { root, graphs: [path.join(root, 'graphs')] };
+  for (const at of ['.', 'graphs/flows/edit', 'apps/web']) assert.deepEqual(schemas.projectOf(path.join(root, at)), project);
+  const of = (rel) => schemas.schemaNameOf(path.join(root, rel), project);
+  assert.equal(of('graphs/flows/edit/flow.yaml'), schemas.GRAPH);
+  assert.equal(of('graphs/nav/nav.yaml'), schemas.GRAPH);
+  assert.equal(of('compose.yaml'), null);
+  // a package of a monorepo with graphs of its own; another tool's `graphs`; a repository above this one
+  const own = repo({ 'graphs/a/flow.yaml': flow, 'packages/b/graphs/c/flow.yaml': flow });
+  assert.equal(schemas.projectOf(path.join(own, 'packages/b/graphs/c')).root, path.join(own, 'packages/b'));
+  assert.equal(schemas.projectOf(repo({ 'graphs/latency.yaml': 'panels: []\n' })), null);
+  const above = repo({ 'graphs/a/flow.yaml': flow, 'other/.git/HEAD': '', 'other/compose.yaml': '' });
+  assert.equal(schemas.projectOf(path.join(above, 'other')), null);
 });
 
 test('a binary writes its schemas once, outside the repository; one that writes none is told once', () => {
@@ -98,10 +115,11 @@ test('a binary writes its schemas once, outside the repository; one that writes 
   assert.deepEqual(fs.readdirSync(root).sort(), ['.git', 'delurio.yaml', 'graphs']);
   assert.deepEqual(fs.readdirSync(path.join(storage, 'schemas')).length, 1);
 
-  // no schema for a file delurio does not hold, nor in a repository with no project file
+  // no schema for a file delurio does not hold; in a repository with no project file, the same for its graphs
   assert.equal(requestSchema(pathToFileURL(path.join(root, 'compose.yaml')).toString()), undefined);
   const unpinned = repo({ 'graphs/edit/flow.yaml': 'kind: flow\n' });
-  assert.equal(requestSchema(pathToFileURL(path.join(unpinned, 'graphs/edit/flow.yaml')).toString()), undefined);
+  assert.equal(requestSchema(pathToFileURL(path.join(unpinned, 'graphs/edit/flow.yaml')).toString()), url);
+  assert.equal(requestSchema(pathToFileURL(path.join(unpinned, 'compose.yaml')).toString()), undefined);
   assert.equal(requestSchema('untitled:Untitled-1'), undefined);
 
   // a release before 0.27.0: no schema, said once, not run again

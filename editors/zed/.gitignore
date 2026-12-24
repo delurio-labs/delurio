@@ -1,4 +1,4 @@
 .zed-test/
 extension.wasm
-headless/last.png
+headless/last-*.png
 target/
