@@ -27,9 +27,8 @@ docker run --rm -v "$PWD:/work" -w /work ghcr.io/delurio-labs/delurio@sha256:<di
 The npm package installs a prebuilt addon of your platform (one of the `@delurio/cli-<platform>` packages, chosen by
 npm, with no install script) and needs Node 26 or later. A project needs no devDependency to check its graphs: `npx
 @delurio/cli check` runs the release `delurio.yaml` pins, whichever version npx starts. With nothing installed, a bare
-`delurio` is not a command. From the first release after 0.28.0, the npm package `delurio` is the same command line
-under its own name (`alias/`: @delurio/cli at the same version), so `pnpm dlx delurio init` and `npx delurio check` work
-too; before it, `delurio` on npm is a placeholder that names `@delurio/cli`.
+`delurio` is not a command. From 0.29.0 on, the npm package `delurio` is the same command line under its own name
+(`alias/`: @delurio/cli at the same version), so `pnpm dlx delurio init` and `npx delurio check` work too.
 
 Each of them can be checked against the release that built it:
 
@@ -51,7 +50,7 @@ Each of them can be checked against the release that built it:
 repeat it. `delurio init` writes it where there is none:
 
 ```yaml
-delurio: 0.28.0          # the exact release this repository's graphs are held to
+delurio: 0.29.0          # the exact release this repository's graphs are held to
 graphs: [graphs]         # what check and page read when they are given no folder
 check:
   strict: true           # as --strict

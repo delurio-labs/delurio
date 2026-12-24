@@ -2,6 +2,21 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.29.0 (2026-12-24)
+
+A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. No rule and no schema changes: it judges no graph differently. New commands and a new crate bump the minor.
+
+- `delurio replay [<flow>...] --project <id>` replays every flow that has a binding, or the ones named, from the working tree as it is. `--start "<command>"` with `--ready <host:port>` brings the app up and takes it down after. It exits 0 where every step matched, 1 where one did not, 2 where it could not run or was refused, and 130 where it was interrupted, and writes each flow's `replay.md`, `replay.json` and `coverage.json` under `.delurio/replay/`. It needs a project on delur.io.
+- The machine only dials out, to `tunnel.delur.io` on 443, over TLS 1.3 with X25519MLKEM768 or not at all. The engine reaches the addresses of the bindings' `apps` and of each `--allow <host:port>`, at most 20, printed first; a link-local or cloud metadata address is refused even when it is listed. A binding's commands run on the machine, read from the checkout, with no shell. A value of `data` or `{env.NAME}` is sent only when a step asks for it, and is masked in every report. `--no-pictures` keeps the pictures of failed steps on the machine.
+- `delurio login` opens the browser, or on a server with none prints an address to open elsewhere and takes the code that page shows. `delurio whoami` says who is signed in. The sign-in is kept in the system's keychain, or where there is none, or with `DELURIO_KEYCHAIN=off`, in a file only its owner can read.
+- `delurio logout` removes the sign-in from the machine. The sign-in service does not yet take a grant back from a command line, so logout then says so, names the page that ends the sign-in there, and exits 1.
+- In GitHub Actions and in GitLab CI on gitlab.com a job proves itself with the CI's own short-lived token and holds no secret of delurio's. The project must be connected to the job's repository; a pull request from a fork is not replayed yet.
+- The npm package `delurio` is `@delurio/cli` at the same version under its own name: `pnpm dlx delurio init` and `npx delurio check` work.
+- `delurio lsp` answers a key in a large file sooner: a key typed in one part of a file reads that part alone, and a check is prepared on a thread of its own, so no key waits for it.
+- `editors/vscode`, in the repository and not published: VS Code's YAML extension takes the graphs' schemas from the release that serves the folder, with no `delurio init`, and the editor's terminals get a `delurio` where the PATH has none.
+- The Rust crate `delurio-replay` (`login` and `replay`) is new. The binaries and the npm addons grow with it: the linux-x64-gnu addon from 13.6 MB to about 31 MB.
+- README.md: Replay the running app says what leaves the machine and what comes in, and how a CI job runs it.
+
 ## 0.28.0 (2026-12-21)
 
 The whole check comes into an editor: `delurio lsp` is a language server over stdio, for any editor or agent that speaks the Language Server Protocol, and it serves a folder by the release its `delurio.yaml` pins. No rule and no schema changes: it judges no graph differently, and `check` prints what it printed. A new command and two new crates bump the minor.
