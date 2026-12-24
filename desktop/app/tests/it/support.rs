@@ -16,7 +16,10 @@ use delurio_desktop::{
     window::MainView,
 };
 use delurio_desktop_source::Place;
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AnyWindowHandle, ElementId, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    accesskit::{Action, ActionRequest, NodeId, TreeId},
+};
 use serde_json::Value;
 
 /// Ctrl, or a Mac's Cmd.
@@ -349,6 +352,41 @@ impl<V: 'static> Desk<V> {
         tree["frame"]["nodes_sent"].as_u64().expect("a frame says how many")
     }
 
+    /// The id of the one node whose role is this and whose name or text is this, as a screen reader has it.
+    #[track_caller]
+    pub fn node(&mut self, role: &str, words: &str) -> NodeId {
+        let json = self.cx.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is connected");
+        let tree: Value = serde_json::from_str(&json).expect("the tree is JSON");
+        let is_it = |node: &&Value| {
+            let aria = &node["aria"];
+            aria["role"] == role && (aria["label"] == words || aria["value"] == words)
+        };
+        let nodes: Vec<_> = tree["nodes"].as_object().expect("it has nodes").values().filter(is_it).collect();
+        let [node] = nodes.as_slice() else { panic!("{} nodes are a {role} {words:?}", nodes.len()) };
+        NodeId(node["accesskit_id"].as_str().and_then(|id| id.parse().ok()).expect("its id is a number"))
+    }
+
+    /// From where to where, up and down, the tree says each node of this role is. Every one says it.
+    pub fn heights_of(&mut self, role: &str) -> Vec<(f64, f64)> {
+        let json = self.cx.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is connected");
+        let tree: Value = serde_json::from_str(&json).expect("the tree is JSON");
+        let nodes = tree["nodes"].as_object().expect("it has nodes").values();
+        let place = |node: &Value| Some((node["bounds"][1].as_f64()?, node["bounds"][3].as_f64()?));
+        nodes.filter(|node| node["aria"]["role"] == role).map(|node| place(node).expect("it has a place")).collect()
+    }
+
+    /// Asks for an accessibility action, as an agent or a screen reader does.
+    pub fn ask(&mut self, action: Action, node: NodeId) {
+        self.ask_unseen(action, node);
+        self.draw();
+    }
+
+    /// Asks for one that may close the window, which could not be drawn after it.
+    pub fn ask_unseen(&mut self, action: Action, target_node: NodeId) {
+        let request = ActionRequest { action, target_tree: TreeId::ROOT, target_node, data: None };
+        self.cx.simulate_accessibility_action(request);
+    }
+
     /// The text of the first node of this role, as the runs under it have it.
     pub fn said(&mut self, role: &str) -> String {
         let json = self.cx.update(|window, _| window.debug_a11y_tree_json()).expect("a screen reader is connected");
@@ -393,7 +431,9 @@ fn write_node(tree: &Value, id: &Value, depth: usize, text: &mut String) {
     for (name, value) in rest {
         write!(text, " {name}={value}").expect("a string takes any text");
     }
-    if tree["gpui_focus"] == *id {
+    // where the keyboard is on a row of a list, the list says so
+    let active = &tree["active_descendant_focus"];
+    if *(if active.is_null() { &tree["gpui_focus"] } else { active }) == *id {
         text.push_str(" <- keyboard");
     }
     text.push('\n');

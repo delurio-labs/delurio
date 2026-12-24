@@ -4,12 +4,12 @@ use std::{cell::RefCell, ops::Range, rc::Rc, time::SystemTime};
 
 use delurio_desktop_source::{File, ReadOnly};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyDownEvent, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
+    A11ySubtreeBuilder, AnyElement, App, AppContext as _, Context, Empty, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, List, ListAlignment, ListState, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
     base::{
         RoleOverride, TestSupportExt as _,
-        actions::{SelectDown, SelectFirst, SelectLast, SelectUp},
+        actions::{Confirm, SelectDown, SelectFirst, SelectLast, SelectUp},
         dock::{DockPlacement, Panel, PanelEvent},
         input::{Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, ShowHover},
     },
@@ -18,7 +18,7 @@ use gpui_kit::{
         input::{Editor, EditorState, InputEvent, Rope},
         live_region::LiveRegion,
     },
-    div,
+    div, list,
     prelude::FluentBuilder as _,
     px,
 };
@@ -27,6 +27,7 @@ use crate::{
     history::Edit,
     language::Found,
     lines::Lines,
+    listed::{self, Listed},
     places,
     rows::{self, Row},
     tongue,
@@ -103,6 +104,8 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("down", SelectDown, here),
         KeyBinding::new("home", SelectFirst, here),
         KeyBinding::new("end", SelectLast, here),
+        KeyBinding::new("enter", Confirm { secondary: false }, here),
+        KeyBinding::new("space", Confirm { secondary: false }, here),
     ]);
 }
 
@@ -113,16 +116,19 @@ pub(crate) struct SidePanel {
     /// The dock's frame around the panel, no stop of Tab's. The dock tracks what [`Focusable`] gives it ahead of all
     /// that it draws: were that the list, Shift-Tab would stay on it, and in a file Tab would pass the tabs by.
     frame: FocusHandle,
-    /// The one stop of Tab's in the panel: the row the keyboard was last on, or the list while it has none.
+    /// The one stop of Tab's in the panel. In the accessibility tree the keyboard is on `current`, or on the list
+    /// while it has no row.
     list: FocusHandle,
-    rows: Vec<Row>,
+    rows: Rc<Vec<Row>>,
     /// That row, by its place in `rows`.
     current: usize,
     /// What the list says while it has no row.
     empty: SharedString,
     /// What is said over the rows.
     note: Option<SharedString>,
-    scroll: ScrollHandle,
+    scroll: ListState,
+    /// The rows as the accessibility tree has them, while a screen reader or an agent reads that.
+    listed: Rc<RefCell<Listed>>,
     _framed: Subscription,
 }
 
@@ -140,11 +146,13 @@ impl SidePanel {
             shown: true,
             frame,
             list: cx.focus_handle().tab_stop(true),
-            rows: Vec::new(),
+            rows: Rc::default(),
             current: 0,
             empty: side.empty().into(),
             note: None,
-            scroll: ScrollHandle::new(),
+            // a little more than what is on screen, so that the next row's height is known
+            scroll: ListState::new(0, ListAlignment::Top, px(200.)),
+            listed: Rc::default(),
             _framed: framed,
         }
     }
@@ -174,9 +182,10 @@ impl SidePanel {
     /// Lists these rows, or says `empty` when there are none. The keyboard stays on the row it is on.
     pub(crate) fn list(&mut self, rows: Vec<Row>, empty: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
         let empty = empty.into();
-        if self.rows != rows || self.empty != empty {
+        if *self.rows != rows || self.empty != empty {
             self.current = rows::stay(&self.rows, self.current, &rows);
-            (self.rows, self.empty) = (rows, empty);
+            listed::follow(&self.scroll, &self.rows, &rows);
+            (self.rows, self.empty) = (Rc::new(rows), empty);
             cx.notify();
         }
     }
@@ -197,60 +206,74 @@ impl SidePanel {
     fn go_to(&mut self, at: usize, cx: &mut Context<'_, Self>) {
         if at < self.rows.len() {
             self.current = at;
-            self.scroll.scroll_to_item(at);
+            listed::reveal(&self.scroll, at);
             cx.notify();
         }
     }
 
-    fn row(&self, at: usize, row: &Row, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let view = cx.weak_entity();
-        let bring = view.clone();
-        let is_current = at == self.current;
-        let drawn = div()
+    /// The person chose this row.
+    fn choose(&mut self, at: usize, cx: &mut Context<'_, Self>) {
+        self.go_to(at, cx);
+        if let Some(row) = self.rows.get(at) {
+            cx.emit(Chosen(row.path.clone(), row.range));
+        }
+    }
+
+    /// A row as it is drawn. Its node in the accessibility tree is [`Listed`]'s.
+    fn row(&self, at: usize, window: &Window, cx: &Context<'_, Self>) -> AnyElement {
+        let Some(row) = self.rows.get(at) else { return Empty.into_any_element() };
+        let has_keyboard = at == self.current && self.list.is_focused(window);
+        div()
             .id(("row", at))
-            .role(Role::ListBoxOption)
-            .aria_label(row.words.clone())
-            .aria_selected(is_current)
-            .aria_position_in_set(at)
-            .aria_size_of_set(self.rows.len())
             .test_support()
-            // it may be scrolled out of sight, and nobody should have to look for it
-            .on_a11y_action(accesskit::Action::ScrollIntoView, move |_, _, cx| {
-                // a row outlives its panel by no frame
-                let _ = bring.update(cx, |this, cx| {
-                    this.scroll.scroll_to_item(at);
-                    cx.notify();
-                });
-            })
-            .map(|this| {
-                if is_current {
-                    return this.track_focus(&self.list);
-                }
-                this.on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.go_to(at, cx);
-                        this.list.focus(window, cx);
-                    });
-                })
-            })
-            .flex_none()
             .w_full()
             .pr_2()
             .py(px(1.))
             .pl(px(8. + 12. * f32::from(u8::try_from(row.depth).unwrap_or(u8::MAX))))
             .rounded(cx.theme().radius)
             .border_1()
-            .border_color(cx.theme().transparent)
-            .focus(|style| style.border_color(cx.theme().ring))
+            .border_color(if has_keyboard { cx.theme().ring } else { cx.theme().transparent })
             .hover(|style| style.bg(cx.theme().accent))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
+            .child(row.words.clone())
+            .into_any_element()
+    }
+
+    /// The rows, those on screen drawn and every one in the accessibility tree.
+    fn drawn_rows(&self, cx: &Context<'_, Self>) -> List {
+        let row = cx.processor(|this, at, window, cx| this.row(at, window, cx));
+        list(self.scroll.clone(), row).size_full().px_1().py_1()
+    }
+
+    /// Puts the rows under the list's node, and answers what is asked of one.
+    fn tree_rows(&self, window: &Window, cx: &Context<'_, Self>) -> impl FnOnce(&mut A11ySubtreeBuilder<'_>) + use<> {
+        let (listed, rows, current) = (self.listed.clone(), self.rows.clone(), self.current);
+        let (state, scale, view) = (self.scroll.clone(), window.scale_factor(), cx.weak_entity());
+        move |builder| {
+            listed.borrow_mut().push(&rows, current, &state, scale, builder);
+            let mut on = |action, act: fn(&mut Self, usize, &mut Window, &mut Context<'_, Self>)| {
+                let view = view.clone();
+                builder.on_child_action(action, move |node, _, window, cx| {
+                    // a row outlives its panel by no frame
+                    let _ = view.update(cx, |this, cx| {
+                        let at = this.listed.borrow().row_of(node);
+                        if let Some(at) = at {
+                            act(this, at, window, cx);
+                        }
+                    });
+                });
+            };
+            on(accesskit::Action::Click, |this, at, _, cx| this.choose(at, cx));
+            on(accesskit::Action::Focus, |this, at, window, cx| {
                 this.go_to(at, cx);
-                if let Some(row) = this.rows.get(at) {
-                    cx.emit(Chosen(row.path.clone(), row.range));
-                }
-            }))
-            .child(row.words.clone());
-        tongue::within(row.tongue.clone(), drawn)
+                this.list.focus(window, cx);
+            });
+            // it may be scrolled out of sight, and nobody should have to look for it
+            on(accesskit::Action::ScrollIntoView, |this, at, _, cx| {
+                listed::reveal(&this.scroll, at);
+                cx.notify();
+            });
+        }
     }
 }
 
@@ -273,9 +296,11 @@ impl Panel for SidePanel {
 }
 
 impl Render for SidePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let name = self.side.name();
-        let rows: Vec<_> = self.rows.iter().enumerate().map(|(at, row)| self.row(at, row, cx)).collect();
+        if !window.is_a11y_active() {
+            self.listed.take();
+        }
         div()
             .id(name)
             .role(Role::Region)
@@ -311,6 +336,7 @@ impl Render for SidePanel {
                     .aria_label(name)
                     .test_support()
                     .key_context(LIST)
+                    .on_action(cx.listener(|this, _: &Confirm, _, cx| this.choose(this.current, cx)))
                     .on_action(cx.listener(|this, _: &SelectUp, _, cx| {
                         this.go_to(this.current.saturating_sub(1), cx);
                     }))
@@ -319,27 +345,26 @@ impl Render for SidePanel {
                     .on_action(cx.listener(|this, _: &SelectLast, _, cx| {
                         this.go_to(this.rows.len().saturating_sub(1), cx);
                     }))
-                    .track_scroll(&self.scroll)
+                    .track_focus(&self.list)
                     .flex_1()
                     .min_h(px(0.))
                     // clear of the line between two docks, which would cover the focus ring
                     .m_px()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .py_1()
                     .border_1()
                     .border_color(cx.theme().transparent)
                     .text_sm()
                     .map(|this| {
-                        if !rows.is_empty() {
-                            return this.px_1().children(rows);
+                        if !self.rows.is_empty() {
+                            return this
+                                .aria_size_of_set(self.rows.len())
+                                .a11y_synthetic_children(self.tree_rows(window, cx))
+                                .child(self.drawn_rows(cx));
                         }
                         // the list holds no row to read, so what it says instead goes with its name
                         this.aria_description(self.empty.clone())
-                            .track_focus(&self.list)
                             .focus(|style| style.border_color(cx.theme().ring))
                             .px_3()
+                            .py_1()
                             .text_color(cx.theme().muted_foreground)
                             .child(self.empty.clone())
                     }),
@@ -862,6 +887,7 @@ impl FilePanel {
         // the keyboard is in the editor: the tree says it is here, and Tab stops there alone. A handle writes that down
         // for all of its kind, so the editor's is given back what it had
         let (here, focus) = (focus.clone().tab_stop(false), focus.tab_stop(true));
+        let view = cx.weak_entity();
         let node = div()
             .id("text")
             .role(Role::MultilineTextInput)
@@ -870,7 +896,13 @@ impl FilePanel {
             .size_full()
             .track_focus(&here)
             .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| focus.focus(window, cx))
-            .a11y_synthetic_children(move |builder| lines.borrow_mut().push(&text, selection, builder));
+            .a11y_synthetic_children(move |builder| {
+                lines.borrow_mut().push(&text, selection, builder);
+                builder.on_child_action(accesskit::Action::ScrollIntoView, move |run, _, _, cx| {
+                    // a run outlives its file by no frame
+                    let _ = view.update(cx, |this, cx| this.bring_into_view(run, cx));
+                });
+            });
         if self.is_locked(cx) {
             return Some(node);
         }
@@ -886,6 +918,19 @@ impl FilePanel {
                 write(&text.to_string(), window, cx);
             }
         }))
+    }
+
+    /// Whether the line, from 0, is on screen, the whole of it.
+    pub fn is_on_screen(&self, line: usize, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
+        let (field, line) = (editor.input_bounds(), editor.row_bounds(line));
+        line.is_some_and(|line| line.top() >= field.top() && line.bottom() <= field.bottom())
+    }
+
+    /// Scrolls the text until a run of it is on screen. The caret stays where it is.
+    fn bring_into_view(&mut self, run: accesskit::NodeId, cx: &mut Context<'_, Self>) {
+        let Some(start) = self.lines.borrow().start_of(run) else { return };
+        self.editor.update(cx, |editor, cx| editor.reveal_offset(start, cx));
     }
 
     /// Says so when the person types in a read-only file.

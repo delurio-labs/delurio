@@ -8,7 +8,9 @@ use delurio_desktop::{
     window::NAME,
 };
 use gpui_kit::{
-    AppContext as _, Role, SharedString, TestAppContext, point, px,
+    AppContext as _, Role, SharedString, TestAppContext,
+    accesskit::{Action, NodeId},
+    point, px,
     test::{TestQueryExt as _, TestWindowExt as _},
 };
 
@@ -277,6 +279,11 @@ async fn whole_content_in_the_tree(cx: &mut TestAppContext) {
     assert!(!is_on_screen(&mut desk, &paths[59]), "the last one is scrolled out of sight");
 }
 
+fn row_of(desk: &mut Desk<StartView>, path: &Path) -> NodeId {
+    let name = path.file_name().expect("it has a name").display();
+    desk.node("TreeItem", &format!("{name}, {}", path.display()))
+}
+
 fn is_on_screen(desk: &mut Desk<StartView>, path: &Path) -> bool {
     let id = SharedString::from(path.to_string_lossy().into_owned());
     desk.cx.update(|window, _| {
@@ -285,8 +292,6 @@ fn is_on_screen(desk: &mut Desk<StartView>, path: &Path) -> bool {
     })
 }
 
-/// GPUI gives a test no way to ask for an accessibility action, so this reads that each row has it, and calls what it
-/// calls.
 #[gpui_kit::test]
 async fn a_place_is_brought_into_view(cx: &mut TestAppContext) {
     let (_dir, paths, mut desk) = many(cx).await;
@@ -296,14 +301,23 @@ async fn a_place_is_brought_into_view(cx: &mut TestAppContext) {
 
     let keyboard = desk.keyboard();
     for at in [59, 0, 30] {
-        let view = desk.view.clone();
-        desk.cx.update(|_, cx| view.update(cx, |view, cx| view.bring_into_view(&paths[at], cx)));
-        desk.draw();
+        assert!(!is_on_screen(&mut desk, &paths[at]), "{at}");
+        let row = row_of(&mut desk, &paths[at]);
+        desk.ask(Action::ScrollIntoView, row);
         assert!(is_on_screen(&mut desk, &paths[at]), "{at}");
     }
     assert_eq!(desk.keyboard(), keyboard, "the keyboard stays where it is");
     desk.press("tab tab end");
     assert!(is_on_screen(&mut desk, &paths[59]), "and the keyboard brings its row along");
+}
+
+#[gpui_kit::test]
+async fn a_folder_out_of_sight_is_pressed_where_it_is(cx: &mut TestAppContext) {
+    let (_dir, paths, mut desk) = many(cx).await;
+    assert!(!is_on_screen(&mut desk, &paths[59]));
+    let row = row_of(&mut desk, &paths[59]);
+    desk.ask_unseen(Action::Click, row);
+    assert_eq!(opened(cx).as_deref(), Some("folder 59"));
 }
 
 #[gpui_kit::test]
