@@ -852,14 +852,13 @@ impl FilePanel {
             return None;
         }
         let editor = self.editor.read(cx);
-        self.lines.borrow_mut().follow(editor.text());
         let selected = editor.selected_range();
         let selection = if editor.is_selection_reversed() {
             (selected.end, selected.start)
         } else {
             (selected.start, selected.end)
         };
-        let (lines, focus) = (self.lines.clone(), editor.focus_handle(cx));
+        let (lines, text, focus) = (self.lines.clone(), editor.text().clone(), editor.focus_handle(cx));
         // the keyboard is in the editor: the tree says it is here, and Tab stops there alone. A handle writes that down
         // for all of its kind, so the editor's is given back what it had
         let (here, focus) = (focus.clone().tab_stop(false), focus.tab_stop(true));
@@ -871,7 +870,7 @@ impl FilePanel {
             .size_full()
             .track_focus(&here)
             .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| focus.focus(window, cx))
-            .a11y_synthetic_children(move |builder| lines.borrow().push(selection, builder));
+            .a11y_synthetic_children(move |builder| lines.borrow_mut().push(&text, selection, builder));
         if self.is_locked(cx) {
             return Some(node);
         }

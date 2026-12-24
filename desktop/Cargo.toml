@@ -41,6 +41,7 @@ unicode-segmentation = "1.14.0"
 
 # What differs, why, and until when: vendor/README.md.
 [patch.crates-io]
+gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }
 
 [workspace.lints.rust]
