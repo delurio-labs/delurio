@@ -15,6 +15,8 @@ use crate::{
 actions!(
     delurio,
     [
+        /// Saves every file of the window that has edits not saved.
+        Save,
         /// Closes the file in front.
         CloseFile,
         /// Closes the window.
@@ -65,6 +67,7 @@ macro_rules! main_key {
 pub(crate) fn init(cx: &mut App) {
     let here = Some(CONTEXT);
     cx.bind_keys([
+        KeyBinding::new(main_key!("s"), Save, here),
         KeyBinding::new(main_key!("w"), CloseFile, here),
         KeyBinding::new(main_key!("shift-w"), CloseWindow, here),
         KeyBinding::new(main_key!("q"), Quit, None),
@@ -143,6 +146,8 @@ pub(crate) fn menus(cx: &App) -> [MenuModel; 3] {
         MenuModel {
             name: file,
             entries: vec![
+                command("Save", Save),
+                Entry::Separator,
                 command("Close file", CloseFile),
                 command("Close window", CloseWindow),
                 Entry::Separator,

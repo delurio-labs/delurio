@@ -7,6 +7,7 @@ use futures::{StreamExt as _, lock::Mutex};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, BorrowAppContext as _, Entity, Global, Task, WeakEntity};
 
 use crate::{
+    disk,
     instance::Requests,
     window::{self, MainView},
 };
@@ -26,6 +27,8 @@ struct Windows {
     /// Held while a window opens, so that a folder asked for twice at once finds the first one's window.
     turn: Rc<Mutex<()>>,
     ending: bool,
+    /// Whether a window says at once when its folder changes on disk.
+    watching: bool,
 }
 
 impl Global for Windows {}
@@ -55,8 +58,19 @@ pub fn open(folder: Option<Place>, cx: &mut App) -> Task<anyhow::Result<Opened>>
         cx.update_global::<Windows, _>(|windows, _| {
             windows.open.push(Open { folder, window, view: view.downgrade() });
         });
+        cx.update(|cx| {
+            if cx.global::<Windows>().watching {
+                disk::watch(&view, cx);
+            }
+        });
         Ok((window, view))
     })
+}
+
+/// Has every window opened from now on say at once when its folder changes on disk. A test that opens one goes without:
+/// what the disk tells comes at no set time.
+pub fn watch(cx: &mut App) {
+    cx.update_global::<Windows, _>(|windows, _| windows.watching = true);
 }
 
 /// Brings the folder's window to the front, when it has one.

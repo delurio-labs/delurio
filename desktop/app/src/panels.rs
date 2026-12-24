@@ -1,12 +1,15 @@
 //! What the window's docks hold: the side panels, and a tab for each open file. What the side panels list comes with
 //! the folder; until then each says it is empty.
 
+use delurio_desktop_source::{File, ReadOnly};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    KeyDownEvent, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window,
     base::{
         TestSupportExt as _,
         dock::{DockPlacement, Panel, PanelEvent},
+        input::{Cut, Paste},
     },
     component::{
         ActiveTheme as _,
@@ -186,29 +189,74 @@ pub struct FilePanel {
     /// The dock's frame around the panel, its tabs included; see [`SidePanel::frame`].
     frame: FocusHandle,
     editor: Entity<EditorState>,
-    /// The text on disk, as far as this app knows.
+    /// The file as the person last knew it on disk: what a save writes over.
+    disk: File,
+    /// Its text, as the editor holds one.
     saved: Rope,
+    /// What is on disk instead, until the person says which text to keep.
+    changed: Option<File>,
+    /// The question about that, and its first button.
+    question: (FocusHandle, FocusHandle),
+    saving: bool,
+    /// Moves with every save's start and end: what was read of the disk before is then out of date.
+    turn: u32,
     _framed: Subscription,
     _edited: Subscription,
 }
 
-/// The person changed a file's text.
-pub(crate) struct Edited;
+/// What the person did to a file's text.
+pub(crate) enum Did {
+    Edited,
+    /// They tried to, and the file is read-only.
+    Refused,
+}
 
-impl EventEmitter<Edited> for FilePanel {}
+impl EventEmitter<Did> for FilePanel {}
+
+/// What came of a look at a file's disk, for the window to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum News {
+    /// It changed there, and was read again.
+    Reloaded,
+    /// It was deleted there, and its text is all there is.
+    Deleted,
+    /// It was deleted, and is there again as it was.
+    Back,
+}
 
 impl FilePanel {
-    pub(crate) fn new(path: SharedString, text: SharedString, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+    pub(crate) fn new(path: SharedString, file: File, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let frame = cx.focus_handle();
         let framed = cx.on_focus(&frame, window, |this, window, cx| this.content(cx).focus(window, cx));
-        let editor = cx.new(|cx| EditorState::new(window, cx).line_number(true).default_value(text));
-        let edited = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.emit(Edited);
+        let editor = cx.new(|cx| EditorState::new(window, cx).line_number(true).default_value(file.text().to_owned()));
+        let edited = cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            if this.is_locked(cx) {
+                // the editor refuses what a person types; whatever got past it is undone here
+                let text = this.disk.text().to_owned();
+                this.show(text, window, cx);
+                cx.emit(Did::Refused);
+            } else {
+                cx.emit(Did::Edited);
             }
         });
+        editor.update(cx, |editor, cx| editor.set_readonly(file.read_only().is_some(), cx));
         let saved = editor.read(cx).text().clone();
-        Self { path, frame, editor, saved, _framed: framed, _edited: edited }
+        Self {
+            path,
+            frame,
+            editor,
+            disk: file,
+            saved,
+            changed: None,
+            question: (cx.focus_handle(), cx.focus_handle()),
+            saving: false,
+            turn: 0,
+            _framed: framed,
+            _edited: edited,
+        }
     }
 
     /// What takes the keyboard in the panel: its text.
@@ -228,16 +276,160 @@ impl FilePanel {
         self.editor.read(cx).value()
     }
 
-    /// Whether the text differs from the one on disk. An edit undone leaves none.
+    /// Whether the text is not the one on disk, as far as this app knows. An edit undone leaves none.
     #[must_use]
     pub fn is_edited(&self, cx: &App) -> bool {
+        !self.disk.is_on_disk() || self.has_edits(cx)
+    }
+
+    /// Whether the person changed the text.
+    fn has_edits(&self, cx: &App) -> bool {
         *self.editor.read(cx).text() != self.saved
     }
 
-    /// Takes note of the text now on disk.
-    pub(crate) fn set_saved(&mut self, text: &str, cx: &mut Context<'_, Self>) {
-        self.saved = Rope::from(text);
+    /// Whether the file changed on disk while it had edits, and the person has not said which to keep.
+    #[must_use]
+    pub fn is_in_question(&self) -> bool {
+        self.changed.is_some()
+    }
+
+    /// What takes the keyboard in the question about the file: all of it, and its first button.
+    pub(crate) fn question(&self) -> (FocusHandle, FocusHandle) {
+        self.question.clone()
+    }
+
+    /// Whether the text takes no edit. A file that became read-only while it had edits still does: a save says so.
+    fn is_locked(&self, cx: &App) -> bool {
+        !self.editor.read(cx).is_editable()
+    }
+
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    /// See [`FilePanel::turn`].
+    pub(crate) fn turn(&self) -> u32 {
+        self.turn
+    }
+
+    /// The file's path, what a save writes over, and the text it writes. With the question on screen that is the file
+    /// it is about: the person saw that it changed, and saves.
+    pub(crate) fn start_saving(&mut self, cx: &mut Context<'_, Self>) -> (SharedString, File, SharedString) {
+        self.saving = true;
+        self.turn = self.turn.wrapping_add(1);
         cx.notify();
+        let known = self.changed.as_ref().unwrap_or(&self.disk).clone();
+        (self.path.clone(), known, self.text(cx))
+    }
+
+    /// Takes note of the file now on disk and the text it was saved with, or that it was not saved.
+    pub(crate) fn end_saving(&mut self, saved: Option<(File, &str)>, cx: &mut Context<'_, Self>) {
+        self.saving = false;
+        self.turn = self.turn.wrapping_add(1);
+        if let Some((file, text)) = saved {
+            self.disk = file;
+            self.saved = Rope::from(text);
+            self.changed = None;
+        }
+        cx.notify();
+    }
+
+    /// Takes note of the file as it is on disk, or that it is not there. Edits stay, and are asked about.
+    pub(crate) fn see(&mut self, now: Option<File>, window: &mut Window, cx: &mut Context<'_, Self>) -> Option<News> {
+        let Some(now) = now else {
+            if !self.disk.is_on_disk() {
+                self.changed = None;
+                return None;
+            }
+            let gone = self.disk.clone().deleted();
+            cx.notify();
+            if self.has_edits(cx) {
+                self.changed = Some(gone);
+                return None;
+            }
+            self.disk = gone;
+            self.set_read_only(cx);
+            return Some(News::Deleted);
+        };
+
+        if self.disk.is_on_disk() && now.bytes() == self.disk.bytes() {
+            // as it was, or once more
+            let is_news = self.changed.take().is_some() || now.read_only() != self.disk.read_only();
+            // an edit is not taken away: a save says that the file is read-only by now
+            if is_news && !self.has_edits(cx) {
+                self.disk = now;
+                self.set_read_only(cx);
+            }
+            if is_news {
+                cx.notify();
+            }
+            None
+        } else if self.has_edits(cx) && now.text() != &*self.text(cx) {
+            self.changed = Some(now);
+            cx.notify();
+            None
+        } else {
+            let (is_same_text, was_there) = (now.text() == &*self.text(cx), self.disk.is_on_disk());
+            self.take(now, window, cx);
+            if is_same_text { (!was_there).then_some(News::Back) } else { Some(News::Reloaded) }
+        }
+    }
+
+    /// Answers the question: the text on disk, the edits dropped. False when the file is gone, and there is none.
+    pub(crate) fn reload(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> bool {
+        match self.changed.take() {
+            Some(now) if now.is_on_disk() => self.take(now, window, cx),
+            Some(_) => return false,
+            None => {}
+        }
+        true
+    }
+
+    /// Answers the question: the edits, which the next save writes over what is on disk now.
+    pub(crate) fn keep_mine(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(now) = self.changed.take() {
+            self.saved = Rope::from(now.text());
+            self.disk = now;
+            cx.notify();
+        }
+    }
+
+    /// Shows the file as it is on disk.
+    fn take(&mut self, now: File, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if now.text() != &*self.text(cx) {
+            self.show(now.text().to_owned(), window, cx);
+        }
+        self.saved = self.editor.read(cx).text().clone();
+        self.disk = now;
+        self.changed = None;
+        self.set_read_only(cx);
+        cx.notify();
+    }
+
+    /// Puts another text in the editor. The caret and the view stay where they were, as far as the text goes, and the
+    /// keyboard where it is.
+    fn show(&mut self, text: String, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.editor.update(cx, |editor, cx| {
+            let caret = same_place(&editor.value(), editor.cursor(), &text);
+            let scrolled = editor.scroll_offset();
+            editor.set_value(text, window, cx);
+            editor.set_selected_range(caret..caret, cx);
+            editor.set_scroll_offset(scrolled, cx);
+        });
+    }
+
+    fn set_read_only(&mut self, cx: &mut Context<'_, Self>) {
+        let is_read_only = self.disk.read_only().is_some();
+        self.editor.update(cx, |editor, cx| editor.set_readonly(is_read_only, cx));
+    }
+
+    /// Says so when the person types in a read-only file.
+    fn refuse(&mut self, cx: &mut Context<'_, Self>) {
+        if self.is_locked(cx) {
+            cx.emit(Did::Refused);
+        } else {
+            cx.propagate();
+        }
     }
 
     pub(crate) fn tab_name(&self) -> SharedString {
@@ -265,20 +457,96 @@ impl Panel for FilePanel {
 }
 
 impl Render for FilePanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         div()
             .id("file")
             .role(Role::TabPanel)
             .aria_label(self.path.clone())
             .test_support()
+            // a read-only editor leaves these to whatever holds it
+            .on_action(cx.listener(|this, _: &Cut, _, cx| this.refuse(cx)))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.refuse(cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.is_locked(cx) && would_edit(event) {
+                    cx.emit(Did::Refused);
+                }
+            }))
             .size_full()
-            .child(Editor::new(&self.editor).h_full().appearance(false).bordered(false).aria_label(self.path.clone()))
+            .flex()
+            .flex_col()
+            .children(self.disk.read_only().map(|why| {
+                let text = why_read_only(&self.path, why);
+                div()
+                    .id("read-only")
+                    .role(Role::Label)
+                    .aria_label(text.clone())
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(text)
+            }))
+            .child(
+                div().flex_1().min_h(px(0.)).child(
+                    Editor::new(&self.editor)
+                        .h_full()
+                        .appearance(false)
+                        .bordered(false)
+                        .readonly(self.is_locked(cx))
+                        .aria_label(self.path.clone()),
+                ),
+            )
     }
+}
+
+/// The place in `new` on the line and at the character that `at` is on and at in `old`, or the end of that line.
+fn same_place(old: &str, at: usize, new: &str) -> usize {
+    let before = &old[..at];
+    let row = before.matches('\n').count();
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count();
+    let Some(line) = new.split('\n').nth(row) else { return new.len() };
+    let start: usize = new.split_inclusive('\n').take(row).map(str::len).sum();
+    start + line.chars().take(column).map(char::len_utf8).sum::<usize>()
+}
+
+/// Whether the key would change the text of a file that takes edits.
+fn would_edit(event: &KeyDownEvent) -> bool {
+    let key = &event.keystroke;
+    let is_command = key.modifiers.control || key.modifiers.platform;
+    matches!(key.key.as_str(), "backspace" | "delete") || !is_command && (key.key_char.is_some() || key.key == "enter")
+}
+
+fn why_read_only(path: &str, why: ReadOnly) -> SharedString {
+    match why {
+        ReadOnly::Generated => format!("{path} is read-only: it is generated."),
+        ReadOnly::Outside => format!("{path} is read-only: a link leads to it from outside this folder."),
+        ReadOnly::NoPermission => format!("{path} is read-only: you can't write it."),
+        // a reason this window does not know yet
+        _ => format!("{path} is read-only."),
+    }
+    .into()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::tab_name;
+    use super::{same_place, tab_name};
+
+    #[test]
+    fn the_caret_keeps_its_line_and_character() {
+        for (old, at, new, there) in [
+            ("a\nbcd\n", 4, "a\nbcd\ne\n", 4),
+            // ğ is two bytes
+            ("a\nbcd\n", 4, "a\nğcd\n", 5),
+            ("a\nbcd\n", 5, "a\nb\n", 3),
+            ("a\nbcd\n", 5, "a", 1),
+            ("a\nb", 0, "", 0),
+        ] {
+            assert_eq!(same_place(old, at, new), there, "{new:?}");
+        }
+    }
 
     #[test]
     fn a_tab_names_the_file_with_its_folder() {

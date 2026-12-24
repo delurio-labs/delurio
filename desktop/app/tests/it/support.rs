@@ -54,6 +54,22 @@ impl Desk {
         self.draw();
     }
 
+    /// Opens a file of the folder as it is on disk.
+    pub async fn open_path(&mut self, path: &str) {
+        let view = self.view.clone();
+        let path = path.to_owned();
+        let opened = self.cx.update(|window, cx| view.update(cx, |view, cx| view.open_path(path, window, cx)));
+        opened.await.expect("the file can be read");
+        self.draw();
+    }
+
+    /// Goes to another program and comes back.
+    pub fn come_back(&mut self) {
+        self.cx.deactivate_window();
+        self.cx.update(|window, _| window.activate_window());
+        self.draw();
+    }
+
     /// Presses keys one after the other, each as GPUI writes it: `ctrl-w f6`.
     pub fn press(&mut self, keys: &str) {
         for key in keys.split(' ') {

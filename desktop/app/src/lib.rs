@@ -3,11 +3,13 @@
 
 mod closing;
 pub mod commands;
+mod disk;
 mod docks;
 pub mod folders;
 pub mod instance;
 mod menu_bar;
 pub mod panels;
+mod saving;
 pub mod theme;
 pub mod window;
 

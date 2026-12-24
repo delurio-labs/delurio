@@ -1,14 +1,23 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
-//! the parts its check runs in. Nothing here draws, and opening a folder runs none of its code.
+//! the parts its check runs in; a [`Place`] reads its files, saves them ([`File`]) and is watched for changes ([`Watch`]).
+//! Nothing here draws, and opening a folder runs none of its code.
+
+mod file;
+mod save;
+mod watch;
 
 use std::fmt;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use delurio_check::plan::Plan;
 use delurio_core::sources::{Disk, Sources};
 use delurio_lang::Workspace;
+
+pub use file::{File, ReadOnly};
+pub use save::SaveError;
+pub use watch::{Seen, Watch};
 
 /// Why a folder did not open.
 #[derive(Debug, thiserror::Error)]
@@ -77,32 +86,6 @@ impl Place {
     pub fn is_same(&self, other: &Self) -> bool {
         self.real == other.real
     }
-}
-
-/// Writes a file whole and in one move: a new file beside it, then renamed over it, so a crash leaves the old text or
-/// the new one. A link is followed, and the file keeps its permissions.
-///
-/// # Errors
-///
-/// The system's error when the file cannot be written. The old text is then still there.
-pub fn write(path: &Path, text: &str) -> io::Result<()> {
-    let path = match std::fs::canonicalize(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_owned(),
-        found => found?,
-    };
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut new = tempfile::Builder::new().prefix(".delurio-").tempfile_in(folder)?;
-    new.write_all(text.as_bytes())?;
-    match std::fs::metadata(&path) {
-        // a rename would replace it all the same
-        Ok(old) if old.permissions().readonly() => return Err(io::ErrorKind::PermissionDenied.into()),
-        Ok(old) => new.as_file().set_permissions(old.permissions())?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    new.as_file().sync_all()?;
-    new.persist(&path)?;
-    Ok(())
 }
 
 /// A folder of graphs, open.
@@ -216,50 +199,6 @@ mod tests {
 
         assert_eq!(Place::of(&shop)?.name(), "shop");
         assert_eq!(Place::of(&shop.join("graphs/.."))?.name(), "shop");
-        Ok(())
-    }
-
-    #[test]
-    fn a_write_replaces_the_text_and_leaves_nothing_beside_it() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let file = dir.path().join("flow.yaml");
-        std::fs::write(&file, "id: old, and longer\r\n")?;
-
-        write(&file, "id: new\r\n")?;
-        assert_eq!(std::fs::read_to_string(&file)?, "id: new\r\n");
-        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
-        Ok(())
-    }
-
-    #[test]
-    fn a_read_only_file_is_not_written() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
-        let file = dir.path().join("flow.yaml");
-        std::fs::write(&file, "id: old\n")?;
-        let mut permissions = std::fs::metadata(&file)?.permissions();
-        permissions.set_readonly(true);
-        std::fs::set_permissions(&file, permissions)?;
-
-        assert_matches!(write(&file, "id: new\n"), Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
-        assert_eq!(std::fs::read_to_string(&file)?, "id: old\n");
-        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
-        Ok(())
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_write_follows_a_link_and_keeps_the_permissions() -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir = tempfile::tempdir()?;
-        let (file, link) = (dir.path().join("flow.yaml"), dir.path().join("link.yaml"));
-        std::fs::write(&file, "id: old\n")?;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640))?;
-        std::os::unix::fs::symlink(&file, &link)?;
-
-        write(&link, "id: new\n")?;
-        assert_eq!(std::fs::read_to_string(&file)?, "id: new\n");
-        assert_eq!(std::fs::metadata(&file)?.permissions().mode() & 0o777, 0o640);
-        assert!(std::fs::symlink_metadata(&link)?.is_symlink());
         Ok(())
     }
 }

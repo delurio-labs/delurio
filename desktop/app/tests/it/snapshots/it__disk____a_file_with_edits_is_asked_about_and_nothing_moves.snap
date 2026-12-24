@@ -1,0 +1,7 @@
+---
+source: app/tests/it/disk.rs
+expression: "shop.desk.tree_of(\"Alert\")"
+---
+Alert "pay/flow.yaml changed on disk while you had edits that aren't saved." on_action=["Focus"]
+  Button "Reload from disk: pay/flow.yaml" on_action=["Click","Focus"]
+  Button "Keep my edits: pay/flow.yaml" on_action=["Click","Focus"]
