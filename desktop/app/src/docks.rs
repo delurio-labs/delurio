@@ -167,14 +167,8 @@ impl TabGroupRenderer for Files {
             .into_any_element()
     }
 
-    fn render_active_panel(&self, panel: AnyView, _: &TabGroupContext, window: &mut Window, _: &mut App) -> AnyElement {
-        let panel = if window.is_a11y_active() {
-            // GPUI 0.3 leaves a cached view it does not draw again out of the accessibility tree, and the keyboard's
-            // place with it: while someone reads the tree, every panel is drawn in every frame
-            div().absolute().size_full().child(panel).into_any_element()
-        } else {
-            panel.cached(StyleRefinement::default().absolute().size_full()).into_any_element()
-        };
+    fn render_active_panel(&self, panel: AnyView, _: &TabGroupContext, _: &mut Window, _: &mut App) -> AnyElement {
+        let panel = panel.cached(StyleRefinement::default().absolute().size_full());
         div().relative().flex_1().child(panel).into_any_element()
     }
 }

@@ -157,6 +157,10 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+    /// The same three of the last frame, for the views that are not drawn again.
+    last_focus_ids: FxHashMap<NodeId, FocusId>,
+    last_node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    last_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -189,6 +193,9 @@ impl A11y {
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            last_focus_ids: FxHashMap::default(),
+            last_node_bounds: FxHashMap::default(),
+            last_action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
@@ -285,10 +292,55 @@ impl A11y {
 
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
-        self.focus_ids.clear();
-        self.node_bounds.clear();
-        self.action_listeners.clear();
+        self.last_focus_ids = std::mem::take(&mut self.focus_ids);
+        self.last_node_bounds = std::mem::take(&mut self.node_bounds);
+        self.last_action_listeners = std::mem::take(&mut self.action_listeners);
         self.nodes.begin_frame(self.window_title.as_ref());
+    }
+
+    /// Where the next prepainted element's nodes start in this frame's tree.
+    pub(crate) fn prepaint_index(&self) -> usize {
+        self.nodes.all_nodes.len()
+    }
+
+    /// Put the nodes that a cached view prepainted in the last frame, and what
+    /// belongs to them, into this one's tree, below the current node.
+    pub(crate) fn reuse_prepaint(&mut self, range: std::ops::Range<usize>) {
+        if !self.is_active() || range.is_empty() {
+            return;
+        }
+        let Some(nodes) = self.debug.last_nodes(range) else {
+            return;
+        };
+        let below: FxHashSet<NodeId> = nodes
+            .iter()
+            .flat_map(|(_, node)| node.children().iter().copied())
+            .collect();
+        for (id, node) in nodes {
+            if !self.nodes.reuse(id, node, !below.contains(&id)) {
+                continue;
+            }
+            if let Some(focus_id) = self.last_focus_ids.remove(&id) {
+                self.focus_ids.insert(id, focus_id);
+            }
+            if let Some(bounds) = self.last_node_bounds.remove(&id) {
+                self.node_bounds.insert(id, bounds);
+            }
+            if let Some(listeners) = self.last_action_listeners.remove(&id) {
+                self.action_listeners.insert(id, listeners);
+            }
+            #[cfg(debug_assertions)]
+            if let Some(info) = self.debug.last_info(id) {
+                self.nodes.record_node_info(id, info);
+            }
+            // a view is drawn again when the focus moves, so it is where it was
+            if self.debug.last_focus() == Some(id) {
+                self.nodes.set_focus(id);
+            }
+            if self.debug.last_active_descendant() == Some(id) {
+                self.nodes.set_active_descendant(id);
+            }
+        }
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter:
@@ -499,6 +551,19 @@ impl A11yNodeBuilder {
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
+        true
+    }
+
+    /// Add a node of the last frame with the children it has. Its children are
+    /// added the same way; `is_top` says that none of the added nodes has it.
+    fn reuse(&mut self, id: NodeId, node: Arc<accesskit::Node>, is_top: bool) -> bool {
+        if !self.can_push(id) {
+            return false;
+        }
+        if is_top && let Some(parent) = self.nodes_stack.last_mut() {
+            parent.push_child(id);
+        }
+        self.all_nodes.push((id, node));
         true
     }
 
