@@ -6,8 +6,15 @@ use gpui_kit::{
     SharedString, Window, accesskit,
 };
 
+use crate::words;
+
 /// The language the app speaks, as BCP 47 names it.
-pub(crate) const OWN: SharedString = SharedString::new_static("en");
+pub(crate) fn own() -> SharedString {
+    SharedString::new_static(words::language().tag())
+}
+
+/// The language of what the checker says, whatever the app speaks.
+pub(crate) const CHECKER: SharedString = SharedString::new_static("en");
 
 /// A language nobody named.
 const UNKNOWN: SharedString = SharedString::new_static("und");

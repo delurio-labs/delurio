@@ -21,15 +21,18 @@ use gpui_kit::{
     px,
 };
 
-use crate::commands::{Entry, MenuModel};
+use crate::{
+    commands::{Entry, MenuModel},
+    words::words,
+};
 
 const CONTEXT: &str = "DelurioMenuBar";
 
 pub(crate) struct MenuBar {
     /// The window's menus as they are now.
     menus: fn(&App) -> Vec<MenuModel>,
-    /// The menus' names, and what takes the focus on each.
-    names: Vec<(&'static str, FocusHandle)>,
+    /// What takes the focus on each menu's name.
+    names: Vec<FocusHandle>,
     /// The menu Tab stops at: the last one the keyboard was on.
     current: usize,
     open: Option<Open>,
@@ -54,7 +57,7 @@ impl MenuBar {
             KeyBinding::new("down", SelectDown, here),
             KeyBinding::new("escape", Cancel, here),
         ]);
-        let names = menus(cx).into_iter().map(|menu| (menu.name, cx.focus_handle())).collect();
+        let names = menus(cx).into_iter().map(|_| cx.focus_handle()).collect();
         Self { menus, names, current: 0, open: None, came_from: None }
     }
 
@@ -66,7 +69,7 @@ impl MenuBar {
 
     /// Keeps where the person is, unless that is the bar itself.
     fn remember(&mut self, window: &Window, cx: &Context<'_, Self>) {
-        if self.open.is_none() && !self.names.iter().any(|(_, name)| name.is_focused(window)) {
+        if self.open.is_none() && !self.names.iter().any(|name| name.is_focused(window)) {
             self.came_from = window.focused(cx);
         }
     }
@@ -76,7 +79,7 @@ impl MenuBar {
         if self.open.is_some() {
             self.open(menu, window, cx);
         } else {
-            self.names[menu].1.focus(window, cx);
+            self.names[menu].focus(window, cx);
         }
         cx.notify();
     }
@@ -94,7 +97,7 @@ impl MenuBar {
 
     fn open(&mut self, menu: usize, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(model) = (self.menus)(cx).into_iter().nth(menu) else { return };
-        let target = self.came_from.clone().unwrap_or_else(|| self.names[menu].1.clone());
+        let target = self.came_from.clone().unwrap_or_else(|| self.names[menu].clone());
         let popup = PopupMenu::build(window, cx, |popup, _, _| {
             let popup = popup.accessibility_label(model.name).action_context(target);
             model.entries.into_iter().fold(popup, |popup, entry| match entry {
@@ -146,7 +149,7 @@ impl Render for MenuBar {
         div()
             .id("menu-bar")
             .role(Role::MenuBar)
-            .aria_label("Menu bar")
+            .aria_label(words!("Menu.name"))
             .test_support()
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &SelectRight, window, cx| this.step(1, window, cx)))
@@ -163,56 +166,58 @@ impl Render for MenuBar {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().title_bar)
-            .children(self.names.iter().enumerate().map(|(menu, &(name, ref handle))| {
-                let is_open = self.is_open(menu);
-                let handle = handle.clone().tab_stop(menu == self.current);
-                div()
-                    .id(("menu", menu))
-                    .role(Role::MenuItem)
-                    .aria_label(name)
-                    .aria_expanded(is_open)
-                    // counted from 0, as AccessKit does
-                    .aria_position_in_set(menu)
-                    .aria_size_of_set(self.names.len())
-                    .test_support()
-                    .track_focus(&handle)
-                    .relative()
-                    .px_2()
-                    .py(px(2.))
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().transparent)
-                    .focus(|style| style.border_color(cx.theme().ring))
-                    .hover(|style| style.bg(cx.theme().accent))
-                    .when(is_open, |this| this.bg(cx.theme().accent))
-                    .child(name)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            // the focus stays where it is, so the menu's commands go there
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            this.toggle(menu, window, cx);
-                        }),
-                    )
-                    // Enter, Space and a screen reader's press; the mouse has already opened it
-                    .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
-                        if !matches!(click, ClickEvent::Mouse(_)) {
-                            this.toggle(menu, window, cx);
-                        }
-                    }))
-                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                        if *hovered && this.open.is_some() && !this.is_open(menu) {
-                            this.open(menu, window, cx);
-                        }
-                    }))
-                    .children(self.open.as_ref().filter(|open| open.menu == menu).map(|open| {
-                        deferred(
-                            anchored()
-                                .snap_to_window_with_margin(px(8.))
-                                .child(div().occlude().mt_1().child(open.popup.clone())),
+            .children((self.menus)(cx).into_iter().map(|menu| menu.name).zip(&self.names).enumerate().map(
+                |(menu, (name, handle))| {
+                    let is_open = self.is_open(menu);
+                    let handle = handle.clone().tab_stop(menu == self.current);
+                    div()
+                        .id(("menu", menu))
+                        .role(Role::MenuItem)
+                        .aria_label(name.clone())
+                        .aria_expanded(is_open)
+                        // counted from 0, as AccessKit does
+                        .aria_position_in_set(menu)
+                        .aria_size_of_set(self.names.len())
+                        .test_support()
+                        .track_focus(&handle)
+                        .relative()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().transparent)
+                        .focus(|style| style.border_color(cx.theme().ring))
+                        .hover(|style| style.bg(cx.theme().accent))
+                        .when(is_open, |this| this.bg(cx.theme().accent))
+                        .child(name)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                // the focus stays where it is, so the menu's commands go there
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                this.toggle(menu, window, cx);
+                            }),
                         )
-                    }))
-            }))
+                        // Enter, Space and a screen reader's press; the mouse has already opened it
+                        .on_click(cx.listener(move |this, click: &ClickEvent, window, cx| {
+                            if !matches!(click, ClickEvent::Mouse(_)) {
+                                this.toggle(menu, window, cx);
+                            }
+                        }))
+                        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                            if *hovered && this.open.is_some() && !this.is_open(menu) {
+                                this.open(menu, window, cx);
+                            }
+                        }))
+                        .children(self.open.as_ref().filter(|open| open.menu == menu).map(|open| {
+                            deferred(
+                                anchored()
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(div().occlude().mt_1().child(open.popup.clone())),
+                            )
+                        }))
+                },
+            ))
     }
 }

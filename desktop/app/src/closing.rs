@@ -19,6 +19,7 @@ use crate::{
     panels::FilePanel,
     saving::{self, OpenFile},
     window::MainView,
+    words::words,
 };
 
 /// What closes.
@@ -41,8 +42,6 @@ struct Question {
     dont_save: FocusHandle,
     save: FocusHandle,
 }
-
-const TITLE: &str = "Save your changes before closing?";
 
 /// Closes at once when all is saved, or else asks.
 pub(crate) fn close(closing: Closing, view: &Entity<MainView>, window: &mut Window, cx: &mut App) {
@@ -135,7 +134,7 @@ fn ask(closing: Closing, view: &Entity<MainView>, window: &mut Window, cx: &mut 
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| act(&question, window, cx)
         };
         dialog
-            .title(TITLE)
+            .title(words!("Close.title"))
             .description(body(count))
             .entrance(DialogEntrance::None)
             // Escape goes back, until the files are being written
@@ -153,30 +152,32 @@ fn ask(closing: Closing, view: &Entity<MainView>, window: &mut Window, cx: &mut 
                 false
             })
             .when(saving, |dialog| {
-                dialog.child(LiveRegion::new("saving", "Saving…").text_sm().text_color(cx.theme().muted_foreground))
+                dialog.child(
+                    LiveRegion::new("saving", words!("Save.saving")).text_sm().text_color(cx.theme().muted_foreground),
+                )
             })
             .footer(
                 // the keyboard starts on the first one, which changes nothing
                 DialogFooter::new()
                     // gpui-kit draws the title and the words under it, and gives them no node of their own
-                    .child(unseen("title", Role::Heading, TITLE).aria_level(2))
+                    .child(unseen("title", Role::Heading, words!("Close.title")).aria_level(2))
                     .child(unseen("body", Role::Label, body(count)))
                     .child(
                         Button::new("cancel")
-                            .label("Cancel")
+                            .label(words!("Close.cancel"))
                             .disabled(saving)
                             .on_click(on(|_, window, cx| window.close_dialog(cx))),
                     )
                     .child(
                         Button::new("discard")
-                            .label("Don't save")
+                            .label(words!("Close.discard"))
                             .track_focus(&dont_save)
                             .disabled(saving)
                             .on_click(on(discard)),
                     )
                     .child(
                         Button::new("save")
-                            .label("Save")
+                            .label(words!("Close.save"))
                             .primary()
                             .track_focus(&save_button)
                             .disabled(saving)
@@ -203,11 +204,8 @@ fn press_focused(question: &Entity<Question>, window: &mut Window, cx: &mut App)
     }
 }
 
-fn body(count: usize) -> String {
-    match count {
-        1 => "1 file has edits that aren't saved. If you don't save them, they are lost.".to_owned(),
-        _ => format!("{count} files have edits that aren't saved. If you don't save them, they are lost."),
-    }
+fn body(count: usize) -> SharedString {
+    words!("Close.body", count = count)
 }
 
 fn discard(question: &Entity<Question>, window: &mut Window, cx: &mut App) {

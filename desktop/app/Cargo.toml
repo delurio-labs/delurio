@@ -30,6 +30,7 @@ thiserror.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]
+regex.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 insta.workspace = true
 proptest.workspace = true

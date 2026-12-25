@@ -11,7 +11,7 @@ use gpui_kit::{
     div,
 };
 
-use crate::{language::Change, panels::FilePanel, window::MainView};
+use crate::{language::Change, panels::FilePanel, window::MainView, words::words};
 
 /// Reads the open files of this window again whenever its folder changes on disk. A window that is not watched looks
 /// when it comes to the front, and before it saves.
@@ -66,12 +66,12 @@ fn changes_in(folder: &Place, paths: &[PathBuf]) -> Vec<(String, Change)> {
 /// F(desktop.local.edit) `disk`: the file changed while it had edits. It takes no focus.
 pub(crate) fn question(file: &Entity<FilePanel>, cx: &Context<'_, MainView>) -> impl IntoElement + use<> {
     let (path, is_saving) = (file.read(cx).path(), file.read(cx).is_saving());
-    let text = SharedString::from(format!("{path} changed on disk while you had edits that aren't saved."));
+    let text = words!("Disk.changed", file = path);
     let (frame, first) = file.read(cx).question();
-    let answer = |id: &'static str, label: &'static str, keep_mine: bool| {
+    let answer = |id: &'static str, label: SharedString, keep_mine: bool| {
         let file = file.clone();
         Button::new((id, file.entity_id()))
-            .label(label)
+            .label(label.clone())
             // several files may ask at once
             .accessibility_label(format!("{label}: {path}"))
             .disabled(is_saving)
@@ -93,8 +93,8 @@ pub(crate) fn question(file: &Entity<FilePanel>, cx: &Context<'_, MainView>) -> 
         .border_color(cx.theme().border)
         .text_sm()
         .child(div().flex_1().child(text))
-        .child(answer("reload", "Reload from disk", false).track_focus(&first))
-        .child(answer("keep-mine", "Keep my edits", true))
+        .child(answer("reload", words!("Disk.reload"), false).track_focus(&first))
+        .child(answer("keep-mine", words!("Disk.keepMine"), true))
 }
 
 /// What the window last said of a file.

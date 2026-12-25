@@ -29,7 +29,7 @@ use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{judges::Judge, places, release};
+use crate::{judges::Judge, places, release, words::words};
 
 /// The server reads YAML on its thread, a level of the stack for each level of the file.
 const STACK: usize = 256 * 1024 * 1024;
@@ -116,10 +116,11 @@ impl Found {
     fn said(&self, now: SystemTime, rule: &str) -> String {
         let mut words = self.tier.clone().unwrap_or_default();
         if let Some(since) = self.old_since {
-            let _ = write!(words, ", {} old", age(now.duration_since(since).unwrap_or_default()));
+            let old = words!("Problems.age", age = age(now.duration_since(since).unwrap_or_default()));
+            let _ = write!(words, ", {old}");
         }
         if let Some(from) = &self.from {
-            let _ = write!(words, ", from {from}");
+            let _ = write!(words, ", {}", said_from(from));
         }
         if !words.is_empty() {
             words.push_str(": ");
@@ -129,14 +130,23 @@ impl Found {
     }
 }
 
-fn age(age: Duration) -> String {
+/// Which version found it, and why it is not the folder's pin: the server's `0.29.0, no pin`, or `0.29.0, not the pinned
+/// 0.28.0`.
+fn said_from(from: &str) -> SharedString {
+    let (version, why) = from.split_once(", ").unwrap_or((from, ""));
+    match (why, why.strip_prefix("not the pinned ")) {
+        ("no pin", _) => words!("Problems.fromNoPin", version = version),
+        (_, Some(pinned)) => words!("Problems.fromNotPinned", version = version, pinned = pinned),
+        _ => words!("Problems.from", version = from),
+    }
+}
+
+fn age(age: Duration) -> SharedString {
     let minutes = age.as_secs() / 60;
     match minutes {
-        0 => "under a minute".to_owned(),
-        1 => "1 minute".to_owned(),
-        2..60 => format!("{minutes} minutes"),
-        60..120 => "1 hour".to_owned(),
-        _ => format!("{} hours", minutes / 60),
+        0 => words!("Age.underAMinute"),
+        1..60 => words!("Age.minutes", count = minutes),
+        _ => words!("Age.hours", count = minutes / 60),
     }
 }
 
@@ -188,7 +198,7 @@ impl Language {
         let Some(Checks(program)) = cx.try_global::<Checks>() else { return Ok(None) };
         let program = program.clone();
         let root = folder.path().to_str().and_then(|path| path_of(&uri_of(path)));
-        let root = root.ok_or_else(|| io::Error::other("delurio cannot read graphs at a path like this one yet"))?;
+        let root = root.ok_or_else(|| io::Error::other(words!("Problems.badPath").to_string()))?;
 
         let (tell, mut news) = mpsc::unbounded();
         // either ends once this end of the connection is gone, with the window or a pin that changed; one that ended
@@ -255,7 +265,7 @@ impl Language {
         let (answer, answered) = oneshot::channel();
         self.waiting.insert(id.clone(), answer);
         (self.server)(Request::new(id, method.to_owned(), params).into());
-        answered.map(|answer| answer.unwrap_or_else(|_| Err("the checker stopped".to_owned())))
+        answered.map(|answer| answer.unwrap_or_else(|_| Err(words!("Problems.checkerStopped").to_string())))
     }
 
     /// The server's answer about a file.

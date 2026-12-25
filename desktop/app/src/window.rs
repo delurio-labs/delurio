@@ -45,6 +45,7 @@ use crate::{
     panels::{self, Chosen, Did, FilePanel, Side, SidePanel},
     pinned::{self, Standing},
     places, rename, rows, saving, theme, tongue,
+    words::words,
 };
 
 /// The app's name. The start window has it for its title, and a screen reader calls its content so.
@@ -287,7 +288,7 @@ impl MainView {
                     view.look_at_disk(cx);
                 }
             }
-            Did::Refused => view.say("This file is read-only. Nothing was changed.", cx),
+            Did::Refused => view.say(words!("Editor.readOnlyRefused"), cx),
             Did::Replaced(before) => {
                 let (path, now) = (file.read(cx).path().clone(), file.read(cx).editor().read(cx).text().clone());
                 view.history.forget(&path);
@@ -341,7 +342,7 @@ impl MainView {
         cx: &mut Context<'_, Self>,
     ) {
         let Some(path) = self.file_at(uri, cx) else {
-            return self.say("That is given in a file outside this folder.", cx);
+            return self.say(words!("Editor.outsidePlace"), cx);
         };
         self.go_to_range(&path, range, window, cx);
     }
@@ -363,7 +364,7 @@ impl MainView {
                         file.update(cx, |file, cx| file.go_to(range, cx));
                     }
                 }
-                Err(error) => view.say(format!("{path} couldn't be opened: {error}."), cx),
+                Err(error) => view.say(words!("Files.cannotOpen", file = path, error = error), cx),
             });
         })
         .detach();
@@ -601,9 +602,9 @@ impl MainView {
         };
         let path = file.read(cx).path().clone();
         match file.update(cx, |file, cx| file.see(now, window, cx)) {
-            Some(panels::News::Reloaded) => self.say(format!("{path} changed on disk and was reloaded."), cx),
+            Some(panels::News::Reloaded) => self.say(words!("Disk.reloaded", file = path), cx),
             Some(panels::News::Deleted) => {
-                self.say(format!("{path} was deleted on disk. Its text is kept here, not saved."), cx);
+                self.say(words!("Disk.deleted", file = path), cx);
             }
             Some(panels::News::Back) => self.said = None,
             None => {}
@@ -676,8 +677,11 @@ impl MainView {
 
     /// Says that a file could not be saved, and why.
     pub(crate) fn say_not_saved(&mut self, file: &str, why: &str, cx: &mut Context<'_, Self>) {
-        let kept = if journal::holds(&self.folder, file, cx) { "kept, here and in the journal" } else { "kept here" };
-        self.not_saved = Some(format!("{file} couldn't be saved: {why}. Your edits are {kept}.").into());
+        self.not_saved = Some(if journal::holds(&self.folder, file, cx) {
+            words!("Save.failed", file = file, reason = why)
+        } else {
+            words!("Save.failedHere", file = file, reason = why)
+        });
         cx.notify();
     }
 
@@ -715,22 +719,16 @@ impl MainView {
         let standing = self.standing(cx).1;
         if self.judges.all().next().is_none() && standing.awaited().is_none() {
             return self.side(Side::Problems).update(cx, |panel, cx| {
-                panel.list(Vec::new(), panels::NOT_CHECKED, cx);
+                panel.list(Vec::new(), words!("Problems.notChecked"), cx);
                 panel.set_note(None, cx);
             });
         }
         let (now, found) = (SystemTime::now(), self.judges.found(cx));
         let rows = found.iter().flat_map(|(file, found)| rows::of_found(file, found, now)).collect();
-        let note = (standing == Standing::Unpinned).then(|| {
-            format!(
-                "This repository pins no version of delurio, so these findings are this app's {VERSION}. Pin a version, \
-                 so every editor, the CLI and the panel check with the same one."
-            )
-            .into()
-        });
+        let note = (standing == Standing::Unpinned).then(|| words!("Problems.unpinned", own = VERSION));
         let empty = match standing.awaited() {
-            Some(version) => format!("No findings: {version} isn't running."),
-            None => "No findings. The whole folder is checked each time a file is saved.".to_owned(),
+            Some(version) => words!("Problems.none", version = version),
+            None => words!("Problems.clean"),
         };
         self.side(Side::Problems).update(cx, |panel, cx| {
             panel.list(rows, empty, cx);
@@ -748,7 +746,7 @@ impl MainView {
         let front = self.front_file().map(|file| (file.read(cx).path(), file.read(cx).editor().read(cx).text()));
         let judge = front.and_then(|(path, _)| self.judges.of(path)).cloned();
         let (Some((path, text)), Some(language)) = (front, judge) else {
-            let empty = if front.is_none() { panels::NO_OUTLINE } else { panels::NOT_CHECKED };
+            let empty = if front.is_none() { words!("Files.none") } else { words!("Problems.notChecked") };
             self.outline.of = None;
             return panel.update(cx, |panel, cx| panel.list(Vec::new(), empty, cx));
         };
@@ -771,7 +769,7 @@ impl MainView {
                     let rows = rows::of_names(&path, file.tongue(), names);
                     panel.update(cx, |panel, cx| {
                         let is_other = panel.rows().first().is_some_and(|row| row.path != path);
-                        panel.list(rows, "This file gives no names.", cx);
+                        panel.list(rows, words!("Outline.noNames"), cx);
                         if is_other {
                             panel.go_to_first(cx);
                         }
@@ -786,7 +784,7 @@ impl MainView {
     /// Lists where the name at the caret is used, and moves the keyboard there.
     fn find_references(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some((file, text, place)) = self.caret(cx) else { return };
-        let Some(language) = self.judges.of(&file).cloned() else { return self.say(panels::NOT_CHECKED, cx) };
+        let Some(language) = self.judges.of(&file).cloned() else { return self.say(words!("Problems.notChecked"), cx) };
         let asked = language.update(cx, |language, _| {
             language.see(&file, &text);
             let of = json!({ "position": place, "context": { "includeDeclaration": true } });
@@ -811,7 +809,7 @@ impl MainView {
                 let mut rows: Vec<_> = places.iter().map(row).collect();
                 rows.sort_by(rows::order);
                 view.side(Side::References).update(cx, |panel, cx| {
-                    panel.list(rows, "Nothing is known of the place the caret was on.", cx);
+                    panel.list(rows, words!("References.none"), cx);
                     panel.go_to_first(cx);
                 });
                 view.go_to(Side::References, window, cx);
@@ -846,7 +844,7 @@ impl MainView {
         cx: &App,
     ) -> Result<BTreeMap<SharedString, Vec<Range>>, String> {
         let of_file = |(uri, edits): (&String, &Value)| {
-            let path = self.file_at(uri, cx).ok_or("not renamed: a file outside this folder names it")?;
+            let path = self.file_at(uri, cx).ok_or_else(|| words!("Rename.outside").to_string())?;
             let edits: Vec<lsp_types::TextEdit> =
                 serde_json::from_value(edits.clone()).map_err(|error| error.to_string())?;
             Ok((path, edits.into_iter().map(|edit| edit.range).collect()))
@@ -882,8 +880,8 @@ impl MainView {
         }
         match read.get(path) {
             Some(Ok(file)) => Ok(Rope::from(file.text())),
-            Some(Err(error)) => Err(format!("{path} couldn't be opened: {error}")),
-            None => Err(format!("{path} was closed meanwhile. Try again")),
+            Some(Err(error)) => Err(words!("Files.cannotOpen", file = path, error = error).to_string()),
+            None => Err(words!("Files.closedMeanwhile", file = path).to_string()),
         }
     }
 
@@ -902,7 +900,7 @@ impl MainView {
         for edit in &step.edits {
             let path = &edit.path;
             if self.text_of(path, read, cx)? != edit.before {
-                return Err(format!("{path} changed since"));
+                return Err(words!("Files.changedSince", file = path).to_string());
             }
             let why = match self.file(path, cx) {
                 Some(open) => open.read(cx).why_locked(cx),
@@ -977,11 +975,13 @@ impl MainView {
         self.say_of_pin(None, cx);
         let is_undo = matches!(way, Way::Previous);
         if let Err(why) = self.make(edits, read, window, cx) {
-            let what = if is_undo { "undone" } else { "redone" };
-            return self.say(format!("That can't be {what}: {}", rename::sentence(&why)), cx);
+            let why = rename::sentence(&why);
+            let said = if is_undo { words!("Undo.cannot", why = why) } else { words!("Undo.cannotRedo", why = why) };
+            return self.say(said, cx);
         }
         if let Some(name) = &step.name {
-            self.say(format!("{}: {name}.", if is_undo { "Undone" } else { "Redone" }), cx);
+            let said = if is_undo { words!("Undo.undone", what = name) } else { words!("Undo.redone", what = name) };
+            self.say(said, cx);
         }
         let front = self.front_file().map(|file| file.read(cx).path().clone());
         let is_in_front = edits.edits.iter().any(|edit| Some(&edit.path) == front.as_ref());
@@ -1191,7 +1191,7 @@ impl Render for MainView {
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
             .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
             .children(pinned::status(&standing, cx));
-        tongue::within(tongue::OWN, main)
+        tongue::within(tongue::own(), main)
     }
 }
 

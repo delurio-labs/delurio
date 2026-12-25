@@ -20,9 +20,9 @@ use serde_json::{Value, json};
 
 use crate::{
     history::{Edit, Step},
-    panels::NOT_CHECKED,
     places,
     window::MainView,
+    words::words,
 };
 
 /// The question on screen.
@@ -49,7 +49,7 @@ struct Prepared {
 /// Asks for another name for the one at the caret, when it can have one.
 pub(crate) fn ask(view: &mut MainView, window: &Window, cx: &mut Context<'_, MainView>) {
     let Some((file, text, place)) = view.caret(cx) else { return };
-    let Some(language) = view.judge_of(&file).cloned() else { return view.say(NOT_CHECKED, cx) };
+    let Some(language) = view.judge_of(&file).cloned() else { return view.say(words!("Problems.notChecked"), cx) };
     let asked = language.update(cx, |language, _| {
         language.see(&file, &text);
         language.ask_about_or_why(&file, "textDocument/prepareRename", json!({ "position": place }))
@@ -64,7 +64,7 @@ pub(crate) fn ask(view: &mut MainView, window: &Window, cx: &mut Context<'_, Mai
                     // once the view is free again: the dialog reads it
                     window.defer(cx, move |window, cx| open(view, file, place, placeholder.into(), window, cx));
                 }
-                Ok(None) => view.say("Nothing here can be renamed.", cx),
+                Ok(None) => view.say(words!("Rename.nothing"), cx),
                 Err(why) => view.say(sentence(&why), cx),
             }
         });
@@ -88,7 +88,8 @@ fn open(
     let is_new = Cell::new(true);
     window.open_dialog(cx, move |dialog, window, cx| {
         let Question { name, input, refused, busy, .. } = question.read(cx);
-        let (title, input, refused, busy) = (format!("Rename {name}"), input.clone(), refused.clone(), *busy);
+        let (title, input, refused, busy) =
+            (words!("Rename.title", name = name), input.clone(), refused.clone(), *busy);
         if is_new.replace(false) {
             input.focus_handle(cx).focus(window, cx);
             input.update(cx, |input, cx| input.select_all(window, cx));
@@ -105,7 +106,7 @@ fn open(
                 false
             })
             .on_close(move |_, _, cx| on_close.update(cx, |question, _| question.closed = true))
-            .child(Input::new(&input).aria_label("New name"))
+            .child(Input::new(&input).aria_label(words!("Rename.newName")))
             .children(refused.map(|why| {
                 let drawn = div().id("refused").role(Role::Alert).aria_label(why.clone());
                 drawn.text_sm().text_color(cx.theme().danger).child(why)
@@ -114,13 +115,15 @@ fn open(
                 DialogFooter::new()
                     // gpui-kit draws the title, and gives it no node of its own
                     .child(div().id("title").role(Role::Heading).aria_level(2).aria_label(title).absolute().size_0())
-                    .child(Button::new("cancel").label("Cancel").on_click(move |_: &ClickEvent, window, cx| {
-                        on_cancel.update(cx, |question, _| question.closed = true);
-                        window.close_dialog(cx);
-                    }))
+                    .child(Button::new("cancel").label(words!("Close.cancel")).on_click(
+                        move |_: &ClickEvent, window, cx| {
+                            on_cancel.update(cx, |question, _| question.closed = true);
+                            window.close_dialog(cx);
+                        },
+                    ))
                     .child(
                         Button::new("rename")
-                            .label("Rename")
+                            .label(words!("Rename.button"))
                             .primary()
                             .disabled(busy)
                             .on_click(move |_: &ClickEvent, window, cx| submit(&on_click, window, cx)),
@@ -137,7 +140,7 @@ fn submit(question: &Entity<Question>, window: &mut Window, cx: &mut App) {
     let (view, file, place, name) = (view.clone(), file.clone(), *place, name.clone());
     let new = input.read(cx).value().trim().to_owned();
     let Some(language) = view.read(cx).judge_of(&file).cloned() else {
-        return refuse(question, NOT_CHECKED.into(), window, cx);
+        return refuse(question, words!("Problems.notChecked"), window, cx);
     };
     question.update(cx, |question, _| (question.busy, question.refused) = (true, None));
     window.refresh();
@@ -170,7 +173,7 @@ async fn rename(
     new: &str,
     cx: &mut AsyncWindowContext,
 ) -> Result<(), String> {
-    let gone = |_| "the window is closed".to_owned();
+    let gone = |_| words!("Rename.windowClosed").to_string();
     let changes = answer["changes"].as_object().cloned().unwrap_or_default();
     if changes.is_empty() {
         return Ok(());
@@ -188,16 +191,16 @@ async fn rename(
                 places.sort_by_key(|place| place.start);
                 // the server may have read another text of it than this one
                 if places.iter().any(|place| text.slice(place.clone()) != name) {
-                    return Err(format!("{path} changed meanwhile. Try again"));
+                    return Err(words!("Rename.changedMeanwhile", file = path).to_string());
                 }
                 Ok(Edit::writing(path.clone(), text, &places, new))
             });
             let edits = edits.collect::<Result<Vec<_>, String>>()?;
-            let files = if edits.len() == 1 { "1 file".to_owned() } else { format!("{} files", edits.len()) };
-            let step = Step { edits, name: Some(format!("renaming {name} to {new} in {files}").into()) };
+            let count = edits.len();
+            let step = Step { edits, name: Some(words!("Rename.step", name = name, new = new, count = count)) };
             view.make(&step, &read, window, cx)?;
             view.made(step);
-            view.say(format!("Renamed {name} to {new} in {files}. Nothing is saved yet."), cx);
+            view.say(words!("Rename.done", name = name, new = new, count = count), cx);
             Ok(())
         })
     })
@@ -209,10 +212,13 @@ fn refuse(question: &Entity<Question>, why: SharedString, window: &mut Window, c
     window.refresh();
 }
 
-/// The server's words, which start small and end with no full stop.
+/// Why something was not done, as a sentence. The app's own words are one; the server's start small and end with no full
+/// stop.
 pub(crate) fn sentence(words: &str) -> SharedString {
+    if words.ends_with('.') {
+        return words.to_owned().into();
+    }
     let mut letters = words.chars();
     let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
-    let end = if words.ends_with('.') { "" } else { "." };
-    format!("{first}{}{end}", letters.as_str()).into()
+    format!("{first}{}.", letters.as_str()).into()
 }

@@ -1451,6 +1451,7 @@ dependencies = [
  "lsp-server",
  "lsp-types",
  "proptest",
+ "regex",
  "serde",
  "serde_json",
  "similar 3.3.0",

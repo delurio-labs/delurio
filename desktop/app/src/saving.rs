@@ -4,7 +4,7 @@ use delurio_desktop_source::SaveError;
 use futures::future::join_all;
 use gpui_kit::{App, AppContext as _, Entity, Task};
 
-use crate::{panels::FilePanel, window::MainView};
+use crate::{panels::FilePanel, window::MainView, words::words};
 
 /// A file and the window's content it is open in.
 pub(crate) type OpenFile = (Entity<MainView>, Entity<FilePanel>);
@@ -41,6 +41,7 @@ pub(crate) fn save(files: Vec<OpenFile>, cx: &mut App) -> Task<Option<Entity<Mai
                 let why = match why {
                     // the look gives the question
                     SaveError::ChangedOnDisk => None,
+                    SaveError::ReadOnly(_) => Some(words!("Save.readOnly").to_string()),
                     why => Some(why.to_string()),
                 };
                 if let Some(why) = why {
