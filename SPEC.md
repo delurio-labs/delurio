@@ -177,6 +177,8 @@ or  and  not  ==  !=  in  not in  ( )  [lists]  'strings'  numbers  true  false 
 
 A name is a context variable, a named guard or `state`. Every variable has a finite domain, so the checker can visit every reachable configuration. The same language is used by `nav.yaml` (over facts) and `ui.yaml` (`when`).
 
+An expression nests at most 100 levels deep, and a deeper one does not parse. Each `not`, `and`, `or`, comparison and list is a level over its parts, so a chain `a or b or c` has one for each `or`; a list of values (`state in ['a', 'b']`) is one level however long it is. Parentheses and lists open at once are at most 100 too.
+
 The language is delurio's own. CEL, JSONata or SCXML's ECMAScript data model can name values that have no finite list, and then the checker could no longer visit every configuration.
 
 ## 4. UI (`kind: ui`)

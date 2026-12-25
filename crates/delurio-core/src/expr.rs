@@ -65,10 +65,24 @@ fn tokenize(src: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// How tall an expression's tree may be, and how many parentheses and lists may be open at once. Each `not`, `and`,
+/// `or`, comparison and list is a level over its parts, and a chain (`a or b or c`) is one for each `or`. Reading an
+/// expression recurses as deep as it nests, and so does everything that walks its tree or drops it, a named guard's tree
+/// under that of the guard that names it (`Model::compile`), so a deeper one would run out of stack and end the process.
+const MAX_DEPTH: usize = 100;
+
+/// how much of an expression that nests too deep its error quotes
+const QUOTED: usize = 60;
+
+/// an expression and the height of its tree, 1 for a name or a literal
+type Tall = (Expr, usize);
+
 struct Reader<'a> {
     src: &'a str,
     toks: Vec<String>,
     i: usize,
+    /// how many parentheses and lists are open
+    open: usize,
 }
 
 impl Reader<'_> {
@@ -87,89 +101,119 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn atom(&mut self) -> Result<Expr, String> {
+    /// one level more than `depth`, an error where that is too deep
+    fn deeper(&self, depth: usize) -> Result<usize, String> {
+        if depth < MAX_DEPTH {
+            return Ok(depth + 1);
+        }
+        let start: String = self.src.chars().take(QUOTED).collect();
+        let cut = if start.len() < self.src.len() { "..." } else { "" };
+        Err(format!("nested deeper than {MAX_DEPTH} levels in: {start}{cut}"))
+    }
+
+    fn atom(&mut self) -> Result<Tall, String> {
         let Some(t) = self.next() else { return Err(format!("unexpected end in: {}", self.src)) };
         if t == "(" {
+            self.open = self.deeper(self.open)?;
             let e = self.or_expr()?;
             self.expect(")")?;
+            self.open -= 1;
             return Ok(e);
         }
         if t == "[" {
+            self.open = self.deeper(self.open)?;
             let mut items = Vec::new();
+            let mut tallest = 0;
             while self.peek() != Some("]") {
-                items.push(self.atom()?);
+                let (item, height) = self.atom()?;
+                items.push(item);
+                tallest = tallest.max(height);
                 if self.peek() == Some(",") {
                     self.next();
                 }
             }
             self.expect("]")?;
-            return Ok(Expr::List { items });
+            self.open -= 1;
+            return Ok((Expr::List { items }, self.deeper(tallest)?));
         }
         if t.starts_with('\'') || t.starts_with('"') {
             let inner = if t.len() >= 2 { &t[1..t.len() - 1] } else { "" };
-            return Ok(Expr::Lit { v: Value::String(inner.to_string()) });
+            return Ok((Expr::Lit { v: Value::String(inner.to_string()) }, 1));
         }
         let first = t.as_bytes()[0];
         let second = t.as_bytes().get(1).copied();
         if first.is_ascii_digit() || (first == b'-' && second.is_some_and(|c| c.is_ascii_digit())) {
-            return Ok(Expr::Lit { v: Value::Number(t.parse::<f64>().unwrap_or(f64::NAN)) });
+            return Ok((Expr::Lit { v: Value::Number(t.parse::<f64>().unwrap_or(f64::NAN)) }, 1));
         }
         match t.as_str() {
-            "true" => return Ok(Expr::Lit { v: Value::Bool(true) }),
-            "false" => return Ok(Expr::Lit { v: Value::Bool(false) }),
-            "null" => return Ok(Expr::Lit { v: Value::Null }),
+            "true" => return Ok((Expr::Lit { v: Value::Bool(true) }, 1)),
+            "false" => return Ok((Expr::Lit { v: Value::Bool(false) }, 1)),
+            "null" => return Ok((Expr::Lit { v: Value::Null }, 1)),
             _ => {}
         }
         if (first.is_ascii_alphabetic() || first == b'_') && !["and", "or", "not", "in"].contains(&t.as_str()) {
-            return Ok(Expr::Id { name: t });
+            return Ok((Expr::Id { name: t }, 1));
         }
         Err(format!("unexpected \"{t}\" in: {}", self.src))
     }
 
-    fn cmp_expr(&mut self) -> Result<Expr, String> {
-        let l = self.atom()?;
-        match self.peek() {
-            Some(p @ ("==" | "!=")) => {
-                let op = if p == "==" { Op::Eq } else { Op::Ne };
-                self.next();
-                Ok(Expr::Cmp { op, l: Box::new(l), r: Box::new(self.atom()?) })
-            }
-            Some("in") => {
-                self.next();
-                Ok(Expr::Cmp { op: Op::In, l: Box::new(l), r: Box::new(self.atom()?) })
-            }
-            Some("not") if self.toks.get(self.i + 1).map(String::as_str) == Some("in") => {
-                self.i += 2;
-                Ok(Expr::Cmp { op: Op::NotIn, l: Box::new(l), r: Box::new(self.atom()?) })
-            }
-            _ => Ok(l),
-        }
+    fn cmp_expr(&mut self) -> Result<Tall, String> {
+        let left = self.atom()?;
+        let op = match self.peek() {
+            Some("==") => Op::Eq,
+            Some("!=") => Op::Ne,
+            Some("in") => Op::In,
+            Some("not") if self.toks.get(self.i + 1).map(String::as_str) == Some("in") => Op::NotIn,
+            _ => return Ok(left),
+        };
+        self.i += if op == Op::NotIn { 2 } else { 1 };
+        let right = self.atom()?;
+        self.joined(left, right, |l, r| Expr::Cmp { op, l, r })
     }
 
-    fn not_expr(&mut self) -> Result<Expr, String> {
-        if self.peek() == Some("not") {
+    fn not_expr(&mut self) -> Result<Tall, String> {
+        let mut nots = 0;
+        while self.peek() == Some("not") {
             self.next();
-            return Ok(Expr::Not { e: Box::new(self.not_expr()?) });
+            nots += 1;
         }
-        self.cmp_expr()
+        let (mut e, mut height) = self.cmp_expr()?;
+        for _ in 0..nots {
+            height = self.deeper(height)?;
+            e = Expr::Not { e: Box::new(e) };
+        }
+        Ok((e, height))
     }
 
-    fn and_expr(&mut self) -> Result<Expr, String> {
-        let mut l = self.not_expr()?;
+    fn and_expr(&mut self) -> Result<Tall, String> {
+        let mut left = self.not_expr()?;
         while self.peek() == Some("and") {
             self.next();
-            l = Expr::And { l: Box::new(l), r: Box::new(self.not_expr()?) };
+            let right = self.not_expr()?;
+            left = self.joined(left, right, |l, r| Expr::And { l, r })?;
         }
-        Ok(l)
+        Ok(left)
     }
 
-    fn or_expr(&mut self) -> Result<Expr, String> {
-        let mut l = self.and_expr()?;
+    fn or_expr(&mut self) -> Result<Tall, String> {
+        let mut left = self.and_expr()?;
         while self.peek() == Some("or") {
             self.next();
-            l = Expr::Or { l: Box::new(l), r: Box::new(self.and_expr()?) };
+            let right = self.and_expr()?;
+            left = self.joined(left, right, |l, r| Expr::Or { l, r })?;
         }
-        Ok(l)
+        Ok(left)
+    }
+
+    /// two parts under one node
+    fn joined(
+        &self,
+        (l, left): Tall,
+        (r, right): Tall,
+        node: impl FnOnce(Box<Expr>, Box<Expr>) -> Expr,
+    ) -> Result<Tall, String> {
+        let height = self.deeper(left.max(right))?;
+        Ok((node(Box::new(l), Box::new(r)), height))
     }
 }
 
@@ -179,8 +223,8 @@ pub fn parse_expr(src: &str) -> Result<Rc<Expr>, String> {
         return Ok(hit);
     }
     let toks = tokenize(src)?;
-    let mut r = Reader { src, toks, i: 0 };
-    let e = r.or_expr()?;
+    let mut r = Reader { src, toks, i: 0, open: 0 };
+    let (e, _) = r.or_expr()?;
     if r.i != r.toks.len() {
         let t = r.toks.get(r.i).cloned().unwrap_or_else(|| "undefined".to_string());
         return Err(format!("unexpected \"{t}\" in: {src}"));
@@ -330,6 +374,57 @@ mod tests {
         assert_eq!(parse_expr("(a").unwrap_err(), "expected \")\" in: (a");
         assert_eq!(parse_expr("and").unwrap_err(), "unexpected \"and\" in: and");
         assert_eq!(parse_expr("a   ").unwrap(), Rc::new(Expr::Id { name: "a".into() }));
+    }
+
+    /// `run` on the stack Rust gives a thread, 2 MB: a build without optimization, as the tests are, takes several times
+    /// what a release takes, and the smallest first thread of a process is 1 MB, on Windows
+    fn on_little(run: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(run).unwrap().join().unwrap();
+    }
+
+    /// expressions of each form that nests, as many times as asked
+    fn nested(n: usize) -> [(&'static str, String); 6] {
+        [
+            ("parentheses", format!("{}t{}", "(".repeat(n), ")".repeat(n))),
+            ("lists", format!("{}{}", "[".repeat(n), "]".repeat(n))),
+            ("not", format!("{}t", "not ".repeat(n - 1))),
+            ("and", vec!["t"; n].join(" and ")),
+            ("or", vec!["t"; n].join(" or ")),
+            ("a mix", format!("{}t{}", "not (t and ".repeat(n / 2), ")".repeat(n / 2)).replacen("not (", "(", 1)),
+        ]
+    }
+
+    #[test]
+    fn as_deep_as_may_be_every_walk_ends_on_a_small_stack() {
+        on_little(|| {
+            for (form, src) in nested(MAX_DEPTH) {
+                let e = parse_expr(&src).unwrap_or_else(|m| panic!("{form}: {m}"));
+                evaluate(&e, &ctx);
+                identifiers(&e);
+                assert_eq!(parse_expr(&source(&e)).as_ref(), Ok(&e), "{form}");
+                // what a repeat's row leaves of it is read again (`ui_check::every_row`), so it may not grow too deep
+                let left = source(&surely(&e, &|n| n == "t", true));
+                assert!(parse_expr(&left).is_ok(), "{form}");
+            }
+        });
+    }
+
+    #[test]
+    fn nested_too_deep_is_an_error() {
+        on_little(|| {
+            for n in [MAX_DEPTH + 2, 100_000] {
+                for (form, src) in nested(n) {
+                    let said = parse_expr(&src).expect_err(form);
+                    let start = &src[..QUOTED];
+                    assert_eq!(said, format!("nested deeper than {MAX_DEPTH} levels in: {start}..."), "{form}, {n}");
+                }
+                // opened and never closed
+                assert!(parse_expr(&"(".repeat(n)).unwrap_err().starts_with("nested deeper than"));
+                assert!(parse_expr(&"[".repeat(n)).unwrap_err().starts_with("nested deeper than"));
+            }
+        });
+        // side by side is not deep
+        assert!(parse_expr(&format!("t in [{}]", "(t), [t], ".repeat(5000))).is_ok());
     }
 
     #[test]
