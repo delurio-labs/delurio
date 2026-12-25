@@ -12,6 +12,9 @@ use delurio_core::config::{self, App, Config, DEFAULT_BASELINE, numbers};
 use delurio_core::nodepath::{cwd, join2, relative};
 use delurio_core::release::{EXE, READS_FILE_SINCE, binary_in, cache_root, release_dir};
 
+/// the first release that gives a graph's clauses
+pub const CITES_SINCE: (u64, u64, u64) = (0, 30, 0);
+
 /// the first release that replays from the command line
 pub const REPLAYS_SINCE: (u64, u64, u64) = (0, 29, 0);
 
@@ -26,7 +29,7 @@ const PINNED_RUN: &str = "DELURIO_PINNED_RUN";
 pub const NO_SWITCH: &str = "--no-switch";
 
 /// the flags of every command that take a value: a word after one is its value, not a folder
-const WITH_VALUE: [&str; 14] = [
+const WITH_VALUE: [&str; 15] = [
     "--baseline",
     "--format",
     "--output",
@@ -41,6 +44,7 @@ const WITH_VALUE: [&str; 14] = [
     "--repo",
     "--report",
     "--description",
+    "--session",
 ];
 
 /// the words of `args` that are not flags or a flag's value: the folders a command is given
@@ -66,6 +70,9 @@ fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 pub fn start_folder(command: &str, args: &[String]) -> String {
     let given = if command == "affected" {
         value(args, "--graphs").or_else(|| value(args, "--repo")).map(str::to_string)
+    } else if command == "cite" {
+        // its words are citations
+        value(args, "--graphs").map(str::to_string)
     } else if command == "replay" {
         // its words are flows, not folders
         None
@@ -84,7 +91,8 @@ fn from_here(abs: &str) -> String {
 /// The arguments of `command` (without it) with the file's settings, where the arguments say nothing of them: the
 /// graphs folders, `check.strict`, `check.baseline` (or delurio.baseline.sarif beside the file, where it exists) and
 /// `check.app` for `check`; the first graphs folder, `page.kit` and `page.locale` for `page`; the graphs folders and
-/// `check.app` for `extract` and `claims`. A flag given wins, and so do folders given. Other commands are given nothing.
+/// `check.app` for `extract` and `claims`; the graphs folders for `cite`. A flag given wins, and so do folders given.
+/// Other commands are given nothing.
 pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<String> {
     let mut out: Vec<String> = args.to_vec();
     match command {
@@ -111,6 +119,11 @@ pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<Str
                     Some(App::Folder(f)) => out.extend(["--app".to_string(), from_here(&config.path(f))]),
                     None => out.extend(["--app".to_string(), from_here(&config.dir)]),
                 }
+            }
+        }
+        "cite" => {
+            if !has(args, "--graphs") {
+                out.extend(config.graph_folders().iter().flat_map(|g| ["--graphs".to_string(), from_here(g)]));
             }
         }
         "extract" | "claims" => {
@@ -368,6 +381,13 @@ pub fn before(command: &str, rest: &[String], no_switch: bool) -> Before {
         );
         return Before::Ran(not_run(command));
     }
+    if command == "cite" && numbers(version).is_some_and(|n| n < CITES_SINCE) {
+        eprintln!(
+            "{} pins delurio {version}, which has no cite (0.30.0 and later): move the pin to a release that has it, or read its graphs with this one, delurio {VERSION}, by {NO_SWITCH}.",
+            config.pin_place(".")
+        );
+        return Before::Ran(1);
+    }
     if command == "init" && numbers(version).is_some_and(|n| n < READS_FILE_SINCE) {
         eprintln!(
             "{} pins delurio {version}, which has no init (0.27.0 and later): move the pin to {VERSION} or later, then run delurio init again.",
@@ -393,6 +413,8 @@ mod tests {
         assert_eq!(start_folder("page", &strings(&["--kit", "k", "--out", "o", "graphs/shop"])), "graphs/shop");
         assert_eq!(start_folder("affected", &strings(&["--base", "main", "--graphs", "specs"])), "specs");
         assert_eq!(start_folder("affected", &strings(&["--base", "main"])), ".");
+        assert_eq!(start_folder("cite", &strings(&["D:policies", "--session", "s"])), ".");
+        assert_eq!(start_folder("cite", &strings(&["D:policies", "--graphs", "specs"])), "specs");
         assert_eq!(start_folder("replay", &strings(&["shop.pay", "--project", "p"])), ".");
     }
 
@@ -451,6 +473,15 @@ mod tests {
         assert_eq!(
             with_settings("page", &strings(&["specs/shop", "--kit", "none"]), &c),
             strings(&["specs/shop", "--kit", "none", "--locale", "tr"])
+        );
+        // cite: the graphs folders, each by its flag, as its words are citations
+        assert_eq!(
+            with_settings("cite", &strings(&["D:policies"]), &c),
+            ["D:policies".into(), "--graphs".into(), here("specs"), "--graphs".into(), here("apps/web/test")]
+        );
+        assert_eq!(
+            with_settings("cite", &strings(&["D:policies", "--graphs", "g"]), &c),
+            strings(&["D:policies", "--graphs", "g"])
         );
         // the other commands are given nothing
         assert_eq!(with_settings("diff", &strings(&["a", "b"]), &c), strings(&["a", "b"]));

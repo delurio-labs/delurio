@@ -2,6 +2,15 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+Code names the part of a graph it rests on, by its name, and `delurio cite` gives that part as the graph has it now (SPEC.md §16, new).
+
+- `delurio cite <citation>... [--graphs <folder>]... [--session <id>] [--json]` gives what `` F(<flow>) `<name>` ``, `D:<name>` or `N:<name>` names: its place, its text, its digest, the commit that has the same, and the steps it leads to; a whole flow or a section as an index of its parts. A name that is not there is answered with the nearest ones (exit 2). `--json` writes `delurio-cite/0`.
+- Asked in a session (`--session`, `DELURIO_SESSION`, or Claude Code's or Codex's own variable), `cite` keeps in the person's state folder that the session was given the clause: no text, readable by their account alone, sent nowhere, erased after 90 days (README.md, Cite the graphs from the code).
+- `check`: `citation-unknown`, `citation-ambiguous` and `citation-line`, a citation that names nothing, two things or a line. In a graph's own words they are warnings and are always read. In code they are errors, and only the files and folders that `check.citations` of `delurio.yaml` lists are read, so nothing changes for a project that does not ask. In SARIF a finding in code is under the base `APPROOT`.
+- What to do on an upgrade: nothing, unless a graph's words cite another graph's part wrongly, which is now a warning. To hold your code's citations, add `check.citations`.
+
 ## 0.29.0 (2026-12-25)
 
 A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give; a graph that uses none of them is judged as before. The screens' rules are new errors, so it bumps the minor: What to do on an upgrade, below, says what they ask.

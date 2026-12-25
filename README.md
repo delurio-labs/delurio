@@ -56,6 +56,7 @@ check:
   strict: true           # as --strict
   baseline: graphs/delurio.baseline.sarif   # as --baseline; default: delurio.baseline.sarif beside the file
   app: .                 # as --app, the application's code; false: --no-app
+  citations: [src, docs] # the files and folders whose citations of the graphs are held; none: no code is read
 page:
   kit: kits/acme         # as --kit
   locale: en             # as --locale
@@ -256,6 +257,52 @@ touching no graph: docs/notes.md
 ```
 
 A graph is touched by its own files, by a `source:` anchor on a line the change touches (or on a file it touches, where the anchor names the whole file), by an action of its domain that it invokes, by its bindings and the files they use, and by a catalog or a kit it shares with other graphs. What cannot be known, such as a base with no merge base or a graph file that does not load, touches every graph and says so (SPEC.md §9). Without `--head <ref>` the change runs to the working tree; `--graphs <dir>` names the graphs folder (default `graphs`), `--repo <dir>` the checkout, and `--json` writes the answer for machines.
+
+## Cite the graphs from the code
+
+Code, a test or a document that does what a graph says names the part it rests on, by its name and never by a line, so a
+line added to a graph moves nothing (SPEC.md §16):
+
+```ts
+// The Approve button is drawn only for one who may decide (F(review.approve) `mayDecide`), and the server
+// refuses the rest itself (D:approveRevision.NOT_ALLOWED).
+```
+
+`F(<flow>)` names a flow, by its `id` or the end of it after a dot, and what follows in backticks a part of it; `D:` an
+action, an entity or an invariant of a domain; `N:` a page, a guard or an entry of a navigation graph. `delurio cite`
+gives what one names, as the graph has it now, so whoever writes the code, a person or an agent, reads the rule itself:
+
+```
+$ delurio cite "D:archiveNote.NOT_FOUND" --graphs examples/notes
+D:archiveNote.NOT_FOUND: a refusal of example.notes
+examples/notes/domain/note.yaml:24
+text sha256:1f485710…304492b1, as committed in 871b516a
+steps: F(example.archiveNote) `archiving`
+
+  NOT_FOUND: { status: 404 }
+```
+
+A shell runs what stands between backticks, so they may be left out: `delurio cite "F(review.approve) mayDecide"`. A
+name that is not there is answered with the names nearest to it (exit 2), and `--json` writes `delurio-cite/0`.
+
+`check` holds the citations: one that names nothing (`citation-unknown`), two things (`citation-ambiguous`) or a line
+(`citation-line`) is an error in the code that `check.citations` of `delurio.yaml` lists, and a warning in a graph's own
+words, which are always read. Without the key no code is read. An entry that starts with `!` leaves its files out.
+
+**What `cite` keeps.** Asked by an agent, `cite` notes on this machine that the session was given the clause: the
+session, the graph, the kind, the name, the digest and the time, and no text, command or file. The session is
+`--session <id>`, or else the first of these that is set:
+
+| Variable | Set by |
+|---|---|
+| `DELURIO_SESSION` | you, for any other program |
+| `CLAUDE_CODE_SESSION_ID` | Claude Code; a subagent has its parent's, so give it `--session` to tell the two apart |
+| `CODEX_THREAD_ID` | Codex |
+
+With none of them, as in a person's terminal, nothing is kept. The notes are in `readings.jsonl` of your own state folder
+(`$XDG_STATE_HOME/delurio`, or `~/.local/state/delurio`; `~/Library/Application Support/delurio` on macOS;
+`%LOCALAPPDATA%\delurio` on Windows), readable by your account alone. delurio sends them nowhere, and one older than 90
+days is erased the next time `cite` runs. Delete the file whenever you like.
 
 ## What the tests reached
 

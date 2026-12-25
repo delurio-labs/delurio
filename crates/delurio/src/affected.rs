@@ -15,7 +15,7 @@ use delurio_core::js;
 use delurio_core::nodepath::{dirname, join2, normalize, relative, resolve, resolve1};
 
 /// `git -C <repo> -c core.quotePath=false <args>`: its output, None when it fails
-fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -28,7 +28,7 @@ fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-fn git_text(repo: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn git_text(repo: &str, args: &[&str]) -> Option<String> {
     git(repo, args).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
