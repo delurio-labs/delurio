@@ -20,6 +20,7 @@ sha2.workspace = true
 similar.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+toml_edit.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
