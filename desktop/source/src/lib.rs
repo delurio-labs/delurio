@@ -1,5 +1,6 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
 //! the parts its check runs in; a [`Place`] reads its files, saves them ([`File`]) and is watched for changes ([`Watch`]).
+//! [`Pins`] says which version of delurio each of its files is pinned to.
 //! What is edited and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says
 //! what it knows of a folder.
 //! Nothing here draws, and opening a folder runs none of its code.
@@ -7,6 +8,7 @@
 mod file;
 pub mod git;
 mod journal;
+mod pins;
 mod recent;
 mod save;
 mod watch;
@@ -22,6 +24,7 @@ use delurio_lang::Workspace;
 
 pub use file::{File, ReadOnly};
 pub use journal::{Edits, Journal};
+pub use pins::{Pin, Pins};
 pub use recent::{Kind, Looked, Recents, RecentsFile, Row};
 pub use save::SaveError;
 pub use watch::{Seen, Watch};
