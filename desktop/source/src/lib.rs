@@ -3,7 +3,7 @@
 //! [`Pins`] says which version of delurio each of its files is pinned to, and [`OwnCopy`] is the one installed in it.
 //! What is edited and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says
 //! what it knows of a folder. The person's [`Settings`] and the days they saved on ([`SaveDays`]) are kept here too.
-//! Nothing here draws, and opening a folder runs none of its code.
+//! [`Releases`] fetches a version that is pinned. Nothing here draws, and opening a folder runs none of its code.
 
 mod file;
 pub mod git;
@@ -11,6 +11,7 @@ mod journal;
 mod own_copy;
 mod pins;
 mod recent;
+mod releases;
 mod save;
 mod settings;
 mod usage;
@@ -30,8 +31,9 @@ pub use journal::{Edits, Journal};
 pub use own_copy::OwnCopy;
 pub use pins::{Pin, Pins};
 pub use recent::{Kind, Looked, Recents, RecentsFile, Row};
+pub use releases::{NotFetched, Origin, Releases};
 pub use save::SaveError;
-pub use settings::{Language, Problem, Settings, SettingsFile, Theme};
+pub use settings::{Downloads, Language, Problem, Settings, SettingsFile, Theme};
 pub use usage::SaveDays;
 pub use watch::{Seen, Watch};
 

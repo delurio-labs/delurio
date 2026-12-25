@@ -106,6 +106,11 @@ pub(crate) fn change(change: impl FnOnce(&mut Settings), cx: &mut App) {
     if settings.theme != before.theme {
         theme::choose(settings.theme, cx);
     }
+    if settings.downloads != before.downloads {
+        for (_, view) in folders::all(cx) {
+            view.update(cx, super::window::MainView::follow_downloads);
+        }
+    }
     if settings.trusted != before.trusted {
         for (_, view) in folders::all(cx) {
             view.update(cx, super::window::MainView::follow_trust);

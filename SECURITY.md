@@ -44,9 +44,12 @@ program, change a file outside it, or leave the computer. Where that does not ho
 - **A check is this app itself,** started again as a process of its own.
 - **A folder that pins another version is judged by that release,** from your cache (`~/.cache/delurio`, or where
   `DELURIO_CACHE` or `XDG_CACHE_HOME` says) and, but for the copy above, from nowhere else. A pin is a version number and can name no file.
-  The app downloads nothing. It runs what the `delurio` command put in the cache, and that command keeps a release only
-  when it matches the `SHA256SUMS` published with it. The checksum is not checked again before each run, and the
-  release carries no signature that is checked, so whoever can write to your cache can choose what runs.
+  What is not in the cache is downloaded into it, by the app as by the `delurio` command, and is kept only when it
+  matches the `SHA256SUMS` published with it.
+  - What came is no program, and is not in the release's place in the cache, before it matches.
+  - The checksum comes from the same place as the binary, and the release carries no signature that is checked. So
+    whoever can change what is released, or what a mirror holds, can choose what runs.
+  - The checksum is not checked again before each run, so whoever can write to your cache can choose what runs too.
 - **git is asked about the folder, and git's configured commands are never run.** File system monitors, filters,
   external diffs, text converters, hooks and fetches are turned off each time git is asked, whatever the repository's
   configuration says. The `git` that runs is the first one on your `PATH` that is not in the folder.
@@ -59,7 +62,14 @@ program, change a file outside it, or leave the computer. Where that does not ho
 - **A read-only file is protected in the document itself,** not only in how it is drawn. A screen reader, or any program
   that uses the accessibility tree, can ask to set a text. For a file that is generated, outside the folder or not yours
   to write, that is refused, and a save looks at the file again.
-- It opens no connection. The settings are in `~/.config/delurio/desktop.toml`. The journal of edits you have not saved,
+- **It opens a connection for one thing: to download the release a folder pins,** when that is another version than the
+  app's and not in the cache. Opening the folder is enough for that. It asks GitHub, over HTTPS, for the release's
+  checksums and its binary, and GitHub learns your address and that version, and nothing of the folder. While GitHub
+  cannot be reached it is asked again every 30 seconds.
+  - Settings turn it off, and then the app opens no connection. A download under way then ends first.
+  - `releases_mirror` in the settings' file names a mirror instead, an `https://` address or a folder by its whole path.
+    The `delurio` command's `DELURIO_RELEASES` is not read.
+- The settings are in `~/.config/delurio/desktop.toml`. The journal of edits you have not saved,
   the log, the crash files, the folders you opened and the number of days with a save are in `~/.local/state/delurio`.
   The journal holds the text of your edits. The log and the crash files leave out what looks like a token, and home
   folders.

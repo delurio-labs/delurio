@@ -123,7 +123,7 @@ async fn with_no_pin_every_finding_names_the_version_it_is_from(cx: &mut TestApp
 async fn a_folder_pinned_to_another_version_is_not_judged_and_says_so(cx: &mut TestAppContext) {
     let pin = "delurio: 0.28.0\ngraphs: [.]\n";
     let mut desk = Desk::judged(&[("delurio.yaml", pin), (FLOW, PAY)], cx).await;
-    desk.when(Desk::tree, |tree| tree.contains("Alert \"0.28.0, which this repository pins, isn't here, "));
+    desk.when(Desk::tree, |tree| tree.contains("Alert \"0.28.0, which this repository pins, couldn't be downloaded. "));
     desk.open_path(FLOW).await;
     desk.press("x backspace");
     assert_eq!((desk.marks(), desk.rows("Problems")), (vec![], vec![]));

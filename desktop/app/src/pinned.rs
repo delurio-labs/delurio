@@ -2,7 +2,7 @@
 //! checks it, or why none does and what the person may do then. The words are the flow's catalog's, `Pin.*`.
 
 use delurio_core::check::VERSION;
-use delurio_desktop_source::OwnCopy;
+use delurio_desktop_source::{NotFetched, OwnCopy};
 use gpui_kit::{
     Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _,
@@ -12,29 +12,14 @@ use gpui_kit::{
 
 use crate::{trust, window::MainView, words::words};
 
-/// Why a release could not be fetched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotFetched {
-    /// This computer is offline.
-    Offline,
-    /// The download failed: what gives the releases does not answer, or not all of it came.
-    Failed,
-    /// What came is not what was released.
-    NotVerified,
-    /// There is no such release.
-    Unreleased,
-    /// The person turned downloads off.
-    Off,
-}
-
 /// Why a pinned release does not judge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
     NotFetched(NotFetched),
     /// It came before the releases had a binary to fetch.
     TooOld,
-    /// This app was given nothing to fetch it with.
-    NoFetch,
+    /// The person turned downloads off.
+    Off,
     /// It is there, and its server ended or did not start.
     Stopped,
     /// The same of the folder's own copy, where the release cannot be fetched.
@@ -44,10 +29,10 @@ pub(crate) enum Why {
 impl Why {
     /// Whether to try again may help.
     fn may_pass(self) -> bool {
-        use NotFetched::{Failed, NotVerified, Off, Offline, Unreleased};
+        use NotFetched::{Failed, NotVerified, Offline, Unreleased};
         match self {
             Self::Stopped | Self::NotFetched(Offline | Failed | NotVerified) => true,
-            Self::TooOld | Self::NoFetch | Self::OwnCopyStopped | Self::NotFetched(Off | Unreleased) => false,
+            Self::TooOld | Self::Off | Self::OwnCopyStopped | Self::NotFetched(Unreleased) => false,
         }
     }
 
@@ -57,9 +42,8 @@ impl Why {
             Self::NotFetched(NotFetched::Failed) => words!("Pin.fetchFailed", version = version),
             Self::NotFetched(NotFetched::NotVerified) => words!("Pin.notVerified", version = version),
             Self::NotFetched(NotFetched::Unreleased) => words!("Pin.unreleased", version = version),
-            Self::NotFetched(NotFetched::Off) => words!("Pin.fetchOff", version = version),
             Self::TooOld => words!("Pin.tooOld", version = version),
-            Self::NoFetch => words!("Pin.noFetch", version = version),
+            Self::Off => words!("Pin.fetchOff", version = version),
             Self::Stopped | Self::OwnCopyStopped => words!("Pin.stopped", version = version),
         }
     }
@@ -164,9 +148,8 @@ mod tests {
             (Why::NotFetched(NotFetched::Failed), "couldn't be downloaded", true),
             (Why::NotFetched(NotFetched::NotVerified), "didn't match its release, so it wasn't run", true),
             (Why::NotFetched(NotFetched::Unreleased), "was never released", false),
-            (Why::NotFetched(NotFetched::Off), "is turned off in Settings", false),
+            (Why::Off, "is turned off in Settings", false),
             (Why::TooOld, "it is older than 0.11.0", false),
-            (Why::NoFetch, "this app can't download it", false),
             (Why::Stopped, "stopped. No findings until it runs again", true),
         ] {
             let said = why.words("0.20.0");

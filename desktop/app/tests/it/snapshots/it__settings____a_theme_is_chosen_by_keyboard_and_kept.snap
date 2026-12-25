@@ -15,6 +15,11 @@ Window "Settings"
         RadioButton "The system's theme" on_action=["Focus"] selected=true toggled="True" position_in_set=0
         RadioButton "Light" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=1
         RadioButton "Dark" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=2
+    Group "Other versions of delurio"
+      RadioGroup orientation="Vertical" size_of_set=2
+        RadioButton "Download the ones that repositories pin" on_action=["Focus"] selected=true toggled="True" position_in_set=0
+        RadioButton "Don't download them" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=1
+    Label "A repository can pin another version than this app's. It is downloaded from github.com, and runs only once it matches the checksum published with it."
     Group "Trusted folders"
       Label "You trust no folder to run its own copy of delurio."
     Label "These settings are kept in desktop.toml."

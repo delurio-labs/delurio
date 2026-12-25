@@ -1,12 +1,12 @@
 //! N:desktop/settings: a small window with the settings, each applied as it is chosen.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, rc::Rc};
 
-use delurio_desktop_source::{Language, Settings, Theme};
+use delurio_desktop_source::{Downloads, Language, Origin, Settings, Theme};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, FocusHandle, FontWeight, Global, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window,
+    AnyWindowHandle, App, AppContext as _, Context, FocusHandle, FontWeight, Global, InteractiveElement, Interactivity,
+    IntoElement, KeyBinding, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement, Styled as _,
+    Subscription, Window, accesskit,
     base::TestSupportExt as _,
     component::{
         ActiveTheme as _,
@@ -81,11 +81,11 @@ impl SettingsView {
 }
 
 /// One setting: its name, and its choices, the one in use marked.
-fn setting<T: Copy + PartialEq + 'static>(
+fn setting<T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
     name: SharedString,
     now: T,
-    choices: [(&'static str, SharedString, T); 3],
+    choices: [(&'static str, SharedString, T); N],
     set: fn(&mut Settings, T),
 ) -> impl IntoElement {
     let values = choices.each_ref().map(|(_, _, value)| *value);
@@ -111,6 +111,38 @@ fn setting<T: Copy + PartialEq + 'static>(
         )
 }
 
+/// Whether other versions of delurio are downloaded, and where from.
+fn downloads(now: &Settings, cx: &App) -> impl IntoElement + use<> {
+    let choices = [
+        ("downloads-on", words!("Settings.downloadsOn"), Downloads::On),
+        ("downloads-off", words!("Settings.downloadsOff"), Downloads::Off),
+    ];
+    let from = match &now.releases {
+        Origin::GitHub => "github.com".to_owned(),
+        Origin::Web(address) => address.clone(),
+        Origin::Folder(folder) => shown(folder),
+    };
+    let about = words!("Settings.downloadsAbout", from = from);
+    let name = words!("Settings.downloads");
+    let choice = setting("downloads", name, now.downloads, choices, |settings, downloads| {
+        settings.downloads = downloads;
+    });
+    let drawn = div().id("downloads-about").role(Role::Label).aria_label(about.clone()).test_support();
+    let drawn = drawn.text_sm().text_color(cx.theme().muted_foreground).child(about);
+    div().flex().flex_col().gap_3().child(choice).child(drawn)
+}
+
+/// A button that can be given an accessibility action, which gpui-kit's own cannot.
+struct Reached(Button);
+
+impl InteractiveElement for Reached {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for Reached {}
+
 /// The folders whose own copy of delurio may run, each with a button that takes that back.
 fn trusted(folders: &BTreeSet<String>, title: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
     let name = words!("Settings.trusted");
@@ -118,16 +150,20 @@ fn trusted(folders: &BTreeSet<String>, title: &FocusHandle, cx: &App) -> impl In
     let muted = cx.theme().muted_foreground;
     let rows = folders.iter().enumerate().map(|(at, folder)| {
         let (path, folder, title) = (shown(Path::new(folder)), folder.clone(), title.clone());
-        let stop = Button::new(("stop-trusting", at))
+        let stop = Rc::new(move |window: &mut Window, cx: &mut App| {
+            settings::change(|settings| _ = settings.trusted.remove(&folder), cx);
+            // the button is gone
+            title.focus(window, cx);
+        });
+        let press = Rc::clone(&stop);
+        let button = Button::new(("stop-trusting", at))
             .label(words!("Settings.stopTrusting"))
             .accessibility_label(words!("Settings.stopTrustingOf", folder = path))
-            .on_click(move |_, window, cx| {
-                settings::change(|settings| _ = settings.trusted.remove(&folder), cx);
-                // this button is gone
-                title.focus(window, cx);
-            });
+            .on_click(move |_, window, cx| stop(window, cx));
+        // GPUI would click where the button was drawn, and out of sight that is on nothing
+        let button = Reached(button).on_a11y_action(accesskit::Action::Click, move |_, window, cx| press(window, cx)).0;
         let row = div().id(("trusted", at)).role(Role::ListItem).aria_label(path.clone()).test_support();
-        row.flex().items_center().gap_3().child(div().flex_1().min_w_0().child(path)).child(stop)
+        row.flex().items_center().gap_3().child(div().flex_1().min_w_0().child(path)).child(button)
     });
     let rows: Vec<_> = rows.collect();
     div()
@@ -209,6 +245,7 @@ impl Render for SettingsView {
             .child(setting("theme", words!("Settings.theme"), now.theme, themes, |settings, theme| {
                 settings.theme = theme;
             }))
+            .child(downloads(&now, cx))
             .child(trusted(&now.trusted, &self.title, cx))
             .children(kept)
             .children((!wrong.is_empty()).then(|| {

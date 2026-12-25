@@ -38,6 +38,9 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 - [ ] In a file, the lines, words and letters are read as the caret goes through them, below the last line on screen too.
 - [ ] A finding is said when the caret comes to its line.
 - [ ] The question on closing is read with its first button.
+- [ ] In a folder that pins 0.28.0, with `~/.cache/delurio/cli/0.28.0` moved away, the status bar says that it is
+      downloaded, and then that the folder is checked with it. With the network off it says so, and once the network is
+      back it is downloaded with nothing pressed.
 - [ ] In a folder that pins 0.10.0 and has `@delurio/cli@0.10.0` installed, "Run the folder's own copy…" asks first: the
       question is read whole, with "Don't run it" as its first button. Settings lists the folder once it is trusted.
 - [ ] `restore/flow.yaml` is said to be read-only.

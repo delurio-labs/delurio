@@ -10,6 +10,7 @@ use delurio_check::child::Program;
 use delurio_core::release;
 use delurio_desktop::instance::{self, Instance};
 use delurio_desktop::{crash, folders, journal, judges, language, logs, recents, settings, usage};
+use delurio_desktop_source::Releases;
 
 /// The hidden command a check runs as, in a process of its own: [`Program::this`].
 const CHECK: &str = "__check";
@@ -70,7 +71,9 @@ fn run() -> anyhow::Result<()> {
             }
         }
         if let Some(cache) = release::cache_root() {
+            let releases = Releases::new(cache.clone());
             judges::releases_in(cache, cx);
+            judges::fetch_with(move |version, from| releases.fetch(version, from), cx);
         }
         judges::node_on(std::env::var_os("PATH"), cx);
         // with none, quitting asks about edits that are not saved

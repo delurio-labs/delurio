@@ -13,7 +13,7 @@ use delurio_core::{
     config,
     release::{self, FETCHED_SINCE, LSP_SINCE},
 };
-use delurio_desktop_source::{OwnCopy, Pin, Pins};
+use delurio_desktop_source::{Downloads, NotFetched, Origin, OwnCopy, Pin, Pins};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
 use crate::{
@@ -25,8 +25,6 @@ use crate::{
     window::MainView,
     words::words,
 };
-
-pub use crate::pinned::NotFetched;
 
 /// The cache the releases are kept in.
 struct Releases(String);
@@ -54,14 +52,14 @@ pub fn node_on(path: Option<OsString>, cx: &mut App) {
 /// Fetches a release into the cache ([`releases_in`]), verified, or says why it cannot be had.
 struct Fetch(Arc<FetchFn>);
 
-type FetchFn = dyn Fn(&str) -> Result<(), NotFetched> + Send + Sync;
+type FetchFn = dyn Fn(&str, &Origin) -> Result<(), NotFetched> + Send + Sync;
 
 impl Global for Fetch {}
 
-/// Has every window opened from now on fetch a pinned release that is not in the cache. `fetch` is called on a thread
-/// where it may wait, from more than one window at once, and leaves the release in the cache only once it is whole and
-/// verified.
-pub fn fetch_with(fetch: impl Fn(&str) -> Result<(), NotFetched> + Send + Sync + 'static, cx: &mut App) {
+/// Has every window opened from now on fetch a pinned release that is not in the cache, from where the settings say.
+/// `fetch` is called on a thread where it may wait, from more than one window at once, and leaves the release in the
+/// cache only once it is whole and verified.
+pub fn fetch_with(fetch: impl Fn(&str, &Origin) -> Result<(), NotFetched> + Send + Sync + 'static, cx: &mut App) {
     cx.set_global(Fetch(Arc::new(fetch)));
 }
 
@@ -442,14 +440,18 @@ impl MainView {
         if let Some(why) = never_fetched(version, cx) {
             return (Some(why), None);
         }
-        let Some(Fetch(fetch)) = cx.try_global::<Fetch>() else { return (Some(Why::NoFetch), None) };
+        // with no home folder there is no cache to fetch it into
+        let Some(Fetch(fetch)) = cx.try_global::<Fetch>() else {
+            return (Some(Why::NotFetched(NotFetched::Failed)), None);
+        };
         let (fetch, folder, version) = (fetch.clone(), folder.to_owned(), version.to_owned());
+        let from = settings::now(cx).releases;
         let task = cx.spawn(async move |view, cx| {
             cx.background_executor().timer(PIN_STAYS).await;
             loop {
                 let fetched = cx.background_spawn({
-                    let (fetch, version) = (fetch.clone(), version.clone());
-                    async move { fetch(&version) }
+                    let (fetch, version, from) = (fetch.clone(), version.clone(), from.clone());
+                    async move { fetch(&version, &from) }
                 });
                 let fetched = fetched.await;
                 let told = view.update(cx, |view, cx| view.fetched(&folder, &version, fetched, cx));
@@ -517,6 +519,22 @@ impl MainView {
         self.judge_again(folder, cx);
     }
 
+    /// Fetches what is not here, or stops waiting for it, once the person turned downloads on or off.
+    pub(crate) fn follow_downloads(&mut self, cx: &mut Context<'_, Self>) {
+        let mut absent = Vec::new();
+        for (folder, server) in &mut self.judges.servers {
+            match &server.judge {
+                Judge::Absent(_) => absent.push(folder.clone()),
+                Judge::OwnCopy(copy) => server.why = never_fetched(copy.version(), cx),
+                _ => {}
+            }
+        }
+        for folder in absent {
+            self.judge_again(&folder, cx);
+        }
+        cx.notify();
+    }
+
     /// Stops the copies whose folder the person trusts no more.
     pub(crate) fn follow_trust(&mut self, cx: &mut Context<'_, Self>) {
         let is_out = |chosen: &Chosen| matches!(chosen, Chosen::OwnCopy(copy) if !settings::trusts(copy.folder(), cx));
@@ -531,12 +549,12 @@ impl MainView {
     }
 }
 
-/// Why this app can never fetch a release, when it cannot.
+/// Why this app does not even ask for a release, when it does not.
 fn never_fetched(version: &str, cx: &App) -> Option<Why> {
     if is_before(version, FETCHED_SINCE) {
         return Some(Why::TooOld);
     }
-    (!cx.has_global::<Fetch>()).then_some(Why::NoFetch)
+    (settings::now(cx).downloads == Downloads::Off).then_some(Why::Off)
 }
 
 /// Whether a file, by its path, is one that pins a version.
