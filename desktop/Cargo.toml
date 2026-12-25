@@ -37,6 +37,7 @@ sha2 = "0.11.3"
 similar = { version = "3.3.0", default-features = false, features = ["std"] }
 tempfile = "3"
 thiserror = "2.0.21"
+toml_edit = "0.25.21" # not `toml`: a change to a file keeps the comments and the keys it does not know
 unicode-segmentation = "1.14.0"
 
 # What differs, why, and until when: vendor/README.md.
