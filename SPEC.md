@@ -1098,7 +1098,7 @@ Graph: unchanged — the handler only moved to its own function
 
 ## 16. Citations: naming a part of a graph from outside it
 
-*Proposed 25 Dec 2026 and approved the same day (d-1225-120, "onayla"); no release reads it yet.* Code, a test, a document or a pull request that does what a
+*Proposed 25 Dec 2026 and approved the same day (d-1225-120, "onayla").* Code, a test, a document or a pull request that does what a
 graph says names the part it rests on: a **citation**. It names the part and never a line, so a line added to a graph
 moves no citation. An anchor (§9) goes the other way, from a graph to the code.
 
@@ -1141,7 +1141,7 @@ are spelled (§1, Text); a name that is still two things in one graph is ambiguo
 none. The name of a flow's part follows its flow after one space or one line break, in backticks; what else follows is
 the writer's own words. Each citation names one part: of `` F(a.b) `one`, `two` `` only `one` is read, so the second is
 written with its flow again. A name with a `*` in it, such as `` `FAIL.*` ``, is a pattern for the reader: its flow is
-held, and the name is not.
+held, and the name is not. A form with its blank unfilled, `N:frame:<frame>`, cites nothing.
 
 ### Asking for a clause: `delurio cite`
 
@@ -1203,7 +1203,7 @@ exit is the same.
 
 **`--json`** writes `delurio-cite/0`: `clauses`, one for each citation in order, each with `citation`, `graph`, `kind`,
 `name`, `places` (`file`, `line`, `endLine`, `text`), `messages`, `digest`, `commit` (or null), `steps` (each `flow` and
-`state`) and `read` (`kept`, and `why` where it is not); an index has `parts` in place of `digest`, `steps` and `read`.
+`state`) and `read` (`kept`, and `why` where it is not); an index has `title` and `parts` in place of `digest`, `steps` and `read`.
 One that is not given has `error` and `nearest`. `kind` is `step`, `event`, `guard`, `assertion`, `node`, `need`,
 `variable`, `effect`, `action`, `refusal`, `policy`, `entity`, `field`, `lifecycle`, `invariant`, `page`, `frame`,
 `entry`, `fact`, `persona`, `set` or `goal`; an index's is `flow` or `section`.

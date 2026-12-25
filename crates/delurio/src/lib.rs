@@ -4,10 +4,13 @@
 //! line, for the binary and the npm package's bin. Only `extract` (delurio-extract) runs a project's code.
 
 pub mod affected;
+pub mod cite;
 pub mod claims;
 pub mod project;
+pub mod readings;
 
 use affected::affected_main;
+use cite::{CITE_USAGE, cite_main};
 use claims::{CLAIMS_USAGE, claims_main};
 use delurio_core::check::check_main;
 use delurio_core::coverage::coverage_main;
@@ -31,8 +34,8 @@ const LSP: &str = "lsp";
 /// stand between a person and their sign-in
 const SIGN_IN: [&str; 3] = ["login", "whoami", "logout"];
 
-const COMMANDS: [&str; 10] =
-    ["check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay"];
+const COMMANDS: [&str; 11] =
+    ["check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite"];
 
 /// `delurio <args>`: the exit code. A command first reads the project's file, `delurio.yaml` (SPEC.md §14): where it
 /// pins another release, that release runs the command; where it pins this one, the command runs here, `check` and
@@ -51,7 +54,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let Some(command) = args.first().map(String::as_str).filter(|c| COMMANDS.contains(c)) else {
         eprintln!(
-            "{}\n{}\n{CLAIMS_USAGE}\n{EXTRACT_USAGE}\n{LOGIN_USAGE}\n{REPLAY_USAGE}",
+            "{}\n{CITE_USAGE}\n{}\n{CLAIMS_USAGE}\n{EXTRACT_USAGE}\n{LOGIN_USAGE}\n{REPLAY_USAGE}",
             usage(),
             delurio_lsp::LSP_USAGE
         );
@@ -95,6 +98,7 @@ pub fn run(args: &[String]) -> i32 {
         "openapi" => openapi_main(&rest),
         "extract" => extract_main(&rest),
         "page" => page_main(&rest),
+        "cite" => cite_main(&rest),
         "replay" => replay_main(&rest, file.as_deref()),
         _ => init_main(&rest, no_switch),
     }
