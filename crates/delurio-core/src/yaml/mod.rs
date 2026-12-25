@@ -306,6 +306,23 @@ fn parse_cst(cst: &Cst) -> Result<Value> {
     value
 }
 
+/// the stack `with_stack` gives: `MAX_DEPTH` levels take over 8 MB of it in a build without optimization
+const STACK: usize = 64 * 1024 * 1024;
+
+/// `run` on a thread whose stack holds the deepest text read here, with this thread's sources. Reading recurses as deep
+/// as a text nests, up to 1,000 levels, and a process's first thread, or one of a pool, may have far less stack. A check
+/// has such a thread already; what is read before one, or by an editor, is read through this.
+pub fn with_stack<T: Send>(run: impl Fn() -> T + Sync) -> T {
+    let sources = crate::sources::current();
+    let there = || sources.reading(&run);
+    let done = std::thread::scope(|scope| {
+        let reader = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, there).ok()?;
+        Some(reader.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    });
+    // the system gives no thread: on this one, then
+    done.unwrap_or_else(run)
+}
+
 /// the warnings `parse` (and so `read_yaml`) met since the last call, oldest first. Node prints each, once the
 /// running code is done (`process.emitWarning`), as `node_warning` writes it: `delurio check` exits before that and
 /// prints none; `page` and `diff` print them.

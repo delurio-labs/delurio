@@ -102,7 +102,7 @@ fn find(dir: &str, out: &mut Vec<String>) {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = join2(dir, &name);
-        if entry.path().is_dir() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             if !name.starts_with('.') && name != "node_modules" {
                 find(&path, out);
             }

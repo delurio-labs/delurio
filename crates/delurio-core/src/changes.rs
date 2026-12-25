@@ -110,10 +110,6 @@ fn is_file(path: &str) -> bool {
     sources::is_file(path)
 }
 
-fn is_dir(path: &str) -> bool {
-    sources::is_dir(path)
-}
-
 /// `readdirSync(dir)`: the names in a folder, in the order Node gives them on Linux (libuv sorts them by their bytes);
 /// a folder that cannot be read has none (the TypeScript checker threw there)
 fn read_dir(dir: &str) -> Vec<String> {
@@ -149,7 +145,7 @@ fn domain_under(root: &str, id: &Value, depth: usize) -> Option<Domain> {
             continue;
         }
         let sub = nodepath::join2(root, name);
-        if !is_dir(&sub) {
+        if !sources::is_walked(&sub) {
             continue;
         }
         if let Some(found) = domain_under(&sub, id, depth - 1) {

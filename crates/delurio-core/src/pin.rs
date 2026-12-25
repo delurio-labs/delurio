@@ -75,6 +75,10 @@ fn from_catalog(workspace: &str, name: &str) -> Option<String> {
 /// The nearest package.json at or above `start` that names @delurio/cli, looked for up to the repository's root (the
 /// folder that holds `.git`) or the file system's. None where none names it.
 pub fn find_pin(start: &str) -> Option<Pin> {
+    yaml::with_stack(|| find_pin_here(start))
+}
+
+fn find_pin_here(start: &str) -> Option<Pin> {
     let mut at = resolve1(start);
     loop {
         let package_json = join2(&at, "package.json");
@@ -166,6 +170,22 @@ mod tests {
         assert_eq!(find_pin(&join2(&outer, "inner")), None);
         let none = tree(&[(".git/HEAD", ""), ("package.json", r#"{ "devDependencies": { "vitest": "4.0.0" } }"#)]);
         assert_eq!(find_pin(&none), None);
+    }
+
+    #[test]
+    fn files_that_nest_deep_name_no_version() {
+        let workspace = format!("catalog: {}{}\n", "[".repeat(100_000), "]".repeat(100_000));
+        let package = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        let root = tree(&[
+            (".git/HEAD", ""),
+            ("pnpm-workspace.yaml", &workspace),
+            ("package.json", r#"{ "dependencies": { "@delurio/cli": "catalog:" } }"#),
+            ("web/package.json", &package),
+        ]);
+        let on_little =
+            std::thread::Builder::new().stack_size(512 * 1024).spawn(move || find_pin(&join2(&root, "web")));
+        let pin = on_little.unwrap().join().unwrap().unwrap();
+        assert_eq!((pin.spec.as_str(), pin.version), ("catalog:", None));
     }
 
     #[test]

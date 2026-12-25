@@ -32,7 +32,13 @@ enum Token {
 struct Parser<'a> {
     src: &'a [u16],
     pos: usize,
+    /// how many lists and objects are open
+    depth: usize,
 }
+
+/// how deep lists and objects may nest: as deep as YAML may (`yaml::compose`), where V8 has no limit. Reading one recurses,
+/// and so does whatever walks its value, so a deeper text would run out of stack and end the process.
+const MAX_DEPTH: usize = 1000;
 
 const MAX_CONTEXT: usize = 10;
 
@@ -130,8 +136,15 @@ impl Parser<'_> {
         let Some(c) = self.peek() else { return self.unexpected(self.pos) };
         match c {
             0x22 => self.string().map(Value::String),
-            0x7B => self.object(),
-            0x5B => self.array(),
+            0x7B | 0x5B if self.depth >= MAX_DEPTH => {
+                self.fail(&format!("Lists and objects nested deeper than {MAX_DEPTH} levels"), self.pos)
+            }
+            0x7B | 0x5B => {
+                self.depth += 1;
+                let read = if c == 0x7B { self.object() } else { self.array() };
+                self.depth -= 1;
+                read
+            }
             0x74 => self.literal("true", Value::Bool(true)),
             0x66 => self.literal("false", Value::Bool(false)),
             0x6E => self.literal("null", Value::Null),
@@ -321,7 +334,7 @@ impl Parser<'_> {
 /// `JSON.parse(text)`
 pub fn json_parse(text: &str) -> Result<Value, JsonError> {
     let src: Vec<u16> = text.encode_utf16().collect();
-    let mut p = Parser { src: &src, pos: 0 };
+    let mut p = Parser { src: &src, pos: 0, depth: 0 };
     let v = p.value()?;
     p.skip_ws();
     if p.pos < src.len() {
@@ -483,6 +496,21 @@ mod tests {
         for (text, want) in CASES {
             assert_eq!(json_parse(text).unwrap_err().message, *want, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_text_nested_too_deep_is_an_error() {
+        let nested = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(json_parse(&nested(1000)).is_ok());
+        for n in [1001, 1_000_000] {
+            let said = json_parse(&nested(n)).unwrap_err().message;
+            assert_eq!(
+                said,
+                "Lists and objects nested deeper than 1000 levels in JSON at position 1000 (line 1 column 1001)"
+            );
+        }
+        // side by side is not deep
+        assert!(json_parse(&format!("[{}[]]", "[],".repeat(5000))).is_ok());
     }
 
     #[test]
