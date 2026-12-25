@@ -79,7 +79,7 @@ fn ways(g: &Graph, s: &str) -> Vec<String> {
 
 /// the states the flow stops in after a transition out of `state` (on `event` only, when it is given): its targets, and
 /// past a state with `always` the targets of that state, as far as they go
-fn stops_after(g: &Graph, state: &str, event: Option<&str>) -> Vec<String> {
+pub(crate) fn stops_after(g: &Graph, state: &str, event: Option<&str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: IndexSet<String> = IndexSet::new();
     let mut todo: VecDeque<String> = match event {
@@ -179,7 +179,7 @@ fn press_leads_to(g: &Graph, n: UiNode<'_>) -> Vec<String> {
 
 /// the nodes that open a dialog: each is shown in a state that does not show the dialog, and sends an event that leads
 /// from there to a state that shows it (SPEC.md §4, the node that opened a dialog)
-fn openers_of(g: &Graph, dialog: &str) -> Vec<String> {
+pub(crate) fn openers_of(g: &Graph, dialog: &str) -> Vec<String> {
     let d = g.ui().node(dialog);
     let shows_dialog = |s: &str| d.is_some_and(|d| shown_in(d, s));
     let mut out: Vec<String> = Vec::new();
@@ -741,7 +741,7 @@ struct Pending<'a> {
 /// `repeat.index`; SPEC.md §4), as it holds in every row. The rows are the app's: however many it draws, a press may
 /// come from any row, so the node is disabled in a situation only where its `disabledWhen` holds whatever the row's
 /// place (`surely`). Returns None for any other node or expression, which is read as it is.
-fn every_row(n: UiNode<'_>, disabled_when: Option<&str>) -> Option<String> {
+pub(crate) fn every_row(n: UiNode<'_>, disabled_when: Option<&str>) -> Option<String> {
     let src = disabled_when.filter(|_| n.repeat().is_some())?;
     let e = parse_expr(src).ok()?;
     identifiers(&e).iter().any(|name| is_row_place(name)).then(|| source(&surely(&e, &is_row_place, true)))
@@ -749,7 +749,7 @@ fn every_row(n: UiNode<'_>, disabled_when: Option<&str>) -> Option<String> {
 
 /// An expression a node gives under `key`: Some(None) when it gives none, None when it is no string (the schema's to
 /// report, and not read here)
-fn expression<'a>(n: UiNode<'a>, key: &str) -> Option<Option<&'a str>> {
+pub(crate) fn expression<'a>(n: UiNode<'a>, key: &str) -> Option<Option<&'a str>> {
     match n.get(key) {
         None => Some(None),
         Some(Value::String(s)) => Some(Some(s.as_str())),
@@ -769,7 +769,7 @@ fn holds<F: Fn(&str, &[u16]) -> crate::error::Result<bool>>(
 /// whether a node that its state shows and does not disable, by its `in`, `unless`, `disabledIn` and `readOnlyIn`, is
 /// shown enabled in a situation of that state: its `when` holds there and its `disabledWhen` does not; None when either
 /// throws there
-fn enabled_in<F: Fn(&str, &[u16]) -> crate::error::Result<bool>>(
+pub(crate) fn enabled_in<F: Fn(&str, &[u16]) -> crate::error::Result<bool>>(
     (when, disabled_when): &(Option<crate::error::Result<F>>, Option<crate::error::Result<F>>),
     state: &str,
     ctx: &[u16],

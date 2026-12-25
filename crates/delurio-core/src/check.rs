@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::actors::check_actors;
 use crate::anchors::check_anchors;
-use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain};
+use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain, writing_actions};
 use crate::domain::{DomainPart, MergedDomain, in_reading_order, merge_domain};
 use crate::domain_names::{EntityPlace, check_domain_names};
 use crate::error::{At, Error, ErrorPlace, Result};
@@ -37,6 +37,10 @@ use crate::story::steps_by_events;
 use crate::then::then_problems;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
 use crate::ui_check::{EVENT_UNHANDLED, check_events_walk, check_modal_focus_walk, check_ui};
+use crate::ui_rules::{
+    DESTRUCTIVE_NEEDS_CONFIRM, check_destructive, check_dialog_names, check_focus_return, check_label_in_name,
+    check_named_rules, check_never_shown,
+};
 use crate::walks::{Chain, walk_problems};
 use crate::wireframe::render_screens;
 use crate::yaml::{key_at, parsing_once, read_yaml};
@@ -159,6 +163,11 @@ const RULES: &[Rule] = &[
     rule("focus-not-shown", "A focus or a returnsFocus gives the focus to a node that is not shown there (SPEC.md §4)", E),
     rule("returns-focus-not-dialog", "A returnsFocus does not start at a dialog (SPEC.md §4)", E),
     rule("event-unhandled", "A node sends an event that a state showing it enabled does not handle (SPEC.md §4)", E),
+    rule("dialog-labelled", "A dialog has no name, or is named by a node that is no text it shows (SPEC.md §4)", E),
+    rule("focus-return", "A modal dialog closes into a state where nothing says what has the focus (SPEC.md §4)", E),
+    rule("destructive-needs-confirm", "The step of a destructive action runs with no confirmation pressed on the way (SPEC.md §4)", E),
+    rule("node-never-shown", "No situation the flow reaches shows a node that does not say why (neverShown), or one shows a node that says so (SPEC.md §4)", E),
+    rule("ui-rule", "A rule of ui.yaml does not hold what it says it holds (SPEC.md §4)", E),
     rule("yields-focus-unused", "A node is marked yieldsFocus where no focus rule gives it the focus (SPEC.md §4)", W),
     rule("during-step-unused", "A node is marked duringStep where no state that runs a step shows it enabled, or it sends NAVIGATE (SPEC.md §4)", W),
     rule("role-missing", "A field or an action gives no role, by which a screen reader finds it (SPEC.md §4)", W),
@@ -489,9 +498,12 @@ fn check_locales(g: &mut Graph, dir: &str) -> Vec<CheckResult> {
         g.locale = Some(locale.clone());
         render_screens(g, &mut collect, None);
         check_ui(g, &mut collect);
+        let labels = check_label_in_name(g, &locale);
         g.catalog = own;
         g.locale = None;
         out.extend(invalid.iter().map(|w| from_warning(dir, &id, w)));
+        let text = if labels.is_empty() { String::new() } else { read_text(&ui).unwrap_or_default() };
+        out.extend(labels.into_iter().map(|p| result(p.rule, &ui, key_at(&text, &p.path), p.message, &id, p.element)));
         for key in missing {
             out.push(result(
                 "catalog-key-missing",
@@ -867,11 +879,19 @@ fn check_flow_parts_walked(
     {
         warn("the declared main story cannot be walked: an event is not possible where it is sent");
     }
+    // the flow's domain, looked up once for the rules that read it
+    let domain: OnceCell<Option<Domain>> = OnceCell::new();
     render_screens(&g, &mut warn, kit.as_ref());
     if !g.ui().absent() {
         let ui = join2(dir, "ui.yaml");
         let text = read_text(&ui).unwrap_or_default();
-        for p in check_ui(&g, &mut warn) {
+        let mut problems = check_ui(&g, &mut warn);
+        problems.extend(check_dialog_names(&g));
+        problems.extend(check_focus_return(&g, &problems));
+        problems.extend(check_never_shown(&g, &model, &ex, &folded));
+        problems.extend(check_named_rules(&g));
+        problems.extend(check_label_in_name(&g, &g.catalog_locale()));
+        for p in problems {
             out.push(result(p.rule, &ui, key_at(&text, &p.path), p.message, &id, p.element));
         }
         // the focus a state gives to a node that a modal dialog makes absent wherever the flow is there (SPEC.md §4)
@@ -886,6 +906,18 @@ fn check_flow_parts_walked(
             let notes = u.reached.as_ref().map_or_else(Vec::new, |p| path_notes(&ui, at, &p.start, &p.events, reached));
             out.push(result_with(EVENT_UNHANDLED, &ui, at, u.message, &id, u.element, notes));
         }
+        // the step of a destructive action runs only once its question is answered (SPEC.md §4)
+        if g.ui().nodes().any(|(_, n)| n.intent() == Some("destructive")) {
+            let of_flow = domain.get_or_init(|| flow_domain(&g, Some(&mut *domains)));
+            let writing = of_flow.as_ref().map(writing_actions).unwrap_or_default();
+            let reads = |a: &str| of_flow.as_ref().is_some_and(|d| d.action(a).is_some()) && !writing.contains(a);
+            for u in check_destructive(&g, &model, &ex, &reads) {
+                let p = u.problem;
+                let at = key_at(&text, &p.path);
+                let notes = path_notes(&ui, at, &u.way.start, &u.way.events, &u.state);
+                out.push(result_with(p.rule, &ui, at, p.message, &id, p.element, notes));
+            }
+        }
     }
     out.extend(check_locales(&mut g, dir));
     for h in check_starts_walk(&g, &model, &ex)? {
@@ -893,8 +925,6 @@ fn check_flow_parts_walked(
             warn(&format!("{} starts {}: {p}", h.from, h.flow));
         }
     }
-    // the flow's domain, looked up once for the rules that read it
-    let domain: OnceCell<Option<Domain>> = OnceCell::new();
     let changes = check_changes(&g, || domain.get_or_init(|| flow_domain(&g, Some(&mut *domains))).clone());
     for p in changes.as_ref().map_or(&[][..], |c| c.problems.as_slice()) {
         warn(p);
@@ -1419,7 +1449,9 @@ fn sarif(results: &[CheckResult], exit_code: i32, said: &[String]) -> Value {
                 ])]),
             );
             o.insert("fingerprints", obj([("delurio/v1", fingerprint(r).into())]));
-            if !r.notes.is_empty() && (r.rule == "assertion-violated" || r.rule == EVENT_UNHANDLED) {
+            if !r.notes.is_empty()
+                && (r.rule == "assertion-violated" || r.rule == EVENT_UNHANDLED || r.rule == DESTRUCTIVE_NEEDS_CONFIRM)
+            {
                 let locations = r
                     .notes
                     .iter()

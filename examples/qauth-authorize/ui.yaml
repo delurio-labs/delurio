@@ -119,7 +119,10 @@ edges:
   - { triggers: [deny, deciding] }
   - { triggers: [switchAccount, login] }
 
-rules: # checked on this graph, with no code yet
-  - { id: no-default-allow, rule: "no page node has initialFocus pointing at an action with intent confirm" }
-  - { id: every-busy-control-disabled, rule: "every node that emits an event the flow ignores in a state lists that state in disabledIn" }
-  - { id: label-in-name, rule: "a node's visible text is contained in its accessible name (WCAG 2.5.3)" }
+rules: # what each one holds is checked on this graph, with no code yet; that a busy control is disabled is every graph's (event-unhandled)
+  - id: no-default-allow
+    rule: "no page node has initialFocus pointing at an action with intent confirm"
+    holds: no-default-confirm
+  - id: label-in-name
+    rule: "a node's visible text is contained in its accessible name (WCAG 2.5.3)"
+    holds: label-in-name
