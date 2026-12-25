@@ -5,7 +5,7 @@
 use std::cmp::Ordering;
 
 use gpui_kit::{SharedString, component::input::Rope};
-use lsp_types::Range;
+use lsp_types::{Range, SymbolKind};
 use serde::Deserialize;
 
 use crate::{history::Edit, language::Found, places, tongue};
@@ -49,18 +49,39 @@ pub(crate) fn of_found(path: &str, found: &[Found], now: std::time::SystemTime) 
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Symbol {
     name: String,
+    /// In the graphs' own words. A release before 0.29.0 has none, only LSP's number for it.
     #[serde(rename = "delurioKind")]
-    kind: String,
+    own_kind: Option<String>,
+    kind: SymbolKind,
     range: Range,
     selection_range: Range,
     #[serde(default)]
     children: Vec<Symbol>,
 }
 
+/// What a name is, by the number LSP has for it. It has one for some that the graphs tell apart.
+fn in_words(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::CLASS => "state",
+        SymbolKind::EVENT => "event",
+        SymbolKind::METHOD => "effect",
+        SymbolKind::FUNCTION => "guard or action",
+        SymbolKind::OBJECT => "node",
+        SymbolKind::STRING => "catalog key",
+        SymbolKind::STRUCT => "entity",
+        SymbolKind::CONSTANT => "invariant",
+        SymbolKind::FILE => "page",
+        SymbolKind::PACKAGE => "frame",
+        SymbolKind::VARIABLE => "variable",
+        _ => "name",
+    }
+}
+
 /// The rows of a file's outline, each name before those inside it.
 pub(crate) fn of_names(path: &SharedString, tongue: &SharedString, names: Vec<Symbol>) -> Vec<Row> {
     fn add(names: Vec<Symbol>, depth: usize, path: &SharedString, tongue: &SharedString, rows: &mut Vec<Row>) {
-        for Symbol { name, kind, range, selection_range, children } in names {
+        for Symbol { name, own_kind, kind, range, selection_range, children } in names {
+            let kind = own_kind.as_deref().unwrap_or_else(|| in_words(kind));
             let (first, last) = (range.start.line + 1, range.end.line + 1);
             rows.push(Row {
                 words: format!("{name}, {kind}, lines {first} to {last}").into(),

@@ -1,7 +1,7 @@
-//! What delurio says of the folder as it is edited: `delurio lsp`'s own server, on a thread of this process, so that a
-//! finding, a definition or a completion here is what any other editor is given. It finds in three tiers
-//! (F(desktop.local.edit) `editing`): as one types, on a pause for the unit, on a save for the folder; the last two
-//! are checks in a process of their own.
+//! What delurio says of a folder as it is edited: `delurio lsp`'s own server, on a thread of this process or in the
+//! pinned release's (`judges`), so that a finding, a definition or a completion here is what any other editor is given.
+//! It finds in three tiers (F(desktop.local.edit) `editing`): as one types, on a pause for the unit, on a save for the
+//! folder; the last two are checks in a process of their own.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -26,7 +26,7 @@ use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::places;
+use crate::{judges::Judge, places, release};
 
 /// The server reads YAML on its thread, a level of the stack for each level of the file.
 const STACK: usize = 256 * 1024 * 1024;
@@ -160,7 +160,7 @@ struct Open {
 
 /// The server, as a folder's window talks to it. Files are named by their path from the folder, `/` between its parts.
 pub(crate) struct Language {
-    /// The folder's path, as the server writes one.
+    /// The path of the window's folder, as the server writes one.
     root: String,
     server: Box<dyn Fn(Message)>,
     asked: i32,
@@ -174,31 +174,35 @@ pub(crate) struct Language {
 impl EventEmitter<News> for Language {}
 
 impl Language {
-    /// Starts the server on a folder. None when this app was not told how to run a check ([`check_with`]).
+    /// Whether this app was told how to run a check ([`check_with`]). Without it, no server starts.
+    pub(crate) fn can_start(cx: &App) -> bool {
+        cx.has_global::<Checks>()
+    }
+
+    /// Starts the server `judge` names on the folder `served`, which is `folder` or, by its path from that, one in it.
+    /// None when it cannot ([`Self::can_start`]).
     ///
     /// # Errors
     ///
-    /// The system's error when it gives no thread, or that the folder's path is one the checker cannot read: any on
-    /// Windows, for now.
-    pub(crate) fn start(folder: &Place, cx: &mut App) -> io::Result<Option<Entity<Self>>> {
+    /// The system's error when it gives no thread or does not start the release, or that the folder's path is one the
+    /// checker cannot read: any on Windows, for now.
+    pub(crate) fn start(folder: &Place, served: &str, judge: &Judge, cx: &mut App) -> io::Result<Option<Entity<Self>>> {
         let Some(Checks(program)) = cx.try_global::<Checks>() else { return Ok(None) };
         let program = program.clone();
         let root = folder.path().to_str().and_then(|path| path_of(&uri_of(path)));
         let root = root.ok_or_else(|| io::Error::other("delurio cannot read graphs at a path like this one yet"))?;
 
-        let (server, Connection { sender, receiver }) = Connection::memory();
-        // each ends once this end of the connection is gone, with the window
-        thread::Builder::new().name("language".to_owned()).stack_size(STACK).spawn(move || {
-            delurio_lsp::serve(&server, program);
-        })?;
         let (tell, mut news) = mpsc::unbounded();
-        thread::Builder::new().name("language-news".to_owned()).spawn(move || {
-            for message in receiver {
-                if tell.unbounded_send(message).is_err() {
-                    break;
-                }
+        // either ends once this end of the connection is gone, with the window or a pin that changed; one that ended
+        // before is told of by the end of its news
+        let send: Box<dyn Fn(Message)> = match judge {
+            Judge::App => Box::new(serve_here(program, tell)?),
+            Judge::Release { binary, .. } => {
+                let sender = release::serve(binary, tell)?;
+                Box::new(move |message| drop(sender.send(message)))
             }
-        })?;
+        };
+        let served = if served.is_empty() { root.clone() } else { format!("{root}/{served}") };
 
         Ok(Some(cx.new(|cx| {
             cx.spawn(async move |language, cx| {
@@ -210,13 +214,9 @@ impl Language {
                 let _ = language.update(cx, Self::stopped);
             })
             .detach();
-            let server = Box::new(move |message| {
-                // one that ended is told of by the end of its news
-                let _ = sender.send(message);
-            });
             let mut language = Self {
                 root,
-                server,
+                server: send,
                 asked: 0,
                 waiting: HashMap::new(),
                 open: HashMap::new(),
@@ -226,7 +226,7 @@ impl Language {
             drop(language.ask(
                 "initialize",
                 json!({
-                    "rootUri": uri_of(&language.root),
+                    "rootUri": uri_of(&served),
                     "capabilities": { "experimental": {
                         (delurio_lsp::AGES_CAPABILITY): true,
                         (delurio_lsp::KINDS_CAPABILITY): true,
@@ -374,7 +374,8 @@ impl Language {
         let Some(open) = self.open.get_mut(file) else {
             let document = json!({ "uri": uri, "languageId": "yaml", "version": 0, "text": text.to_string() });
             self.open.insert(file.to_owned(), Open { version: 0, text: text.clone() });
-            return self.tell("textDocument/didOpen", json!({ "textDocument": document }));
+            self.tell("textDocument/didOpen", json!({ "textDocument": document }));
+            return;
         };
         if open.text == *text {
             return;
@@ -404,6 +405,12 @@ impl Language {
         }
     }
 
+    /// Says that a file above the folder, by its whole path, may have changed on disk.
+    pub(crate) fn changed_above(&self, file: &str) {
+        let change = json!({ "uri": uri_of(file), "type": Change::Changed as u8 });
+        self.tell("workspace/didChangeWatchedFiles", json!({ "changes": [change] }));
+    }
+
     /// Says that these files, or folders with all that they hold, changed on disk. The text of an open one is the
     /// editor's.
     pub(crate) fn changed_on_disk(&self, changes: &[(String, Change)]) {
@@ -418,6 +425,22 @@ impl Language {
             self.tell("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
         }
     }
+}
+
+/// Starts this app's own server, on a thread. What it says goes to `tell`, which is closed when it ends.
+fn serve_here(program: Program, tell: mpsc::UnboundedSender<Message>) -> io::Result<impl Fn(Message) + use<>> {
+    let (server, Connection { sender, receiver }) = Connection::memory();
+    thread::Builder::new().name("language".to_owned()).stack_size(STACK).spawn(move || {
+        delurio_lsp::serve(&server, program);
+    })?;
+    thread::Builder::new().name("language-news".to_owned()).spawn(move || {
+        for message in receiver {
+            if tell.unbounded_send(message).is_err() {
+                break;
+            }
+        }
+    })?;
+    Ok(move |message| drop(sender.send(message)))
 }
 
 /// What became of a file on disk, as LSP numbers it.

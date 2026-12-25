@@ -49,7 +49,7 @@ struct Prepared {
 /// Asks for another name for the one at the caret, when it can have one.
 pub(crate) fn ask(view: &mut MainView, window: &Window, cx: &mut Context<'_, MainView>) {
     let Some((file, text, place)) = view.caret(cx) else { return };
-    let Some(language) = view.language().cloned() else { return view.say(NOT_CHECKED, cx) };
+    let Some(language) = view.judge_of(&file).cloned() else { return view.say(NOT_CHECKED, cx) };
     let asked = language.update(cx, |language, _| {
         language.see(&file, &text);
         language.ask_about_or_why(&file, "textDocument/prepareRename", json!({ "position": place }))
@@ -136,7 +136,7 @@ fn submit(question: &Entity<Question>, window: &mut Window, cx: &mut App) {
     }
     let (view, file, place, name) = (view.clone(), file.clone(), *place, name.clone());
     let new = input.read(cx).value().trim().to_owned();
-    let Some(language) = view.read(cx).language().cloned() else {
+    let Some(language) = view.read(cx).judge_of(&file).cloned() else {
         return refuse(question, NOT_CHECKED.into(), window, cx);
     };
     question.update(cx, |question, _| (question.busy, question.refused) = (true, None));

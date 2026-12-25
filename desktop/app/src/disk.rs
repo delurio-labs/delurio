@@ -33,6 +33,7 @@ pub(crate) fn watch(view: &Entity<MainView>, cx: &mut App) {
                 let looked = view.update(cx, |view, cx| {
                     view.look_at_disk(cx);
                     view.tell_of_disk(&changes, cx);
+                    view.read_pins_after(&paths, cx);
                     view.look_at_branch_after(&paths, cx);
                 });
                 if looked.is_err() {
