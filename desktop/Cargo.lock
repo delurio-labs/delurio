@@ -1463,6 +1463,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "delurio-desktop-licences"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "delurio-desktop-source"
 version = "0.1.0"
 dependencies = [

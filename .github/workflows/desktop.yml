@@ -141,3 +141,9 @@ jobs:
         run: cargo test --workspace --locked
       - name: The app, with the features a published build has
         run: cargo build --locked --package delurio-desktop
+      # beside the app built above: only the licences' page is built here
+      - name: Installed for one user, run once, and removed
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install --yes --no-install-recommends desktop-file-utils
+          ci/install-local.sh target/debug/delurio-desktop

@@ -2,7 +2,7 @@
 # never holds it, so a change to the CLI builds none of GPUI; it reaches the CLI's crates by path.
 [workspace]
 resolver = "3"
-members = ["app", "source"]
+members = ["app", "licences", "source"]
 exclude = ["vendor"]
 
 [workspace.package]
