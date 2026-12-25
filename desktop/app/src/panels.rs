@@ -126,6 +126,8 @@ pub(crate) struct SidePanel {
     empty: SharedString,
     /// What is said over the rows.
     note: Option<SharedString>,
+    /// What changed about what gives the rows, until the next edit. A screen reader says it as it comes.
+    news: Option<SharedString>,
     scroll: ListState,
     /// The rows as the accessibility tree has them, while a screen reader or an agent reads that.
     listed: Rc<RefCell<Listed>>,
@@ -150,6 +152,7 @@ impl SidePanel {
             current: 0,
             empty: side.empty().into(),
             note: None,
+            news: None,
             // a little more than what is on screen, so that the next row's height is known
             scroll: ListState::new(0, ListAlignment::Top, px(200.)),
             listed: Rc::default(),
@@ -198,6 +201,13 @@ impl SidePanel {
     pub(crate) fn set_note(&mut self, note: Option<SharedString>, cx: &mut Context<'_, Self>) {
         if self.note != note {
             self.note = note;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_news(&mut self, news: Option<SharedString>, cx: &mut Context<'_, Self>) {
+        if self.news != news {
+            self.news = news;
             cx.notify();
         }
     }
@@ -325,6 +335,10 @@ impl Render for SidePanel {
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(name),
             )
+            .children(self.news.clone().map(|news| {
+                let words = LiveRegion::new("news", news).flex_none().px_3().pb_2().text_sm();
+                words.text_color(cx.theme().muted_foreground)
+            }))
             .children(self.note.clone().map(|note| {
                 let drawn = div().id("note").role(Role::Label).aria_label(note.clone()).test_support();
                 drawn.flex_none().px_3().pb_2().text_sm().text_color(cx.theme().muted_foreground).child(note)

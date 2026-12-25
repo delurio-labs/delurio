@@ -9,6 +9,7 @@ use std::{
     time::SystemTime,
 };
 
+use delurio_core::check::VERSION;
 use delurio_desktop_source::{Edits, File, Place, ReadOnly, Watch};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle, Focusable as _,
@@ -39,9 +40,10 @@ use crate::{
     history::{Edit, History, Step},
     journal,
     judges::{self, Judges},
-    language::{Change, Found, Language, News},
+    language::{Change, Language, News},
     menu_bar::MenuBar,
     panels::{self, Chosen, Did, FilePanel, Side, SidePanel},
+    pinned::{self, Standing},
     places, rename, rows, saving, theme, tongue,
 };
 
@@ -109,6 +111,8 @@ pub struct MainView {
     /// What the server said that is still shown.
     said_by: Option<EntityId>,
     pub(crate) judges: Judges,
+    /// The bar that says why the pinned version does not judge, and its first button.
+    unavailable: (FocusHandle, FocusHandle),
     /// Says when the folder changes on disk, once [`disk::watch`] asked it to.
     watch: Option<Watch>,
     /// The folders outside this one that a link leads to, which are watched apart.
@@ -176,6 +180,7 @@ impl MainView {
             said: None,
             said_by: None,
             judges: Judges::default(),
+            unavailable: (cx.focus_handle(), cx.focus_handle()),
             window: window.window_handle(),
             watch: None,
             watched: BTreeSet::new(),
@@ -267,6 +272,7 @@ impl MainView {
                 if let Some((before, after, is_composing)) = file.update(cx, |file, cx| file.take_edit(cx)) {
                     view.not_saved = None;
                     view.said = None;
+                    view.say_of_pin(None, cx);
                     let edit = Edit::between(file.read(cx).path().clone(), before, after);
                     view.move_references(&edit, cx);
                     view.history.typed(edit, is_composing);
@@ -402,9 +408,11 @@ impl MainView {
                 self.said_by = Some(language.entity_id());
             }
             News::Stopped => {
-                let Some(stopped) = self.judges.stopped(language) else { return };
+                let stopped = self.judges.stopped(language);
                 self.judged_anew(cx);
-                self.say(stopped, cx);
+                if let Some(stopped) = stopped {
+                    self.say(stopped, cx);
+                }
             }
         }
     }
@@ -421,6 +429,8 @@ impl MainView {
         let Some(at) = self.files.iter().position(|open| open == file) else { return false };
         self.front = at;
         self.docks.update(cx, |docks, cx| docks.select_panel(file.entity_id().into(), window, cx));
+        // what is said of the findings is said of this file's pin
+        self.list_found(cx);
         self.read_outline(cx);
         cx.notify();
         true
@@ -468,6 +478,7 @@ impl MainView {
         if had_keyboard {
             self.go_to_file(window, cx);
         }
+        self.list_found(cx);
         self.mark_edited(window, cx);
     }
 
@@ -606,6 +617,32 @@ impl MainView {
         cx.notify();
     }
 
+    /// Says in the problems from which pin to which, until the next edit.
+    pub(crate) fn say_of_pin(&self, change: Option<SharedString>, cx: &mut Context<'_, Self>) {
+        self.side(Side::Problems).update(cx, |panel, cx| panel.set_news(change, cx));
+    }
+
+    /// The folder whose pin the file in front is held to, and what that comes to.
+    fn standing(&self, cx: &App) -> (&str, Standing) {
+        self.judges.standing(self.front_file().map(|file| file.read(cx).path().as_ref()))
+    }
+
+    /// Moves the keyboard to the file in front when it is in the bar about the pin, and that goes.
+    pub(crate) fn keep_keyboard(&self, cx: &mut Context<'_, Self>) {
+        let (window, view, frame) = (self.window, cx.weak_entity(), self.unavailable.0.clone());
+        cx.defer(move |cx| {
+            // a window closed meanwhile has no keyboard
+            let _ = window.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    let is_there = matches!(view.standing(cx).1, Standing::Unavailable(..));
+                    if !is_there && frame.contains_focused(window, cx) {
+                        view.go_to_file(window, cx);
+                    }
+                })
+            });
+        });
+    }
+
     /// Answers the question about a file that changed on disk while it had edits: the file there, or the edits.
     pub(crate) fn answer(
         &mut self,
@@ -629,6 +666,7 @@ impl MainView {
     fn save(&mut self, cx: &mut Context<'_, Self>) {
         self.not_saved = None;
         self.said = None;
+        self.say_of_pin(None, cx);
         let files = self.files.iter().filter(|file| file.read(cx).is_edited(cx));
         let files: Vec<_> = files.map(|file| (cx.entity(), file.clone())).collect();
         // once this view is free again: the save reads it
@@ -674,7 +712,8 @@ impl MainView {
 
     /// Lists what was found in the folder.
     fn list_found(&self, cx: &mut Context<'_, Self>) {
-        if self.judges.all().next().is_none() {
+        let standing = self.standing(cx).1;
+        if self.judges.all().next().is_none() && standing.awaited().is_none() {
             return self.side(Side::Problems).update(cx, |panel, cx| {
                 panel.list(Vec::new(), panels::NOT_CHECKED, cx);
                 panel.set_note(None, cx);
@@ -682,15 +721,19 @@ impl MainView {
         }
         let (now, found) = (SystemTime::now(), self.judges.found(cx));
         let rows = found.iter().flat_map(|(file, found)| rows::of_found(file, found, now)).collect();
-        let note = found.iter().flat_map(|(_, found)| *found).find_map(Found::unpinned).map(|own| {
+        let note = (standing == Standing::Unpinned).then(|| {
             format!(
-                "This repository pins no version of delurio, so these findings are this app's {own}. Pin a version, so \
-                 every editor, the CLI and the panel check with the same one."
+                "This repository pins no version of delurio, so these findings are this app's {VERSION}. Pin a version, \
+                 so every editor, the CLI and the panel check with the same one."
             )
             .into()
         });
+        let empty = match standing.awaited() {
+            Some(version) => format!("No findings: {version} isn't running."),
+            None => "No findings. The whole folder is checked each time a file is saved.".to_owned(),
+        };
         self.side(Side::Problems).update(cx, |panel, cx| {
-            panel.list(rows, "No findings. The whole folder is checked each time a file is saved.", cx);
+            panel.list(rows, empty, cx);
             panel.set_note(note, cx);
         });
     }
@@ -931,6 +974,7 @@ impl MainView {
     ) {
         self.not_saved = None;
         self.said = None;
+        self.say_of_pin(None, cx);
         let is_undo = matches!(way, Way::Previous);
         if let Err(why) = self.make(edits, read, window, cx) {
             let what = if is_undo { "undone" } else { "redone" };
@@ -1001,7 +1045,7 @@ impl MainView {
     }
 
     /// Moves the keyboard to the file in front, or else to the first panel on screen.
-    fn go_to_file(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    pub(crate) fn go_to_file(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let place = match self.front_file() {
             Some(file) => file.read(cx).content(cx),
             None => self.parts(cx).into_iter().next().map_or_else(|| self.keyboard.clone(), |part| part.content),
@@ -1017,8 +1061,8 @@ impl MainView {
         }
     }
 
-    /// The parts of the window on screen that take the keyboard: what is asked about files that changed on disk, the
-    /// files, the file in front, the other panels.
+    /// The parts of the window on screen that take the keyboard: what is asked about files that changed on disk, what
+    /// can be done when the pinned version does not judge, the files, the file in front, the other panels.
     fn parts(&self, cx: &App) -> Vec<Part> {
         let mut parts: Vec<_> = self
             .sides
@@ -1039,6 +1083,13 @@ impl MainView {
                 Part { frame, content }
             }),
         );
+        if matches!(self.standing(cx).1, Standing::Unavailable(..)) {
+            let (frame, content) = self.unavailable.clone();
+            parts.insert(
+                self.files.iter().filter(|file| file.read(cx).is_in_question()).count(),
+                Part { frame, content },
+            );
+        }
         parts
     }
 
@@ -1074,6 +1125,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let (folder, standing) = self.standing(cx);
         let main = div()
             .id("main")
             .role(Role::Main)
@@ -1135,8 +1187,10 @@ impl Render for MainView {
             .children(
                 self.files.iter().filter(|file| file.read(cx).is_in_question()).map(|file| disk::question(file, cx)),
             )
+            .children(pinned::unavailable(&standing, folder, &self.unavailable, cx))
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
-            .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()));
+            .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
+            .children(pinned::status(&standing, cx));
         tongue::within(tongue::OWN, main)
     }
 }

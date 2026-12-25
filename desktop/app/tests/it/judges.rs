@@ -1,13 +1,25 @@
 //! Each file is judged by the version its nearest pin names, or not at all: F(desktop.local.edit)
-//! `judged-by-the-pin-or-not-at-all` and `pin-changes-are-followed`. A script stands for the releases.
+//! `judged-by-the-pin-or-not-at-all` and `pin-changes-are-followed`. The window says what each pin comes to, and what
+//! can be done where that is nothing. A script stands for the releases, and a table for the server they come from.
 
 #![cfg(unix)]
 
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use delurio_core::{check::VERSION, release};
-use delurio_desktop::{folders, judges, language};
-use gpui_kit::TestAppContext;
+use delurio_desktop::{
+    folders,
+    judges::{self, NotFetched},
+    language,
+};
+use gpui_kit::{TestAppContext, accesskit::Action};
 
 use crate::support::{Desk, checker, main_key};
 
@@ -18,11 +30,7 @@ impl Cache {
     fn of(versions: &[&str], cx: &mut TestAppContext) -> Self {
         let cache = Self(tempfile::tempdir().expect("a folder"));
         for version in versions {
-            let folder = cache.folder(version);
-            fs::create_dir_all(&folder).expect("a folder in it");
-            let binary = release::binary_in(&folder);
-            fs::write(&binary, include_str!("release.sh")).expect("a file in it");
-            fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("it is ours");
+            keep(&cache.folder(version));
         }
         let root = cache.0.path().to_str().expect("a path in Unicode").to_owned();
         cx.executor().allow_parking();
@@ -65,6 +73,87 @@ impl Cache {
     }
 }
 
+/// Puts a release in its folder of a cache.
+fn keep(folder: &str) {
+    fs::create_dir_all(folder).expect("a folder in it");
+    let binary = release::binary_in(folder);
+    fs::write(&binary, include_str!("release.sh")).expect("a file in it");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("it is ours");
+}
+
+/// What gives the releases: each version it was told of comes, or does not and why. Any other was never released.
+#[derive(Clone, Default)]
+struct Releases {
+    has: Arc<Mutex<BTreeMap<String, Result<(), NotFetched>>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Releases {
+    /// Has the app fetch from here into the cache.
+    fn serve(cache: &Cache, cx: &mut TestAppContext) -> Self {
+        let releases = Self::default();
+        let (this, root) = (releases.clone(), cache.0.path().to_str().expect("a path in Unicode").to_owned());
+        let fetch = move |version: &str| {
+            this.asked.lock().expect("no test failed in it").push(version.to_owned());
+            let has = this.has.lock().expect("no test failed in it").get(version).copied();
+            has.unwrap_or(Err(NotFetched::Unreleased))?;
+            keep(&release::release_dir(&root, version));
+            Ok(())
+        };
+        cx.update(|cx| judges::fetch_with(fetch, cx));
+        releases
+    }
+
+    fn give(&self, version: &str, what: Result<(), NotFetched>) {
+        self.has.lock().expect("no test failed in it").insert(version.to_owned(), what);
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().expect("no test failed in it").clone()
+    }
+}
+
+/// Lets time pass, for what waits before it fetches.
+fn wait(desk: &mut Desk, seconds: u64) {
+    desk.draw();
+    desk.cx.executor().advance_clock(Duration::from_secs(seconds));
+    desk.draw();
+}
+
+/// What the status bar says of the pin, and what the bar over the files does.
+fn said(desk: &mut Desk) -> (Option<String>, Option<String>) {
+    let tree = desk.tree();
+    let of = |role: &str, words: &[&str]| {
+        let mut names = tree.lines().filter_map(|line| line.trim_start().strip_prefix(role)?.strip_prefix(" \""));
+        names.find(|name| words.iter().any(|word| name.contains(word))).and_then(|name| name.split('"').next())
+    };
+    let status = of("Status", &["Checked with", "checked with", "Downloading", "language server"]);
+    (status.map(str::to_owned), of("Alert", &["No findings until"]).map(str::to_owned))
+}
+
+fn status(words: &str) -> (Option<String>, Option<String>) {
+    (Some(words.to_owned()), None)
+}
+
+fn alert(words: &str) -> (Option<String>, Option<String>) {
+    (None, Some(words.to_owned()))
+}
+
+/// The buttons of the bar that says why nothing is found.
+fn offered(desk: &mut Desk) -> Vec<String> {
+    let tree = desk.tree();
+    let mut lines = tree.lines().skip_while(|line| !line.trim_start().starts_with("Alert "));
+    let depth = |line: &str| line.len() - line.trim_start().len();
+    let Some(bar) = lines.next() else { return Vec::new() };
+    let under = lines.take_while(|line| depth(line) > depth(bar));
+    let buttons = under.filter_map(|line| line.trim_start().strip_prefix("Button \""));
+    buttons.map(|line| line.split('"').next().unwrap_or_default().to_owned()).collect()
+}
+
+fn check_as_own() -> String {
+    format!("Check with this app's {VERSION} for now")
+}
+
 fn pin(version: &str) -> String {
     format!("delurio: {version}\ngraphs: [.]\n")
 }
@@ -88,6 +177,7 @@ async fn a_folder_pinned_to_a_release_that_is_kept_is_judged_by_it(cx: &mut Test
     desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
     assert_eq!(desk.rows("Problems"), ["T0: judged by 0.28.0 in shop (who, flow.yaml 1:1)"]);
     assert!(!desk.tree().contains("isn't checked"), "nothing went wrong: {}", desk.tree());
+    assert_eq!(said(&mut desk), status("Checked with 0.28.0, the version this repository pins"));
     assert_eq!(cache.ran("0.28.0").len(), 1);
     if cfg!(target_os = "linux") {
         let held = fs::read_to_string(Path::new(&cache.folder("0.28.0")).join("held")).expect("it said so");
@@ -121,13 +211,16 @@ async fn folders_that_pin_different_versions_are_each_judged_by_their_own(cx: &m
     let mut desk = cache.open(&files, cx).await;
     desk.open_path("flow.yaml").await;
     desk.marks_when(by_this_app);
+    assert_eq!(said(&mut desk), (None, None), "of its own version it says nothing");
     // none runs before a file it judges is open
     assert_eq!((cache.ran("0.28.0").len(), cache.ran("0.28.1").len()), (0, 0));
     desk.open_path("eski/flow.yaml").await;
     desk.marks_when(|marks| marks == judged_by("0.28.0", "eski"));
     desk.open_path("yeni/pay/flow.yaml").await;
     desk.marks_when(|marks| marks == judged_by("0.28.1", "yeni"));
+    assert_eq!(said(&mut desk), status("Checked with 0.28.1, the version this repository pins"));
     desk.open_path("eski/delurio.yaml").await;
+    assert_eq!(said(&mut desk), status("Checked with 0.28.0, the version this repository pins"));
     desk.when(Desk::marked, |marks| !marks.is_empty());
     assert_eq!((cache.ran("0.28.0").len(), cache.ran("0.28.1").len()), (1, 1));
 
@@ -148,20 +241,32 @@ async fn a_pin_that_changes_on_disk_changes_the_judge_and_no_edit(cx: &mut TestA
     desk.press("end x");
     let edited = desk.text();
     assert_ne!(edited, FLOW);
+    let change = |desk: &mut Desk, words: &str| {
+        let problems = desk.tree_of("Region \"Problems\"");
+        assert!(problems.contains(&format!("Status \"{words}\"")), "{words}: {problems}");
+    };
 
     let file = desk.path("delurio.yaml");
     fs::write(&file, pin("0.28.1")).expect("the file can be written");
     desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
     desk.when(|_| cache.running("0.28.0"), Vec::is_empty);
     assert_eq!(desk.text(), edited);
+    change(&mut desk, "Pin 0.28.0 → 0.28.1");
 
     // to this app's own, and to none
     fs::write(&file, pin(VERSION)).expect("the file can be written");
     desk.marks_when(by_this_app);
     desk.when(|_| cache.running("0.28.1"), Vec::is_empty);
+    change(&mut desk, &format!("Pin 0.28.1 → {VERSION}"));
     fs::remove_file(&file).expect("the file is there");
     desk.marks_when(|marks| by_this_app(marks) && marks.iter().all(|(_, words)| words.contains("no pin")));
     assert_eq!(desk.text(), edited);
+    change(&mut desk, &format!("Pin {VERSION} → none"));
+    assert_eq!(said(&mut desk), status(&format!("No pin: checked with this app's {VERSION}")));
+
+    // until the next edit
+    desk.press("x");
+    assert!(!desk.tree().contains("Status \"Pin "), "{}", desk.tree());
 }
 
 #[gpui_kit::test]
@@ -204,15 +309,28 @@ async fn a_server_that_dies_leaves_the_window_and_its_text(cx: &mut TestAppConte
     desk.open_path("flow.yaml").await;
     desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
     desk.press("!");
-    desk.when(Desk::tree, |tree| tree.contains("This folder isn't checked: 0.28.0, which it pins, stopped."));
+    let stopped = alert("0.28.0, which this repository pins, stopped. No findings until it runs again.");
+    desk.when(said, |said| *said == stopped);
+    assert_eq!(offered(&mut desk), ["Try again", &check_as_own()]);
     assert_eq!((desk.marks(), desk.rows("Problems")), (vec![], vec![]));
     assert!(desk.text().starts_with('!'));
     // it is not started again and again on the text that ended it
     desk.press("x");
     assert_eq!(cache.ran("0.28.0").len(), 1);
 
-    // another pin starts anew
+    // it is started again when it is asked for, and the keyboard goes back to the text
     desk.press("backspace backspace");
+    desk.press("shift-f6 shift-f6");
+    assert_eq!(desk.keyboard(), "Button \"Try again\"");
+    desk.press("enter");
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
+    assert_eq!(desk.keyboard(), "MultilineTextInput \"flow.yaml\"");
+    assert_eq!(cache.ran("0.28.0").len(), 2);
+
+    // another pin starts anew
+    desk.press("!");
+    desk.when(said, |said| *said == stopped);
+    desk.press("backspace");
     let file = desk.path("delurio.yaml");
     fs::write(file, pin("0.28.1")).expect("the file can be written");
     desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
@@ -227,12 +345,218 @@ async fn a_release_that_comes_into_the_cache_judges_from_then_on(cx: &mut TestAp
     let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
     desk.open_path("flow.yaml").await;
     // this app's server does not judge it in its place
-    desk.when(Desk::tree, |tree| tree.contains("this folder pins 0.28.0"));
+    let absent = alert(
+        "0.28.0, which this repository pins, isn't here, and this app can't download it. No findings until it runs.",
+    );
+    desk.when(said, |said| *said == absent);
+    assert_eq!(offered(&mut desk), [check_as_own()]);
     assert_eq!(desk.marks(), []);
     fs::rename(&away, &binary).expect("it is there");
     desk.come_back();
     desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
-    assert!(!desk.tree().contains("this folder pins"), "that holds no more");
+    assert_eq!(said(&mut desk), status("Checked with 0.28.0, the version this repository pins"));
+}
+
+#[gpui_kit::test]
+async fn a_pinned_release_is_fetched_while_the_text_is_edited(cx: &mut TestAppContext) {
+    let cache = Cache::of(&["0.28.0"], cx);
+    let releases = Releases::serve(&cache, cx);
+    releases.give("0.28.1", Ok(()));
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.1")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    let fetching = status("Downloading 0.28.1, the version this repository pins. No findings until it runs.");
+    desk.when(said, |said| *said == fetching);
+    desk.press("end x");
+    assert_eq!(desk.text(), FLOW.replacen("/0\n", "/0x\n", 1));
+    assert_eq!((desk.marks(), desk.rows("Problems")), (vec![], vec![]));
+    let problems = desk.tree_of("ListBox \"Problems\"");
+    assert!(problems.contains("No findings: 0.28.1 isn't running."), "{problems}");
+    // no other version stands in for it, not even one that is here
+    assert_eq!((cache.ran("0.28.0").len(), releases.asked().len()), (0, 0));
+
+    wait(&mut desk, 1);
+    desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
+    assert_eq!(said(&mut desk), status("Checked with 0.28.1, the version this repository pins"));
+    assert_eq!(releases.asked(), ["0.28.1"]);
+    // no pin changed
+    assert!(!desk.tree().contains("Status \"Pin "), "{}", desk.tree());
+}
+
+#[gpui_kit::test]
+async fn a_release_that_cannot_be_had_says_why_and_what_can_be_done(cx: &mut TestAppContext) {
+    let cache = Cache::of(&["0.28.0"], cx);
+    let releases = Releases::serve(&cache, cx);
+    let why = [
+        ("0.28.1", Some(NotFetched::Failed), "couldn't be downloaded.", true),
+        ("0.28.2", Some(NotFetched::NotVerified), "didn't match its release, so it wasn't run.", true),
+        ("0.28.3", Some(NotFetched::Offline), "can't be downloaded while you're offline.", true),
+        ("0.28.4", Some(NotFetched::Off), "downloading other versions is turned off in Settings.", false),
+        ("0.28.5", None, "was never released.", false),
+        ("0.10.0", None, "it is older than 0.11.0.", false),
+    ];
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
+    let file = desk.path("delurio.yaml");
+    for (version, reason, words, may_pass) in why {
+        if let Some(reason) = reason {
+            releases.give(version, Err(reason));
+        }
+        fs::write(&file, pin(version)).expect("the file can be written");
+        desk.when(Desk::tree, |tree| tree.contains(&format!("→ {version}")));
+        wait(&mut desk, 1);
+        let (in_status, in_bar) = said(&mut desk);
+        let in_bar = in_bar.unwrap_or_else(|| panic!("{version} is in no bar: {in_status:?}"));
+        assert!(in_bar.contains(version) && in_bar.contains(words), "{in_bar}");
+        assert_eq!(in_status, None);
+        let mut buttons = vec![check_as_own()];
+        if may_pass {
+            buttons.insert(0, "Try again".to_owned());
+        }
+        assert_eq!(offered(&mut desk), buttons, "{version}");
+        assert_eq!((desk.marks(), desk.rows("Problems")), (vec![], vec![]), "{version}");
+        assert_eq!(desk.keyboard(), "MultilineTextInput \"flow.yaml\"", "the bar takes no focus");
+    }
+    // one too old has nothing to fetch
+    assert!(!releases.asked().contains(&"0.10.0".to_owned()));
+
+    // tried again, it comes
+    fs::write(&file, pin("0.28.1")).expect("the file can be written");
+    desk.when(Desk::tree, |tree| tree.contains("→ 0.28.1"));
+    wait(&mut desk, 1);
+    releases.give("0.28.1", Ok(()));
+    let button = desk.node("Button", "Try again");
+    desk.ask(Action::Click, button);
+    assert!(said(&mut desk).0.is_some_and(|said| said.starts_with("Downloading 0.28.1")));
+    wait(&mut desk, 1);
+    desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
+}
+
+#[gpui_kit::test]
+async fn a_release_is_fetched_by_itself_once_the_computer_is_online(cx: &mut TestAppContext) {
+    let cache = Cache::of(&[], cx);
+    let releases = Releases::serve(&cache, cx);
+    releases.give("0.28.0", Err(NotFetched::Offline));
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    desk.when(said, |said| said.0.is_some());
+    wait(&mut desk, 1);
+    let offline = said(&mut desk);
+    assert!(offline.1.is_some(), "{offline:?}");
+    // the keyboard is in the bar as that goes
+    desk.press("shift-f6 shift-f6");
+    assert_eq!(desk.keyboard(), "Button \"Try again\"");
+    wait(&mut desk, 30);
+    assert_eq!((said(&mut desk), releases.asked().len()), (offline, 2));
+    releases.give("0.28.0", Ok(()));
+    wait(&mut desk, 30);
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
+    assert_eq!(desk.keyboard(), "MultilineTextInput \"flow.yaml\"");
+    wait(&mut desk, 60);
+    assert_eq!(releases.asked().len(), 3);
+}
+
+#[gpui_kit::test]
+async fn a_pin_being_typed_fetches_only_what_it_comes_to(cx: &mut TestAppContext) {
+    let cache = Cache::of(&["0.28.1"], cx);
+    let releases = Releases::serve(&cache, cx);
+    releases.give("0.28.12", Ok(()));
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.1")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
+    desk.open_path("delurio.yaml").await;
+    // 0.28., then 0.28.3, 0.28., 0.28.1 and 0.28.12
+    desk.press("end backspace 3");
+    desk.when(said, |said| said.0.as_ref().is_some_and(|said| said.starts_with("Downloading 0.28.3")));
+    desk.press("backspace 1 2");
+    desk.when(said, |said| said.0.as_ref().is_some_and(|said| said.starts_with("Downloading 0.28.12")));
+    wait(&mut desk, 1);
+    desk.when(said, |said| *said == status("Checked with 0.28.12, the version this repository pins"));
+    assert_eq!(releases.asked(), ["0.28.12"]);
+}
+
+#[gpui_kit::test]
+async fn a_release_from_before_the_language_server_checks_on_save(cx: &mut TestAppContext) {
+    let cache = Cache::of(&["0.27.0", "0.28.0"], cx);
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.27.0")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    let before = "0.27.0, which this repository pins, came before delurio's language server: it checks the folder when \
+                  you save, and nothing as you type.";
+    desk.when(said, |said| *said == status(before));
+    desk.press("end x");
+    assert_eq!((desk.marks(), cache.ran("0.27.0")), (vec![], vec![]));
+    let problems = desk.tree_of("ListBox \"Problems\"");
+    assert!(problems.contains("The whole folder is checked each time a file is saved."), "{problems}");
+
+    desk.press(&main_key("s"));
+    let words = "T2: judged by 0.27.0: schema: delurio-graph/0x (who)";
+    desk.marks_when(|marks| marks.len() == 1 && marks[0].1 == words);
+    assert_eq!(cache.ran("0.27.0").len(), 1);
+    let rows = desk.rows("Problems");
+    assert_eq!(rows, ["T2: judged by 0.27.0: schema: delurio-graph/0x (who, flow.yaml 1:1)"]);
+    // what is typed since is older than the check
+    desk.press("y");
+    desk.marks_when(|marks| marks.len() == 1 && marks[0].1.starts_with("T2, under a minute old: "));
+
+    let file = desk.path("delurio.yaml");
+    fs::write(file, pin("0.28.0")).expect("the file can be written");
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
+}
+
+#[gpui_kit::test]
+async fn this_app_s_own_stands_for_the_pinned_one_when_asked_and_every_finding_says_so(cx: &mut TestAppContext) {
+    let cache = Cache::of(&["0.28.0"], cx);
+    Releases::serve(&cache, cx);
+    let files = [
+        ("delurio.yaml", &*pin("0.28.7")),
+        ("flow.yaml", FLOW),
+        ("eski/delurio.yaml", &pin("0.28.6")),
+        ("eski/flow.yaml", FLOW),
+    ];
+    let mut desk = cache.open(&files, cx).await;
+    desk.open_path("flow.yaml").await;
+    desk.when(said, |said| said.0.is_some());
+    wait(&mut desk, 1);
+    let button = desk.node("Button", &check_as_own());
+    desk.ask(Action::Click, button);
+    let own = |marks: &[(String, String)]| {
+        let from = format!(", from {VERSION}, not the pinned 0.28.7: ");
+        by_this_app(marks) && marks.iter().all(|(_, words)| words.contains(&from))
+    };
+    desk.marks_when(own);
+    let words = format!("Checked with this app's {VERSION} for this session, not the pinned 0.28.7");
+    assert_eq!(said(&mut desk), status(&words));
+    assert_eq!(desk.keyboard(), "MultilineTextInput \"flow.yaml\"");
+
+    // for that folder alone, and that pin
+    desk.open_path("eski/flow.yaml").await;
+    wait(&mut desk, 1);
+    assert!(said(&mut desk).1.is_some_and(|said| said.starts_with("0.28.6, which this repository pins, was never")));
+    assert_eq!(desk.marks(), []);
+    let file = desk.path("delurio.yaml");
+    fs::write(&file, pin("0.28.0")).expect("the file can be written");
+    desk.when(|desk| desk.rows("Problems"), |rows| rows == &["T0: judged by 0.28.0 in shop (who, flow.yaml 1:1)"]);
+}
+
+#[gpui_kit::test]
+#[ignore = "needs the release 0.27.0 kept; run: DELURIO_CACHE=<cache> cargo test -p delurio-desktop --test it \
+            a_real_release_with_no_server -- --ignored"]
+async fn a_real_release_with_no_server_judges_on_save(cx: &mut TestAppContext) {
+    let kept = release::cache_root().expect("DELURIO_CACHE names one");
+    for version in ["0.11.0", "0.26.1", "0.27.0"].into_iter().filter(|version| release::kept(&kept, version).is_some())
+    {
+        let cache = Cache::of(&[], cx);
+        cx.update(|cx| judges::releases_in(kept.clone(), cx));
+        let flow = "schema: delurio-graph/0\nkind: flow\nid: a.b\ntitle: ğ 日本語\ninitial: a\nstates:\n  a: { title: A, on: \
+                    { GO: { target: c } } }\n  b: { title: B, on: { GO: { target: c } } }\n  c: { type: final, title: C }\n";
+        let mut desk = cache.open(&[("delurio.yaml", &pin(version)), ("a.b/flow.yaml", flow)], cx).await;
+        desk.open_path("a.b/flow.yaml").await;
+        desk.press("end enter");
+        desk.press(&main_key("s"));
+        let marks = desk.marks_when(|marks| marks.iter().any(|(_, words)| words.contains("(state-unreachable)")));
+        assert!(marks.iter().all(|(_, words)| words.starts_with("T2: ")), "{version}: {marks:#?}");
+        println!("{version}: {marks:#?}");
+    }
 }
 
 #[gpui_kit::test]

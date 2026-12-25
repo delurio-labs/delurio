@@ -1,24 +1,29 @@
 //! What judges each file of a folder: the version its nearest pin names, or nothing (F(desktop.local.edit) `judge`). Each
 //! folder with a pin of its own has a server of its own, since a server reads one pin: this app's where that names this
-//! app's version, or none, and else the pinned release's own, when the cache has it. This app's server judges nothing
-//! that is pinned to another version, and says so.
+//! app's version, or none, and else the pinned release's own, fetched when the cache has it not. A release from before
+//! `delurio lsp` checks on save. This app's server judges nothing that is pinned to another version, unless the person
+//! asks for it for this session.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
+use delurio_check::child::Release;
 use delurio_core::{
     check::VERSION,
     config,
-    release::{self, LSP_SINCE},
+    release::{self, FETCHED_SINCE, LSP_SINCE},
 };
 use delurio_desktop_source::{Pin, Pins};
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
 use crate::{
     answers,
     language::{Found, Language},
     panels::FilePanel,
+    pinned::{Standing, Why},
     window::MainView,
 };
+
+pub use crate::pinned::NotFetched;
 
 /// The cache the releases are kept in.
 struct Releases(String);
@@ -30,32 +35,71 @@ pub fn releases_in(cache: String, cx: &mut App) {
     cx.set_global(Releases(cache));
 }
 
-/// Which server a pin asks for.
+/// Fetches a release into the cache ([`releases_in`]), verified, or says why it cannot be had.
+struct Fetch(Arc<FetchFn>);
+
+type FetchFn = dyn Fn(&str) -> Result<(), NotFetched> + Send + Sync;
+
+impl Global for Fetch {}
+
+/// Has every window opened from now on fetch a pinned release that is not in the cache. `fetch` is called on a thread
+/// where it may wait, from more than one window at once, and leaves the release in the cache only once it is whole and
+/// verified.
+pub fn fetch_with(fetch: impl Fn(&str) -> Result<(), NotFetched> + Send + Sync + 'static, cx: &mut App) {
+    cx.set_global(Fetch(Arc::new(fetch)));
+}
+
+/// How long a pin must stay before its release is fetched: one being typed goes through others.
+const PIN_STAYS: Duration = Duration::from_secs(1);
+
+/// How often a release that could not be fetched offline is tried again: that it comes is how this app learns that the
+/// computer is online.
+const OFFLINE_AGAIN: Duration = Duration::from_secs(30);
+
+/// What a pin asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Judge {
-    /// This app's own.
+    /// This app's own server.
     App,
     /// That of the release of this version, kept here.
-    Release { version: String, binary: PathBuf },
+    Release(Release),
+    /// This release's own check on save, as it has no server. This app's server gives the answers, and no finding.
+    OnSave(Release),
+    /// This app's own server in place of this version, for this session.
+    SessionOwn(String),
+    /// The release of this version, which is not here.
+    Absent(String),
 }
 
 impl Judge {
-    fn of(pin: &Pin, cx: &App) -> Self {
+    fn of(pin: &Pin, own_for_now: Option<&String>, cx: &App) -> Self {
         let Pin::Version(version) = pin else { return Self::App };
-        let has_server = version != VERSION && config::numbers(version).is_some_and(|numbers| numbers >= LSP_SINCE);
-        let kept = || release::kept(&cx.try_global::<Releases>()?.0, version);
-        match has_server.then(kept).flatten() {
-            Some(binary) => Self::Release { version: version.clone(), binary: binary.into() },
-            None => Self::App,
+        if version == VERSION {
+            return Self::App;
         }
+        if own_for_now == Some(version) {
+            return Self::SessionOwn(version.clone());
+        }
+        let kept = cx.try_global::<Releases>().and_then(|cache| release::kept(&cache.0, version));
+        let Some(binary) = kept else { return Self::Absent(version.clone()) };
+        let release = Release { version: version.clone(), binary: binary.into() };
+        if is_before(version, LSP_SINCE) { Self::OnSave(release) } else { Self::Release(release) }
     }
 }
 
-/// A folder's server, from its start on.
+fn is_before(version: &str, since: (u64, u64, u64)) -> bool {
+    config::numbers(version).is_some_and(|numbers| numbers < since)
+}
+
+/// What judges a folder, from its start on.
 struct Server {
     judge: Judge,
-    /// None once it stopped, or when it did not start.
+    /// None once it stopped, when it did not start, or while its release is not here.
     language: Option<Entity<Language>>,
+    /// Why a release that is not here does not come; none while it is on its way.
+    why: Option<Why>,
+    /// Has the release come. It ends with this.
+    _fetch: Option<Task<()>>,
 }
 
 /// What judges a window's files.
@@ -65,6 +109,10 @@ pub(crate) struct Judges {
     pins: Option<Pins>,
     /// By the folder whose pin asks for it, as [`Pins`] names one.
     servers: BTreeMap<String, Server>,
+    /// The versions the person has this app's own stand for, by the folder that pins them.
+    own_for_now: BTreeMap<String, String>,
+    /// The last pin of each folder that could be read: one being typed cannot, for a while.
+    known: BTreeMap<String, Pin>,
     reading: bool,
     read_again: bool,
 }
@@ -74,6 +122,28 @@ impl Judges {
     pub(crate) fn of(&self, file: &str) -> Option<&Entity<Language>> {
         let (folder, _) = self.pins.as_ref()?.of(file);
         self.servers.get(folder)?.language.as_ref()
+    }
+
+    /// The folder whose pin a file is held to, or with none open the window's own, and what that pin comes to.
+    pub(crate) fn standing(&self, file: Option<&str>) -> (&str, Standing) {
+        let Some(pins) = &self.pins else { return ("", Standing::Quiet) };
+        // the window's own holds a file of any name in it
+        let (folder, pin) = pins.of(file.unwrap_or(config::FILE));
+        let Some(server) = self.servers.get(folder) else { return (folder, Standing::Quiet) };
+        let runs = server.language.is_some();
+        let standing = match &server.judge {
+            Judge::App if runs && *pin == Pin::None => Standing::Unpinned,
+            Judge::Release(release) if runs => Standing::Other(release.version.clone()),
+            Judge::Release(release) => Standing::Unavailable(release.version.clone(), Why::Stopped),
+            Judge::OnSave(release) if runs => Standing::BeforeLsp(release.version.clone()),
+            Judge::SessionOwn(version) if runs => Standing::SessionOwn(version.clone()),
+            Judge::Absent(version) => match server.why {
+                Some(why) => Standing::Unavailable(version.clone(), why),
+                None => Standing::Fetching(version.clone()),
+            },
+            Judge::App | Judge::OnSave(_) | Judge::SessionOwn(_) => Standing::Quiet,
+        };
+        (folder, standing)
     }
 
     /// The folders above the window's own that its pin may be in.
@@ -96,13 +166,54 @@ impl Judges {
         found
     }
 
-    /// Forgets a server that stopped, and says so. It is not started again until its pin is another.
+    /// Forgets a server that stopped. It is not started again until its pin is another, or the person asks. What is to
+    /// be said of this app's own is given; a release's standing says it.
     pub(crate) fn stopped(&mut self, language: &Entity<Language>) -> Option<SharedString> {
-        let (folder, server) =
-            self.servers.iter_mut().find(|(_, server)| server.language.as_ref() == Some(language))?;
+        let mut servers = self.servers.iter_mut();
+        let (folder, server) = servers.find(|(_, server)| server.language.as_ref() == Some(language))?;
         server.language = None;
-        let why = if server.judge == Judge::App { "the checker stopped" } else { "stopped" };
-        Some(not_judged(folder, &server.judge, why))
+        let is_release = matches!(server.judge, Judge::Release(_));
+        (!is_release).then(|| not_judged(folder, "the checker stopped"))
+    }
+
+    /// Takes the pins as they are now. What became of those that could be read before is given, in words.
+    fn take_pins(&mut self, pins: Pins) -> Option<SharedString> {
+        let mut changes = Vec::new();
+        let is_first = self.pins.is_none();
+        let now: Vec<_> = pins.all().map(|(folder, pin)| (folder.to_owned(), pin.clone())).collect();
+        // one whose own pin is gone is held to the one above it
+        let gone = self.known.keys().filter(|folder| pins.at(folder).is_none()).cloned();
+        let gone: Vec<_> = gone.map(|folder| (folder.clone(), pins.of(&format!("{folder}/")).1.clone())).collect();
+        for (folder, pin) in now.into_iter().chain(gone) {
+            if pin == Pin::Broken {
+                continue;
+            }
+            let before = self.known.get(&folder).cloned().or_else(|| {
+                // and one that has its own only now was held to that
+                let (above, _) = self.pins.as_ref()?.of(&format!("{folder}/"));
+                self.known.get(above).cloned()
+            });
+            if !is_first && let Some(before) = before.filter(|before| *before != pin) {
+                let of = if folder.is_empty() { String::new() } else { format!("{folder}: ") };
+                changes.push(format!("{of}Pin {} → {}", name_of(&before), name_of(&pin)));
+            }
+            if pins.at(&folder).is_some() {
+                self.known.insert(folder, pin);
+            } else {
+                self.known.remove(&folder);
+            }
+        }
+        self.pins = Some(pins);
+        (!changes.is_empty()).then(|| changes.join("\n").into())
+    }
+}
+
+/// A pin as its change is said.
+fn name_of(pin: &Pin) -> &str {
+    match pin {
+        Pin::Version(version) => version,
+        Pin::None => "none",
+        Pin::Broken => "unreadable",
     }
 }
 
@@ -162,7 +273,8 @@ impl MainView {
 
     fn follow_pins(&mut self, pins: Pins, cx: &mut Context<'_, Self>) {
         let is_same = |(folder, server): (&String, &Server)| {
-            pins.at(folder).is_some_and(|pin| Judge::of(pin, cx) == server.judge)
+            let own_for_now = self.judges.own_for_now.get(folder);
+            pins.at(folder).is_some_and(|pin| Judge::of(pin, own_for_now, cx) == server.judge)
         };
         // a release may have come into the cache since
         if self.judges.pins.as_ref() == Some(&pins) && self.judges.servers.iter().all(is_same) {
@@ -173,11 +285,19 @@ impl MainView {
             .into_iter()
             .partition(|(folder, server)| is_same((folder, server)));
         self.judges.servers = stay;
+        self.keep_keyboard(cx);
         for language in end.values().filter_map(|server| server.language.as_ref()) {
             self.unsay(language);
         }
-        self.judges.pins = Some(pins);
+        if let Some(changed) = self.judges.take_pins(pins) {
+            self.say_of_pin(Some(changed), cx);
+        }
         self.watch_outside(cx);
+        self.judge_all(cx);
+    }
+
+    /// Has the folder, and each file open in it, judged by what its pin asks for.
+    fn judge_all(&mut self, cx: &mut Context<'_, Self>) {
         // the folder's own, whether or not a file of it is open: its check finds what is in the others
         self.start_judge("", cx);
         for file in self.files().to_vec() {
@@ -209,19 +329,94 @@ impl MainView {
         if self.judges.servers.contains_key(folder) {
             return;
         }
-        let judge = Judge::of(pin, cx);
+        let judge = Judge::of(pin, self.judges.own_for_now.get(folder), cx);
+        if let Judge::Absent(version) = &judge {
+            let (why, fetch) = Self::fetch(folder, version, cx);
+            self.judges.servers.insert(folder.to_owned(), Server { judge, language: None, why, _fetch: fetch });
+            return;
+        }
         let language = match Language::start(self.folder(), folder, &judge, cx) {
             Ok(Some(language)) => {
                 cx.subscribe(&language, |view, language, news, cx| view.hear(&language, news, cx)).detach();
                 Some(language)
             }
             Ok(None) => return,
+            // the standing of one with no server says that it does not run
+            Err(_) if matches!(judge, Judge::Release(_)) => None,
             Err(error) => {
-                self.say(not_judged(folder, &judge, &error.to_string()), cx);
+                self.say(not_judged(folder, &error.to_string()), cx);
                 None
             }
         };
-        self.judges.servers.insert(folder.to_owned(), Server { judge, language });
+        self.judges.servers.insert(folder.to_owned(), Server { judge, language, why: None, _fetch: None });
+    }
+
+    /// Has a release come for the folder that pins it, or says why none will.
+    fn fetch(folder: &str, version: &str, cx: &Context<'_, Self>) -> (Option<Why>, Option<Task<()>>) {
+        if is_before(version, FETCHED_SINCE) {
+            return (Some(Why::TooOld), None);
+        }
+        let Some(Fetch(fetch)) = cx.try_global::<Fetch>() else { return (Some(Why::NoFetch), None) };
+        let (fetch, folder, version) = (fetch.clone(), folder.to_owned(), version.to_owned());
+        let task = cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(PIN_STAYS).await;
+            loop {
+                let fetched = cx.background_spawn({
+                    let (fetch, version) = (fetch.clone(), version.clone());
+                    async move { fetch(&version) }
+                });
+                let fetched = fetched.await;
+                let told = view.update(cx, |view, cx| view.fetched(&folder, &version, fetched, cx));
+                if told.is_err() || fetched != Err(NotFetched::Offline) {
+                    break;
+                }
+                cx.background_executor().timer(OFFLINE_AGAIN).await;
+            }
+        });
+        (None, Some(task))
+    }
+
+    /// Takes what came of fetching a release.
+    fn fetched(&mut self, folder: &str, version: &str, came: Result<(), NotFetched>, cx: &mut Context<'_, Self>) {
+        let Some(server) = self.judges.servers.get_mut(folder) else { return };
+        if !matches!(&server.judge, Judge::Absent(absent) if absent == version) {
+            return;
+        }
+        let is_kept = cx.try_global::<Releases>().is_some_and(|cache| release::kept(&cache.0, version).is_some());
+        let why = match came {
+            Ok(()) if is_kept => return self.judge_again(folder, cx),
+            Ok(()) => NotFetched::Failed,
+            Err(why) => why,
+        };
+        let why = Some(Why::NotFetched(why));
+        if server.why != why {
+            server.why = why;
+            self.judged_anew(cx);
+        }
+    }
+
+    /// Starts anew what judges a folder.
+    fn judge_again(&mut self, folder: &str, cx: &mut Context<'_, Self>) {
+        self.keep_keyboard(cx);
+        if let Some(Server { language: Some(language), .. }) = self.judges.servers.remove(folder) {
+            self.unsay(&language);
+        }
+        self.judge_all(cx);
+    }
+
+    /// F(desktop.local.edit) `TRY_AGAIN`: the fetch, or the release that stopped.
+    pub(crate) fn try_again(&mut self, folder: &str, cx: &mut Context<'_, Self>) {
+        self.judge_again(folder, cx);
+    }
+
+    /// F(desktop.local.edit) `CHECK_AS_OWN`: has this app's own version stand for the pinned one, for as long as the
+    /// window is open and that is the pin.
+    pub(crate) fn check_as_own(&mut self, folder: &str, cx: &mut Context<'_, Self>) {
+        let pin = self.judges.pins.as_ref().and_then(|pins| pins.at(folder));
+        if let Some(Pin::Version(version)) = pin.cloned() {
+            self.judges.own_for_now.insert(folder.to_owned(), version);
+        }
+        self.judge_again(folder, cx);
     }
 }
 
@@ -231,11 +426,7 @@ pub(crate) fn is_pin_file(path: &str) -> bool {
 }
 
 /// Says that the findings of a folder, by its path from the window's, are not shown, and why.
-fn not_judged(folder: &str, judge: &Judge, why: &str) -> SharedString {
+fn not_judged(folder: &str, why: &str) -> SharedString {
     let what = if folder.is_empty() { "This folder" } else { folder };
-    match judge {
-        Judge::App => format!("{what} isn't checked: {why}. Open it again to check it."),
-        Judge::Release { version, .. } => format!("{what} isn't checked: {version}, which it pins, {why}."),
-    }
-    .into()
+    format!("{what} isn't checked: {why}. Open it again to check it.").into()
 }

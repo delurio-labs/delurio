@@ -123,10 +123,11 @@ async fn with_no_pin_every_finding_names_the_version_it_is_from(cx: &mut TestApp
 async fn a_folder_pinned_to_another_version_is_not_judged_and_says_so(cx: &mut TestAppContext) {
     let pin = "delurio: 0.28.0\ngraphs: [.]\n";
     let mut desk = Desk::judged(&[("delurio.yaml", pin), (FLOW, PAY)], cx).await;
-    desk.when(Desk::tree, |tree| tree.contains("pins 0.28.0"));
+    desk.when(Desk::tree, |tree| tree.contains("Alert \"0.28.0, which this repository pins, isn't here, "));
+    desk.open_path(FLOW).await;
+    desk.press("x backspace");
+    assert_eq!((desk.marks(), desk.rows("Problems")), (vec![], vec![]));
     desk.open_path("delurio.yaml").await;
-    let marks = desk.marks_when(|marks| !marks.is_empty());
-    assert!(marks[0].1.contains("0.28.0") && !marks[0].1.starts_with('T'), "{marks:#?}");
 
     // the pin edited to this app's version, saved or not: from now on it judges
     desk.press("end backspace backspace backspace backspace");
@@ -134,7 +135,7 @@ async fn a_folder_pinned_to_another_version_is_not_judged_and_says_so(cx: &mut T
     for key in minor.chars() {
         desk.press(&key.to_string());
     }
-    desk.marks_when(<[_]>::is_empty);
+    desk.when(Desk::tree, |tree| !tree.contains("Alert "));
     desk.open_path(FLOW).await;
     desk.press("x");
     desk.marks_when(says("T0: "));

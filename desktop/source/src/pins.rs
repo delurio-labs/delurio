@@ -80,6 +80,11 @@ impl Pins {
         self.folders.get(folder)
     }
 
+    /// Every folder a pin is for, by its path from this one, and that pin.
+    pub fn all(&self) -> impl Iterator<Item = (&str, &Pin)> {
+        self.folders.iter().map(|(folder, pin)| (folder.as_str(), pin))
+    }
+
     /// The folders above this one its pin may come from, the nearest first: up to its repository's root. None when it is
     /// in no repository and nothing above it pins a version.
     #[must_use]
