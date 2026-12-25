@@ -12,7 +12,7 @@ A graph is a directory of YAML files. Every file starts with the same three keys
 
 ```yaml
 schema: delurio-graph/0
-kind: flow            # flow | ui | domain | nav | binding | tutorial | kit | needs | gaps
+kind: flow            # flow | ui | domain | nav | binding | tutorial | kit | needs | gaps | claims
 id: learning.enrollment
 ```
 
@@ -28,6 +28,7 @@ id: learning.enrollment
 | `kit` | `kit.yaml` | how the UI components look in one product |
 | `needs` | `needs.yaml` | what must exist for a flow's users, each need with the evidence that it does or why it does not yet (§13) |
 | `gaps` | `needs.gaps.yaml` | every need of a product's flows that is missing (§13) |
+| `claims` | `claims.yaml` | which flow covers each API operation and page of a product, or why none does (§15) |
 | (generated) | `anchors.lock.yaml`, `viz/`, `video/`; a domain's `entities.generated.yaml` and `schemas.generated.yaml` (§5) | written by the tools; never by hand |
 | `domain-extract` | `domain.extract.yaml`, in a domain's directory | which modules of the code `delurio extract` writes a part of the domain from (§5, Generated from the code); no part of the domain itself |
 | (settings) | `delurio.yaml`, at the repository's root | the release its graphs are held to and how they are checked; not a graph (§14) |
@@ -63,6 +64,7 @@ title: Authorize and ask for consent
 summary: >-
   ...
 scope: { shows: ..., world: open, outOfView: [..] }
+claims: { <source>: ["POST /oauth/token"] }   # the operations and pages of the product it covers (§15)
 decisions: { D1: { question: ..., recommend: ..., affects: [state, ..] } }
 context: { name: { values: [..], initial: any | <value>, say: { <value>: <words> } } }
 guards: { name: "<expression>" }
@@ -531,7 +533,7 @@ Each finding is in the file that gives what it is about, at its line: the route,
 
 **Written out.** `delurio openapi <domain folder> [--output <file>]` writes the domain, all its files read as one, as an OpenAPI 3.1 document, as JSON; the same domain gives the same bytes. An action with a route that is not planned is an operation at it: its `operationId` is its own or its name, its path parameters are strings, its `query` its query parameters, its `body` the request body, its `result` the success response (its `status`, else `303` for a `redirect`, else `200`), the entity it `returns` by its schema in `components.schemas`. `needs` is a security requirement of a scheme of that name (a `needs` in words is made one name, each character a name cannot hold a `-`), written as HTTP bearer, since the graph does not say how the app takes it. The refusals with a status are one response each status, RFC 9457 problem details (`application/problem+json`) whose `type` lists their codes; those with none are the `default` response. Each entity is a schema of `components.schemas`: its fields as `properties` and its `required`, delurio's keywords as `x-delurio-<keyword>` (`column`, where it is stored, left out), a schema of `schemas` that something takes beside them (as `<name>Schema` where an entity has its name), and a field of `sensitivity: credential` is `writeOnly`, so no response gives it. An address that two actions share, as two apps of one domain may, is written once, for the first of them. The document so written binds back with nothing to report, but for such an address. What has no OpenAPI counterpart is left out: server functions, steps inside the service, planned actions, `policies`, `sideEffects`, `invariants` and a refusal's `redirect`.
 
-`check` validates every file of a domain against its schema and reads its files as one, the `changes` rule (§4) reads its actions (one writes when its route or its server function is not a `GET`, when a policy lets someone `write` with it, or when it is a step inside the service that returns an entity; a `GET` that a policy lists writes only when it does more than record its call, §4), the revision diff compares it, anchors lock its `source:` keys, and the page of a flow that names it lists what each of its steps calls and how: an HTTP operation and its route, a server function and its method, or a step inside the service. `check` also reads the domain a flow names, and holds the names the flow gives to it (The names a flow gives, below). Checking secrets (`sensitivity`) is [#5](https://github.com/delurio-labs/delurio/issues/5); what a policy lets an actor do is held where a step names the actor (Actors, below). A registry that every API operation and route is covered by a graph is [#7](https://github.com/delurio-labs/delurio/issues/7).
+`check` validates every file of a domain against its schema and reads its files as one, the `changes` rule (§4) reads its actions (one writes when its route or its server function is not a `GET`, when a policy lets someone `write` with it, or when it is a step inside the service that returns an entity; a `GET` that a policy lists writes only when it does more than record its call, §4), the revision diff compares it, anchors lock its `source:` keys, and the page of a flow that names it lists what each of its steps calls and how: an HTTP operation and its route, a server function and its method, or a step inside the service. `check` also reads the domain a flow names, and holds the names the flow gives to it (The names a flow gives, below). Checking secrets (`sensitivity`) is [#5](https://github.com/delurio-labs/delurio/issues/5); what a policy lets an actor do is held where a step names the actor (Actors, below). That a flow covers every API operation and page is held by the claims (§15).
 
 **The names it gives.** A domain's names are its own: `check` holds each name a domain gives to what the domain has, all its files read as one, and gives each finding in the file that gives the name, at its line. An action's `result.returns`, and a `references` on a field of an entity or anywhere in a `body`, a `query`, a `result` or a refusal's `body`, name an entity of the domain, as the keywords above say; one that names no entity of it is an error (`entity-unknown`), and so is a ref's `target`. Where another domain among the graphs checked has an entity of that name, a note says where: a domain does not name another one's entities, and a large one is split across the files of its directory instead (Several files, above). So a name that only another domain has is an error too, with that note (decided on 16 Nov 2026, d-1116-13). An entity's `key` and `required`, the `fields` of its refs and its indexes, and a ref's `targetFields` in its target, name fields; one that is not a field of the entity is an error (`field-unknown`), and an entity none of whose files gives `fields` yet is not held to them. A policy's `do` names actions of the domain, and its `read` and `write` name entities; one that names what the domain does not have is an error (`policy-unknown`).
 
@@ -736,7 +738,7 @@ A kit says how the components of `ui.yaml` look in one product: `tokens` and `da
 
 **What a change touches.** `affected --base <ref>` says which graphs a change touches, so that a CI checks or replays only those. The change runs from the merge base of `<ref>` and `--head` to `--head`, or to the working tree with the files git does not ignore. Each graph it touches is listed with every reason it is touched, and each changed file that touches no graph is listed too. A change touches a graph by:
 
-- its own files: any file in the graph's folder, its bindings and catalogs included. `viz/`, `video/` and `anchors.lock.yaml` are written by the tools and touch nothing, nor do a product's gaps (`needs.gaps.yaml`), a hidden file, or words for people (`.md`, `.mdx`, `.txt`, `.rst`, `LICENSE`, `NOTICE`).
+- its own files: any file in the graph's folder, its bindings and catalogs included. `viz/`, `video/` and `anchors.lock.yaml` are written by the tools and touch nothing, nor do a product's gaps (`needs.gaps.yaml`), its claims (`claims.yaml`), a hidden file, or words for people (`.md`, `.mdx`, `.txt`, `.rst`, `LICENSE`, `NOTICE`).
 - an anchor: a changed file that an anchor of the graph's files names. An anchor that names a line is touched when a hunk of the change covers that line on either side, or adds or removes lines right beside it: the reason is line-precise. An anchor that names a whole file, an anchor on a file that is added, deleted or renamed, and an anchor on a file whose changed lines are not known are touched at file level. An anchor of the domain touches the flows that invoke the action it is on; one on an entity, the flows that invoke an action naming the entity; one on a policy, the flows that invoke an action the policy lists; one on an invariant, the flows that invoke an action it names; any other, every flow of the domain. A citation in words is no anchor, and touches nothing.
 - an OpenAPI document (§5): a changed file that a domain names in `openapi` is an anchor of the actions whose routes it has, at file level, and touches the flows that invoke them; one that cannot be read at the head touches every flow of the domain.
 - its domain (§5): the flows that invoke an action the change adds, removes or changes, an action that names a changed entity or that a policy reading or writing it lists, an action that a changed policy lists, or an action that a changed invariant names. A change to another key of the domain (not its `title`, `summary`, `status`, `description`, `source`, `notes` or `decisions`) touches every flow of it, and so does a domain that is new or whose files before the change do not load.
@@ -759,7 +761,7 @@ What is not known touches every graph, and the answer says why: the base or the 
 delurio check: note: --no-app: 0 source anchors, 0 citations in words and 7 pieces of evidence name files of the application, which are not here, and were not looked for (SPEC.md §10)
 ```
 
-Once a domain names an OpenAPI document, the documents are counted on the same line: `… 7 pieces of evidence and 4 OpenAPI documents name files of the application …`.
+Once a domain names an OpenAPI document, the documents are counted on the same line: `… 7 pieces of evidence and 4 OpenAPI documents name files of the application …`. So are the files the sources of the claims name (§15), once a product has claims.
 
 Everything else is checked as before, the graph's own evidence included: a need's `state` and `node`, and a scenario of the flow's own `binding.yaml`. `--app` and `--no-app` are not given together.
 
@@ -1021,3 +1023,71 @@ serve the pinned release.
 **The panel.** The panel reads the file through the host's API, at the commit whose graphs it reads, nearest to the
 project's graphs folder: it checks with the release `delurio` names and the baseline `check.baseline` names, and runs
 nothing of the repository. A repository with no file is checked with the panel's own release, and the panel says so.
+
+## 15. Claims: a flow for every operation and page
+
+A graph that nobody drew fails no check. `claims.yaml`, at the root of a product's graphs, names what lists the product's API operations and pages, and gives each of them one entry: the flows that cover it, or why no flow does.
+
+```yaml
+schema: delurio-graph/0
+kind: claims
+id: shop
+sources:
+  api: { openapi: [api/openapi.json, api/admin.yaml] }   # one path or several, read as one API
+  web: { tanstack: web/src/routeTree.gen.ts }
+claims:
+  api:
+    POST /v1/sign-in: { flows: [shop.signIn] }
+    GET /v1/notes/{id}: { resource: Note }
+    GET /v1/keys: { stateless: the public keys }
+    GET /v1/health: { system: the load balancer's health check }
+    POST /v1/admin/import: { pending: { issue: 12, until: 2027-03-31 } }
+  web:
+    /sign-in: { flows: [shop.signIn] }
+    /files/{...path}: { system: static files }
+```
+
+It covers the flows under its folder. A flow's claims file is the nearest at or above the flow's folder, up to the repository's root. A domain's file may be named `claims.yaml` too; its `kind` says which it is.
+
+**Sources.** Each source has a name and one adapter, and its paths start from the application's root (§10):
+
+- `openapi`: OpenAPI 3 documents, JSON or YAML, read as §5 reads them. An entry is `METHOD /path`, with the path of the document's first server in front.
+- `tanstack`: the route tree TanStack Router generates (`routeTree.gen.ts`), read as text; nothing of it runs. Its routes are the paths a link may go to (`FileRoutesByTo`), so a layout is not one of its own. An entry is the path alone, as the tree gives no method, in the spelling of §6: `$id` is `{id}`, `$` is `{...path}` and `{-$locale}` is `{locale?}`.
+
+Entries are compared without the names of their parameters. A source knows only what its files list: an address that an app's own server answers outside its route tree is in none, unless an OpenAPI document has it.
+
+**Classes.** An entry has exactly one:
+
+| Class | Meaning |
+|---|---|
+| `flows: [<flow id>, ..]` | these flows cover it, and each lists it back |
+| `resource: <Entity>` | it reads or writes one entity of a domain and has no steps to draw |
+| `stateless: <why>` | it answers the same whatever happened before |
+| `system: <why>` | it is for machines or operations: a health check, metrics, static files |
+| `pending: { issue, until }` | a flow is owed: the issue that tracks it and the day it is due. The day is for people; no check reads the clock |
+
+A flow lists back what it covers in `claims` of its `flow.yaml`, by source: `claims: { api: ["POST /v1/sign-in"], web: [/sign-in] }`. An operation is also listed back by a flow that invokes the action whose `route` it is.
+
+**What `check` holds:**
+
+| Rule | Level | Fails when |
+|---|---|---|
+| `claims-source` | error | a source's file is not there or cannot be read; what that source lists is then not known, and its entries are not held to it |
+| `claim-missing` | error | an operation or a page of a source has no entry |
+| `claim-gone` | error | an entry is for something its source no longer has or cannot have, or its source is not in `sources` |
+| `claim-twice` | error | two entries are for the same operation or page |
+| `claim-flow-unknown` | error | an entry names a flow that is not under the file's folder |
+| `claim-unlisted` | error | a flow that an entry names does not list it back, or a flow lists one that the claims do not give it |
+| `claim-entity-unknown` | error | `resource` names an entity no domain has |
+| `claim-pending` | note | never: each pending entry is a note, and the summary counts them, `3 pending claims` |
+
+**What a change must answer.** `delurio claims [<graphs folder>...] --base <ref>` reads the change from the merge base of `<ref>` and `--head` (or the working tree), as `affected` does (§9), and fails on two things:
+
+- `claim-pending-added`: an entry is pending that was not before the change. Pending entries only shrink. A claims file that is new, or that had no `sources` before, starts with the ones it has.
+- `graph-untouched`: the change touches code that a `source:` of a graph names, as precisely as `affected` reads an anchor, and changes no file of that graph (a file the tools write and words for people do not count). A domain is held the same way, by its own files. Where the graph is still right, the change's description says so on a line of its own, with a reason of at least 10 characters:
+
+```
+Graph: unchanged — the handler only moved to its own function
+```
+
+`--description <file>` gives the description, as text or as the event GitHub gives a workflow (`"$GITHUB_EVENT_PATH"`, whose pull request's body is read). A line inside an HTML comment is a template's and says nothing. The line answers for every graph of the change, and never for a pending entry. `delurio claims` exits 0 when nothing is left to answer, 2 when something is, and 1 when it cannot say, such as when the base is not a commit (a CI's checkout needs the history: `fetch-depth: 0`) or a graph does not load. Decided on 25 Dec 2026.
