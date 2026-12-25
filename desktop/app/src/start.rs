@@ -30,7 +30,7 @@ use crate::{
     folders,
     menu_bar::MenuBar,
     recents::{self, Known},
-    theme,
+    settings, theme,
     window::{self, NAME},
     words::words,
 };
@@ -498,6 +498,9 @@ impl Render for StartView {
             let text = div().id(id).role(Role::Label).aria_label(text.clone()).test_support().flex_none().child(text);
             text.text_sm().text_color(cx.theme().muted_foreground)
         };
+        // what is wrong with the settings file is said for as long as it is
+        let status = settings::said(cx);
+        let status = (!status.is_empty()).then(|| SharedString::from(status.join(" ")));
         let reading = match &self.step {
             Step::Reading(name) => Some(LiveRegion::new("reading", words!("Start.reading", folder = name))),
             _ => None,
@@ -556,6 +559,9 @@ impl Render for StartView {
                             .children(reading.map(|it| it.text_sm().text_color(cx.theme().muted_foreground))),
                     )
                     .children(self.notice.as_ref().map(|notice| self.notice(notice, cx)))
+                    .children(status.map(|text| {
+                        LiveRegion::new("status", text).flex_none().text_sm().text_color(cx.theme().muted_foreground)
+                    }))
                     .map(|this| {
                         if self.rows.is_empty() {
                             this.child(text("no-recent", words!("Recent.none")))
@@ -573,7 +579,7 @@ impl Render for StartView {
 }
 
 /// A path as people write it, the home folder short.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     match std::env::home_dir().filter(|_| !cfg!(windows)) {
         Some(home) => under_home(path, &home),
         None => path.display().to_string(),

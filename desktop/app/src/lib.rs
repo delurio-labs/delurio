@@ -25,6 +25,8 @@ mod release;
 mod rename;
 mod rows;
 mod saving;
+pub mod settings;
+pub mod settings_window;
 pub mod start;
 pub mod theme;
 mod tongue;
@@ -42,5 +44,7 @@ pub fn init(cx: &mut App) {
     recents::init(cx);
     start::init(cx);
     panels::init(cx);
+    settings::init(cx);
+    settings_window::init(cx);
     commands::init(cx);
 }

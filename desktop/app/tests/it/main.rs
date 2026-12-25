@@ -17,6 +17,7 @@ mod language;
 mod menus;
 mod panels;
 mod rename;
+mod settings;
 mod start;
 mod support;
 mod trees;

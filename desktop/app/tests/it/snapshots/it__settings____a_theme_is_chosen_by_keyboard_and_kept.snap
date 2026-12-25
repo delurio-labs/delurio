@@ -1,0 +1,18 @@
+---
+source: app/tests/it/settings.rs
+expression: "tree(& mut window, & path)"
+---
+Window "Settings"
+  Main "Settings"
+    Heading "Settings" on_action=["Focus"] level=1 <- keyboard
+    Group "Language"
+      RadioGroup orientation="Vertical" size_of_set=3
+        RadioButton "The system's language" on_action=["Focus"] selected=true toggled="True" position_in_set=0
+        RadioButton "English" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=1
+        RadioButton "Türkçe" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=2
+    Group "Theme"
+      RadioGroup orientation="Vertical" size_of_set=3
+        RadioButton "The system's theme" on_action=["Focus"] selected=true toggled="True" position_in_set=0
+        RadioButton "Light" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=1
+        RadioButton "Dark" on_action=["Click","Focus"] selected=false toggled="False" position_in_set=2
+    Label "These settings are kept in desktop.toml."

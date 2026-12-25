@@ -1,0 +1,172 @@
+//! N:desktop/settings: a small window with the settings, each applied as it is chosen.
+
+use delurio_desktop_source::{Language, Settings, Theme};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Context, FocusHandle, FontWeight, Global, InteractiveElement as _,
+    IntoElement, KeyBinding, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window,
+    base::TestSupportExt as _,
+    component::{
+        ActiveTheme as _,
+        live_region::LiveRegion,
+        radio::{Radio, RadioGroup},
+    },
+    div, px, size,
+};
+
+use crate::{
+    commands::{self, CloseWindow},
+    settings::{self, Known},
+    theme, tongue, window,
+    words::words,
+};
+
+const CONTEXT: &str = "DelurioSettings";
+
+/// The settings' window, while there is one.
+#[derive(Default)]
+struct Shown(Option<AnyWindowHandle>);
+
+impl Global for Shown {}
+
+/// The window's content.
+pub struct SettingsView {
+    title: FocusHandle,
+    _settings: Subscription,
+    _system_theme: Subscription,
+}
+
+pub(crate) fn init(cx: &mut App) {
+    cx.set_global(Shown::default());
+    cx.bind_keys([KeyBinding::new("escape", CloseWindow, Some(CONTEXT))]);
+}
+
+/// Opens the window, or brings it to the front.
+pub(crate) fn show(cx: &mut App) {
+    // the window the command came from is busy until later
+    cx.defer(|cx| {
+        if let Some(window) = cx.global::<Shown>().0
+            && window.update(cx, |_, window, _| window.activate_window()).is_ok()
+        {
+            return;
+        }
+        let opened = window::open_window(words!("Nav.settings"), size(px(520.), px(560.)), cx, |window, cx| {
+            cx.new(|cx| SettingsView::new(window, cx))
+        });
+        cx.spawn(async move |cx| {
+            // with no window there is nowhere to say so
+            if let Ok((window, _)) = opened.await {
+                cx.update(|cx| cx.set_global(Shown(Some(window))));
+            }
+        })
+        .detach();
+    });
+}
+
+impl SettingsView {
+    fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
+        let title = cx.focus_handle();
+        title.focus(window, cx);
+        Self {
+            title,
+            _settings: cx.observe_global_in::<Known>(window, |_, window, cx| {
+                window.set_window_title(&words!("Nav.settings"));
+                cx.notify();
+            }),
+            _system_theme: cx.observe_window_appearance(window, |_, window, cx| theme::follow_system(window, cx)),
+        }
+    }
+}
+
+/// One setting: its name, and its choices, the one in use marked.
+fn setting<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    name: SharedString,
+    now: T,
+    choices: [(&'static str, SharedString, T); 3],
+    set: fn(&mut Settings, T),
+) -> impl IntoElement {
+    let values = choices.each_ref().map(|(_, _, value)| *value);
+    let radios = choices.map(|(id, label, _)| Radio::new(id).label(label));
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(name.clone())
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().font_weight(FontWeight::MEDIUM).child(name))
+        .child(
+            RadioGroup::vertical(SharedString::from(format!("{id}-choices")))
+                .children(radios)
+                .selected_index(values.iter().position(|value| *value == now))
+                .on_change(move |chosen, _, cx| {
+                    if let Some(value) = values.get(*chosen) {
+                        settings::change(|settings| set(settings, *value), cx);
+                    }
+                }),
+        )
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let (now, title) = (settings::now(cx), words!("Nav.settings"));
+        let languages = [
+            ("language-system", words!("Settings.languageSystem"), Language::System),
+            ("language-en", words!("Settings.languageEnglish"), Language::English),
+            ("language-tr", words!("Settings.languageTurkish"), Language::Turkish),
+        ];
+        let themes = [
+            ("theme-system", words!("Settings.themeSystem"), Theme::System),
+            ("theme-light", words!("Settings.themeLight"), Theme::Light),
+            ("theme-dark", words!("Settings.themeDark"), Theme::Dark),
+        ];
+        let kept = settings::file(cx).map(|file| {
+            let text = words!("Settings.keptIn", file = file);
+            let drawn = div().id("kept-in").role(Role::Label).aria_label(text.clone()).test_support();
+            drawn.text_sm().text_color(cx.theme().muted_foreground).child(text)
+        });
+        let wrong = settings::said(cx);
+
+        let main = div()
+            .id("main")
+            .role(Role::Main)
+            .aria_label(title.clone())
+            .test_support()
+            .key_context(format!("{} {CONTEXT}", commands::CONTEXT).as_str())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .overflow_y_scroll()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .p_6()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                div()
+                    .id("title")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label(title.clone())
+                    .test_support()
+                    .track_focus(&self.title)
+                    .flex_none()
+                    .text_2xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(setting("language", words!("Settings.language"), now.language, languages, |settings, language| {
+                settings.language = language;
+            }))
+            .child(setting("theme", words!("Settings.theme"), now.theme, themes, |settings, theme| {
+                settings.theme = theme;
+            }))
+            .children(kept)
+            .children((!wrong.is_empty()).then(|| {
+                LiveRegion::new("wrong", SharedString::from(wrong.join(" "))).text_sm().text_color(cx.theme().danger)
+            }));
+        tongue::within(tongue::own(), main)
+    }
+}

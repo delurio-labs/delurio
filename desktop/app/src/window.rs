@@ -618,6 +618,26 @@ impl MainView {
         cx.notify();
     }
 
+    /// Says something after what the window says already.
+    pub(crate) fn say_too(&mut self, text: &str, cx: &mut Context<'_, Self>) {
+        let said = self.said.take().map_or_else(|| text.to_owned(), |said| format!("{said} {text}"));
+        self.say(said, cx);
+    }
+
+    /// Says all that it says in the language the app speaks now.
+    pub(crate) fn speak_anew(&mut self, cx: &mut Context<'_, Self>) {
+        self.said = None;
+        for side in [Side::Files, Side::References] {
+            self.side(side).update(cx, |panel, cx| {
+                if panel.rows().is_empty() {
+                    panel.list(Vec::new(), side.empty(), cx);
+                }
+            });
+        }
+        self.judged_anew(cx);
+        cx.notify();
+    }
+
     /// Says in the problems from which pin to which, until the next edit.
     pub(crate) fn say_of_pin(&self, change: Option<SharedString>, cx: &mut Context<'_, Self>) {
         self.side(Side::Problems).update(cx, |panel, cx| panel.set_news(change, cx));

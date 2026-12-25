@@ -7,28 +7,21 @@ use gpui_kit::{
     component::{Colorize as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode, oklch},
 };
 
-/// Which theme the person asked for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Choice {
-    /// The system's, and it changes with it.
-    #[default]
-    System,
-    /// The light one.
-    Light,
-    /// The dark one.
-    Dark,
-}
+pub use delurio_desktop_source::Theme as Choice;
 
-impl Global for Choice {}
+/// The theme the person asked for.
+struct Asked(Choice);
+
+impl Global for Asked {}
 
 /// The theme the person asked for.
 #[must_use]
 pub fn choice(cx: &App) -> Choice {
-    *cx.global::<Choice>()
+    cx.global::<Asked>().0
 }
 
 pub(crate) fn init(cx: &mut App) {
-    cx.set_global(Choice::default());
+    cx.set_global(Asked(Choice::default()));
     let theme = Theme::global(cx);
     let [light, dark] =
         [(&theme.light_theme, &LIGHT), (&theme.dark_theme, &DARK)].map(|(base, palette)| palette.over(base));
@@ -40,7 +33,7 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 pub(crate) fn choose(choice: Choice, cx: &mut App) {
-    cx.set_global(choice);
+    cx.set_global(Asked(choice));
     match choice {
         Choice::Light => Theme::change(ThemeMode::Light, None, cx),
         Choice::Dark => Theme::change(ThemeMode::Dark, None, cx),

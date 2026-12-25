@@ -9,6 +9,7 @@ use gpui_kit::{
 use crate::{
     closing,
     panels::Side,
+    settings, settings_window,
     theme::{self, Choice},
     words::words,
 };
@@ -58,6 +59,8 @@ actions!(
         UseLightTheme,
         /// Keeps the dark theme.
         UseDarkTheme,
+        /// Shows the settings, in a window of their own.
+        OpenSettings,
     ]
 );
 
@@ -79,6 +82,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new(main_key!("w"), CloseFile, here),
         KeyBinding::new(main_key!("shift-w"), CloseWindow, here),
         KeyBinding::new(main_key!("q"), Quit, None),
+        KeyBinding::new(main_key!(","), OpenSettings, None),
         KeyBinding::new("ctrl-tab", NextFile, here),
         KeyBinding::new("ctrl-shift-tab", PreviousFile, here),
         KeyBinding::new("f6", NextPart, here),
@@ -105,17 +109,16 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &UseSystemTheme, cx| choose_theme(Choice::System, cx));
     cx.on_action(|_: &UseLightTheme, cx| choose_theme(Choice::Light, cx));
     cx.on_action(|_: &UseDarkTheme, cx| choose_theme(Choice::Dark, cx));
+    cx.on_action(|_: &OpenSettings, cx| settings_window::show(cx));
     set_system_menus(cx);
 }
 
-fn choose_theme(choice: Choice, cx: &mut App) {
-    theme::choose(choice, cx);
-    // the system's menu bar keeps the marks it was given
-    set_system_menus(cx);
+fn choose_theme(theme: Choice, cx: &mut App) {
+    settings::change(|settings| settings.theme = theme, cx);
 }
 
 /// A Mac draws the menus in its own bar; elsewhere the window draws them ([`crate::menu_bar`]).
-fn set_system_menus(cx: &App) {
+pub(crate) fn set_system_menus(cx: &App) {
     if cfg!(target_os = "macos") {
         cx.set_menus(folder_menus(cx).into_iter().map(MenuModel::into_system));
     }
@@ -170,6 +173,8 @@ pub(crate) fn start_menus(cx: &App) -> Vec<MenuModel> {
         Entry::Separator,
         command(words!("Menu.closeWindow"), CloseWindow),
         Entry::Separator,
+        command(words!("Nav.settings"), OpenSettings),
+        Entry::Separator,
         command(words!("Menu.quit"), Quit),
     ];
     vec![
@@ -204,6 +209,8 @@ pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
                 Entry::Separator,
                 command(words!("Menu.closeFile"), CloseFile),
                 command(words!("Menu.closeWindow"), CloseWindow),
+                Entry::Separator,
+                command(words!("Nav.settings"), OpenSettings),
                 Entry::Separator,
                 command(words!("Menu.quit"), Quit),
             ],

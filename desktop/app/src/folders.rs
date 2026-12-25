@@ -16,7 +16,7 @@ use gpui_kit::{
 use crate::{
     disk,
     instance::Requests,
-    journal, recents,
+    journal, recents, settings,
     start::{self, Notice, StartView},
     window::{self, MainView},
 };
@@ -98,6 +98,9 @@ pub fn open(folder: Place, cx: &mut App) -> Task<anyhow::Result<Opened>> {
             view.update(cx, |view, cx| {
                 view.look_at_branch(cx);
                 view.restore(kept, window, cx);
+                if let Some(wrong) = settings::said_once(cx) {
+                    view.say_too(&wrong, cx);
+                }
             });
         })?;
         cx.update(|cx| {
