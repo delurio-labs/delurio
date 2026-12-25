@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.30.0/schemas/claims.schema.json",
+  "$id": "https://unpkg.com/@delurio/cli@0.29.0/schemas/claims.schema.json",
   "title": "delurio claims of a product (claims.yaml)",
   "description": "Every API operation and every page of a product, each claimed by the flows that cover it or classed with why none does, in delurio-graph/0 (SPEC.md §15). It sits at the root of the product's graphs and covers the flows under its folder. An operation or a page with no entry fails the check, and so does an entry for one that is gone.",
   "type": "object",

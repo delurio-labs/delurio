@@ -2,27 +2,9 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## Unreleased
-
-A graph's screens are held to the rules of accessibility and safety that need no code: a dialog has a name and says where the focus goes when it closes, a destructive action runs only once it is confirmed, and every node is shown somewhere ([#3](https://github.com/delurio-labs/delurio/issues/3)). Each is a new error that fails `--strict`, so it bumps the minor.
-
-- `check`: `dialog-labelled`, a dialog with no `name`, or named by a node that is no text it shows; `focus-return`, a modal dialog that closes into a state where no focus rule gives the focus to a node; `destructive-needs-confirm`, a way from a destructive action to its step on which no node with `intent: confirm` is pressed, with the way in the notes and in SARIF's `codeFlows`; `node-never-shown`, a node no situation the flow reaches shows (SPEC.md §4, Rules of the screens).
-- `ui.yaml`: `intent: destructive` marks the action that opens the question. Only a marked action is held. A kit whose component maps `intents` needs a word for it, or `check` gives `kit-uncovered`.
-- `ui.yaml`: `neverShown: <why>` on a node says why nothing shows it, such as a part of a feature not built yet; `check` gives the error if a situation shows it after all.
-- `rules` of `ui.yaml` are read: an entry with `holds: no-default-confirm` or `holds: label-in-name` is checked, and a broken one is `ui-rule`. An entry without `holds` stays words for the reader, so no graph has to change its rules.
-- What to do on an upgrade: name each dialog; add a `returnsFocus`, or a `focus.<state>`, for each state it closes into, the state a confirmed step runs in included; take out nodes nothing shows, or say why they stay.
-
-An operation or a page that no graph covers fails a CI ([#7](https://github.com/delurio-labs/delurio/issues/7)). It adds checks and a kind of file, so it bumps the minor; a product with no `claims.yaml` is judged as before.
-
-- `claims.yaml` (`kind: claims`, new) gives each operation of a product's OpenAPI documents and each page of its TanStack Router route trees one entry: the flows that cover it, `resource`, `stateless`, `system`, or `pending` with an issue and a day. A flow lists its entries back in `claims`, a new key of `flow.yaml`, or by invoking the operation's action.
-- `check`: `claims-source`, `claim-missing`, `claim-gone`, `claim-twice`, `claim-flow-unknown`, `claim-unlisted` and `claim-entity-unknown` are errors. `claim-pending` is a note, and the summary counts them.
-- `delurio claims --base <ref>` fails a change that adds a pending entry (`claim-pending-added`), or that changes code a graph names with `source:` and not the graph (`graph-untouched`), unless its description has a line `Graph: unchanged — <reason>`.
-- `delurio affected`: a product's `claims.yaml` touches no graph.
-- `delurio lsp`: renaming a flow's id renames it in `claims.yaml`.
-
 ## 0.29.0 (2026-12-25)
 
-A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give, so it bumps the minor; a graph that uses none of them is judged as before.
+A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give; a graph that uses none of them is judged as before. The screens' rules are new errors, so it bumps the minor: What to do on an upgrade, below, says what they ask.
 
 - `delurio replay [<flow>...] --project <id>` replays every flow that has a binding, or the ones named, from the working tree as it is. `--start "<command>"` with `--ready <host:port>` brings the app up and takes it down after. It exits 0 where every step matched, 1 where one did not, 2 where it could not run or was refused, and 130 where it was interrupted, and writes each flow's `replay.md`, `replay.json` and `coverage.json` under `.delurio/replay/`. It needs a project on delur.io.
 - The machine only dials out, to `tunnel.delur.io` on 443, over TLS 1.3 with X25519MLKEM768 or not at all. The engine reaches the addresses of the bindings' `apps` and of each `--allow <host:port>`, at most 20, printed first; a link-local or cloud metadata address is refused even when it is listed. A binding's commands run on the machine, read from the checkout, with no shell. A value of `data` or `{env.NAME}` is sent only when a step asks for it, and is masked in every report. `--no-pictures` keeps the pictures of failed steps on the machine.
@@ -40,6 +22,22 @@ A replay reaches the app where it runs: `delurio replay` has delurio's engine wa
 - `check`: a `$ref` to a schema the domain does not have is an error, `schema-unknown`; a ref's `target` and the fields of refs and indexes are held by `entity-unknown` and `field-unknown`.
 - `delurio lsp` renames no name a generated file gives, and says which file.
 - The Rust crate `delurio-extract` is new.
+
+A graph's screens are held to the rules of accessibility and safety that need no code: a dialog has a name and says where the focus goes when it closes, a destructive action runs only once it is confirmed, and every node is shown somewhere ([#3](https://github.com/delurio-labs/delurio/issues/3)). Each is a new error that fails `--strict`, and holds every graph with screens.
+
+- `check`: `dialog-labelled`, a dialog with no `name`, or named by a node that is no text it shows; `focus-return`, a modal dialog that closes into a state where no focus rule gives the focus to a node; `destructive-needs-confirm`, a way from a destructive action to its step on which no node with `intent: confirm` is pressed, with the way in the notes and in SARIF's `codeFlows`; `node-never-shown`, a node no situation the flow reaches shows (SPEC.md §4, Rules of the screens).
+- `ui.yaml`: `intent: destructive` marks the action that opens the question. Only a marked action is held. A kit whose component maps `intents` needs a word for it, or `check` gives `kit-uncovered`.
+- `ui.yaml`: `neverShown: <why>` on a node says why nothing shows it, such as a part of a feature not built yet; `check` gives the error if a situation shows it after all.
+- `rules` of `ui.yaml` are read: an entry with `holds: no-default-confirm` or `holds: label-in-name` is checked, and a broken one is `ui-rule`. An entry without `holds` stays words for the reader, so no graph has to change its rules.
+- What to do on an upgrade: name each dialog; add a `returnsFocus`, or a `focus.<state>`, for each state it closes into, the state a confirmed step runs in included; take out nodes nothing shows, or say why they stay.
+
+An operation or a page that no graph covers fails a CI ([#7](https://github.com/delurio-labs/delurio/issues/7)). A product with no `claims.yaml` is judged as before.
+
+- `claims.yaml` (`kind: claims`, new) gives each operation of a product's OpenAPI documents and each page of its TanStack Router route trees one entry: the flows that cover it, `resource`, `stateless`, `system`, or `pending` with an issue and a day. A flow lists its entries back in `claims`, a new key of `flow.yaml`, or by invoking the operation's action.
+- `check`: `claims-source`, `claim-missing`, `claim-gone`, `claim-twice`, `claim-flow-unknown`, `claim-unlisted` and `claim-entity-unknown` are errors. `claim-pending` is a note, and the summary counts them.
+- `delurio claims --base <ref>` fails a change that adds a pending entry (`claim-pending-added`), or that changes code a graph names with `source:` and not the graph (`graph-untouched`), unless its description has a line `Graph: unchanged — <reason>`.
+- `delurio affected`: a product's `claims.yaml` touches no graph.
+- `delurio lsp`: renaming a flow's id renames it in `claims.yaml`.
 
 ## 0.28.0 (2026-12-21)
 

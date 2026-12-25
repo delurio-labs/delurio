@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.30.0/schemas/domain-extract.schema.json",
+  "$id": "https://unpkg.com/@delurio/cli@0.29.0/schemas/domain-extract.schema.json",
   "title": "delurio domain extraction (domain.extract.yaml)",
   "description": "What `delurio extract` reads a domain's generated part from (SPEC.md §5, Generated from the code): the modules that declare the Drizzle tables and the Zod schemas, and the names and types they are given in the graph. It sits beside the domain's files. No other command runs what it names.",
   "type": "object",
