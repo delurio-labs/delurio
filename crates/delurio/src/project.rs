@@ -26,7 +26,7 @@ const PINNED_RUN: &str = "DELURIO_PINNED_RUN";
 pub const NO_SWITCH: &str = "--no-switch";
 
 /// the flags of every command that take a value: a word after one is its value, not a folder
-const WITH_VALUE: [&str; 13] = [
+const WITH_VALUE: [&str; 14] = [
     "--baseline",
     "--format",
     "--output",
@@ -40,6 +40,7 @@ const WITH_VALUE: [&str; 13] = [
     "--graphs",
     "--repo",
     "--report",
+    "--description",
 ];
 
 /// the words of `args` that are not flags or a flag's value: the folders a command is given
@@ -83,8 +84,7 @@ fn from_here(abs: &str) -> String {
 /// The arguments of `command` (without it) with the file's settings, where the arguments say nothing of them: the
 /// graphs folders, `check.strict`, `check.baseline` (or delurio.baseline.sarif beside the file, where it exists) and
 /// `check.app` for `check`; the first graphs folder, `page.kit` and `page.locale` for `page`; the graphs folders and
-/// `check.app` for `extract`. A flag given wins, and
-/// so do folders given. Other commands are given nothing.
+/// `check.app` for `extract` and `claims`. A flag given wins, and so do folders given. Other commands are given nothing.
 pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<String> {
     let mut out: Vec<String> = args.to_vec();
     match command {
@@ -113,12 +113,12 @@ pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<Str
                 }
             }
         }
-        "extract" => {
+        "extract" | "claims" => {
             if positionals(args).is_empty() {
                 out.extend(config.graph_folders().iter().map(|g| from_here(g)));
             }
             if !has(args, "--app") {
-                // `check.app: false` looks for no code, and extract reads nothing else: the file's folder
+                // `check.app: false` looks for no code, and these two read nothing else: the file's folder
                 let app = match &config.app {
                     Some(App::Folder(f)) => config.path(f),
                     _ => config.dir.clone(),

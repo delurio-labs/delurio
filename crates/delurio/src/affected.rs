@@ -247,12 +247,12 @@ fn changed_files(list: &str) -> Vec<ChangedFile> {
 }
 
 /// the change as read from a checkout: its trees, its files, what was compared
-struct Read {
-    head: Box<dyn Tree>,
-    base: Option<GitTree>,
-    files: Option<Vec<ChangedFile>>,
-    why: Option<String>,
-    label: Label,
+pub(crate) struct Read {
+    pub head: Box<dyn Tree>,
+    pub base: Option<GitTree>,
+    pub files: Option<Vec<ChangedFile>>,
+    pub why: Option<String>,
+    pub label: Label,
 }
 
 /// a revision's commit, None when it names none
@@ -263,7 +263,7 @@ fn commit_of(repo: &str, rev: &str) -> Option<String> {
 }
 
 /// The change from the merge base of `base` and `head` to `head` (or to the working tree), read from a checkout.
-fn read_change(repo: &str, base: &str, head: Option<&str>) -> Read {
+pub(crate) fn read_change(repo: &str, base: &str, head: Option<&str>) -> Read {
     let head_label = head.unwrap_or("the working tree").to_string();
     let failed = |why: String| Read {
         head: match head {
@@ -329,9 +329,14 @@ fn read_change(repo: &str, base: &str, head: Option<&str>) -> Read {
     }
 }
 
+/// the root of the checkout a folder is in; None when it is in none
+pub(crate) fn top_of(repo: &str) -> Option<String> {
+    git_text(repo, &["rev-parse", "--show-toplevel"]).map(|t| js::trim(&t).to_string())
+}
+
 /// `relative(top, dir)`, read again through the links on the way when it climbs out of `top` (a temporary folder
 /// that is a link to another, as on macOS)
-fn under(top: &str, dir: &str) -> String {
+pub(crate) fn under(top: &str, dir: &str) -> String {
     let rel = relative(top, dir);
     if !rel.starts_with("..") {
         return rel;
@@ -361,7 +366,7 @@ pub fn affected_main(args: &[String]) -> i32 {
         }
     }
     let repo = resolve1(flag("--repo").unwrap_or("."));
-    let Some(top) = git_text(&repo, &["rev-parse", "--show-toplevel"]).map(|t| js::trim(&t).to_string()) else {
+    let Some(top) = top_of(&repo) else {
         eprintln!("error: {repo} is not a git checkout");
         return 1;
     };

@@ -36,7 +36,7 @@ use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain,
 use crate::js::{self, Object, Value};
 use crate::nodepath::{basename, dirname, join2, normalize};
 use crate::openapi::{read_document, route_parts, template};
-use crate::schemas::{SchemaKind, anchors_in, is_binding_name};
+use crate::schemas::{CLAIMS_FILE, SchemaKind, anchors_in, is_binding_name};
 use crate::yaml::{parsing_once, read_yaml};
 
 pub const AFFECTED_USAGE: &str =
@@ -1034,6 +1034,36 @@ fn hunk_touches(h: &Hunk, line: u64) -> bool {
     near(h.old_start, h.old_lines) || near(h.new_start, h.new_lines)
 }
 
+/// the file as the change leaves it, in a word
+fn said_of(status: ChangeStatus) -> &'static str {
+    match status {
+        ChangeStatus::Deleted => "deleted",
+        ChangeStatus::Added => "added",
+        ChangeStatus::Renamed => "renamed",
+        ChangeStatus::Modified => "changed",
+    }
+}
+
+/// whether a changed file touches an anchor, how precisely that is known, and how in words (SPEC.md §9)
+fn anchor_hit(f: &ChangedFile, a: &Anchor) -> Option<(Precision, String)> {
+    if f.path != a.path && f.from.as_ref() != Some(&a.path) {
+        return None;
+    }
+    if f.status != ChangeStatus::Modified {
+        return Some((Precision::File, format!("{} is {}", a.path, said_of(f.status))));
+    }
+    let Some(line) = a.line else {
+        return Some((Precision::File, format!("{} changed, and the anchor names the whole file", a.path)));
+    };
+    let Some(hunks) = &f.hunks else {
+        return Some((
+            Precision::File,
+            format!("{} changed; its changed lines are not known, so line {line} is taken as changed", a.path),
+        ));
+    };
+    hunks.iter().any(|h| hunk_touches(h, line)).then(|| (Precision::Line, format!("line {line} of {} changed", a.path)))
+}
+
 /// the files to read ahead on one side: the graphs folder's YAML and JSON, and every binding
 fn preload(tree: &dyn Tree, graphs_dir: &str) {
     let mut wanted: IndexSet<String> = tree
@@ -1155,18 +1185,17 @@ fn select(change: &Change<'_>) -> Affected {
         let paths: Vec<&str> = std::iter::once(f.path.as_str()).chain(f.from.as_deref()).collect();
         let file = Some(f.path.as_str());
         let mut hit = false;
-        let said = match f.status {
-            ChangeStatus::Deleted => "deleted",
-            ChangeStatus::Added => "added",
-            ChangeStatus::Renamed => "renamed",
-            ChangeStatus::Modified => "changed",
-        };
+        let said = said_of(f.status);
 
         // the graphs folder
         for &p in paths.iter().filter(|p| inside(&graphs_dir, p)) {
             let name = basename(p);
             if generated(&graphs_dir, p) || is_doc(p) || name == "needs.gaps.yaml" || name.starts_with('.') {
                 continue; // written by the tools, words for people, or the needs' check: nothing a replay reads
+            }
+            let text = || change.head.read(p).or_else(|| change.base.and_then(|b| b.read(p)));
+            if name == CLAIMS_FILE && !text().is_some_and(|text| is_domain_text(&text)) {
+                continue; // the claims, which the check reads and no replay does (a domain's part may have the name)
             }
             let mut owner: Option<usize> = None;
             for (i, g) in model.graphs.iter().enumerate() {
@@ -1287,30 +1316,9 @@ fn select(change: &Change<'_>) -> Affected {
         }
 
         // the anchors
-        let anchor_hit = |a: &Anchor| -> Option<(Precision, String)> {
-            if !paths.contains(&a.path.as_str()) {
-                return None;
-            }
-            if f.status != ChangeStatus::Modified {
-                return Some((Precision::File, format!("{} is {said}", a.path)));
-            }
-            let Some(line) = a.line else {
-                return Some((Precision::File, format!("{} changed, and the anchor names the whole file", a.path)));
-            };
-            let Some(hunks) = &f.hunks else {
-                return Some((
-                    Precision::File,
-                    format!("{} changed; its changed lines are not known, so line {line} is taken as changed", a.path),
-                ));
-            };
-            hunks
-                .iter()
-                .any(|h| hunk_touches(h, line))
-                .then(|| (Precision::Line, format!("line {line} of {} changed", a.path)))
-        };
         for (i, g) in model.graphs.iter().enumerate() {
             for a in &g.anchors {
-                if let Some((precision, how)) = anchor_hit(a) {
+                if let Some((precision, how)) = anchor_hit(f, a) {
                     let say = format!("{how}: the anchor of {} in {}", a.at, basename(&a.file));
                     let reason = Reason { precision: Some(precision), ..Reason::new(Rule::Anchor, file, say) };
                     hit = run.touch(Some(i), reason) || hit;
@@ -1320,7 +1328,7 @@ fn select(change: &Change<'_>) -> Affected {
         for d in &model.domains {
             let mut file_docs: HashMap<&str, Option<Value>> = HashMap::new();
             for a in &d.anchors {
-                let Some((precision, how)) = anchor_hit(a) else { continue };
+                let Some((precision, how)) = anchor_hit(f, a) else { continue };
                 let file_doc = file_docs
                     .entry(a.file.as_str())
                     .or_insert_with(|| read_yaml(&change.head.read(&a.file).unwrap_or_default()).ok());
@@ -1494,6 +1502,8 @@ pub fn parse_hunks(patch: &str) -> IndexMap<String, Vec<Hunk>> {
     }
     out
 }
+
+pub mod unanswered;
 
 #[cfg(test)]
 mod tests;
