@@ -121,6 +121,20 @@ delurio check: 5 graphs, 0 errors, 0 warnings, 1 gap of 4 needs; exit 0
 
 `check --strict` fails where evidence names what is not there (a file, a line, a name, a scenario, a state, a node), where a missing need is not in the gaps, and where the gaps list a need that is met or that no flow has. A gap that is listed fails nothing: it is counted, and given as a note. So a product built in phases is written whole, the planned parts included, while its CI stays green, and the gaps only shrink: a need that is met must leave the list, and a new gap is a line added to it, which a review reads. Evidence paths, and every `source:` anchor, are relative to the repository root, the folder `check` runs in; `--app <dir>` names another, and `--no-app` checks the graphs without the code: what they name of it is not looked for, and the output says how much that was.
 
+## A flow for every operation and page: claims
+
+A feature nobody drew fails no check either. `claims.yaml`, at the root of a product's graphs, names its OpenAPI documents and the route trees TanStack Router generates, and gives each operation and page one entry: the flows that cover it, or a class that says why none does (`resource`, `stateless`, `system`, or `pending` with an issue and a day). `check` then fails on an operation or a page with no entry, on an entry for something that is gone, and on a flow that does not list its entry back (SPEC.md §15).
+
+In a pull request, `claims --base` also fails on a pending entry the change adds, and on code that a graph names with `source:` and that changed while the graph did not:
+
+```yaml
+- uses: actions/checkout@v7
+  with: { fetch-depth: 0 }
+- run: npx @delurio/cli claims graphs --base "origin/$GITHUB_BASE_REF" --description "$GITHUB_EVENT_PATH"
+```
+
+Where the graph is still right, the pull request says so on a line of its description: `Graph: unchanged — <reason>`.
+
 ## A graph's page
 
 ```sh
@@ -165,7 +179,7 @@ A file is a woff2, woff, ttf or otf file of at most 2 MiB, and a kit's files are
 
 ## Write a graph in an editor
 
-The npm package ships a JSON Schema (2020-12) for each kind of graph file in `schemas/`: `flow`, `ui`, `nav` (also `nav.extracted.yaml`), `domain`, `catalog`, `needs`, `gaps` (`needs.gaps.yaml`) and `binding` (`binding.yaml` and a shared `<name>.binding.yaml`), and `graph.schema.json`, which holds any YAML graph file to the schema of the kind its `kind` names. With them an editor completes keys, explains each one from SPEC.md on hover, and marks a typo, a value of the wrong kind, or a title cut short by a comma inside `{ }`.
+The npm package ships a JSON Schema (2020-12) for each kind of graph file in `schemas/`: `flow`, `ui`, `nav` (also `nav.extracted.yaml`), `domain`, `catalog`, `needs`, `gaps` (`needs.gaps.yaml`), `claims` (`claims.yaml`) and `binding` (`binding.yaml` and a shared `<name>.binding.yaml`), and `graph.schema.json`, which holds any YAML graph file to the schema of the kind its `kind` names. With them an editor completes keys, explains each one from SPEC.md on hover, and marks a typo, a value of the wrong kind, or a title cut short by a comma inside `{ }`.
 
 The editor has to be told which files they are. Told nothing, VS Code's YAML extension takes a schema from SchemaStore by the file's name or its folder: every `flow.yaml` is then held to Estuary Flow's catalog ("Property states is not allowed"), and a graph in a folder named `tasks`, `profiles` or `policies` to another tool's schema. A schema the workspace names in `yaml.schemas` wins over SchemaStore's. `delurio init` tells it: it writes the schemas of the release `delurio.yaml` pins into `.delurio/schemas/`, adds `.delurio/` to `.gitignore`, and writes these keys into `.vscode/settings.json`, keeping its other settings and replacing any other delurio schema named there:
 

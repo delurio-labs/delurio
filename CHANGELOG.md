@@ -12,6 +12,14 @@ A graph's screens are held to the rules of accessibility and safety that need no
 - `rules` of `ui.yaml` are read: an entry with `holds: no-default-confirm` or `holds: label-in-name` is checked, and a broken one is `ui-rule`. An entry without `holds` stays words for the reader, so no graph has to change its rules.
 - What to do on an upgrade: name each dialog; add a `returnsFocus`, or a `focus.<state>`, for each state it closes into, the state a confirmed step runs in included; take out nodes nothing shows, or say why they stay.
 
+An operation or a page that no graph covers fails a CI ([#7](https://github.com/delurio-labs/delurio/issues/7)). It adds checks and a kind of file, so it bumps the minor; a product with no `claims.yaml` is judged as before.
+
+- `claims.yaml` (`kind: claims`, new) gives each operation of a product's OpenAPI documents and each page of its TanStack Router route trees one entry: the flows that cover it, `resource`, `stateless`, `system`, or `pending` with an issue and a day. A flow lists its entries back in `claims`, a new key of `flow.yaml`, or by invoking the operation's action.
+- `check`: `claims-source`, `claim-missing`, `claim-gone`, `claim-twice`, `claim-flow-unknown`, `claim-unlisted` and `claim-entity-unknown` are errors. `claim-pending` is a note, and the summary counts them.
+- `delurio claims --base <ref>` fails a change that adds a pending entry (`claim-pending-added`), or that changes code a graph names with `source:` and not the graph (`graph-untouched`), unless its description has a line `Graph: unchanged — <reason>`.
+- `delurio affected`: a product's `claims.yaml` touches no graph.
+- `delurio lsp`: renaming a flow's id renames it in `claims.yaml`.
+
 ## 0.29.0 (2026-12-25)
 
 A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give, so it bumps the minor; a graph that uses none of them is judged as before.
