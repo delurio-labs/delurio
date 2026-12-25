@@ -36,6 +36,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 similar = { version = "3.3.0", default-features = false, features = ["std"] }
+sys-locale = "0.3.2"
 tempfile = "3"
 thiserror = "2.0.21"
 toml_edit = "0.25.21" # not `toml`: a change to a file keeps the comments and the keys it does not know

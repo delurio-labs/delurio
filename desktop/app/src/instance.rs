@@ -104,6 +104,16 @@ pub(crate) fn state_folder() -> Option<PathBuf> {
     base.map(|base| base.join("delurio"))
 }
 
+/// The folder for what the person sets, by the environment.
+pub(crate) fn config_folder() -> Option<PathBuf> {
+    if cfg!(any(windows, target_os = "macos")) {
+        // where the state is: neither has another place for it that people look in
+        return state_folder();
+    }
+    let base = set("XDG_CONFIG_HOME").or_else(|| std::env::home_dir().map(|home| home.join(".config")));
+    base.map(|base| base.join("delurio"))
+}
+
 /// A folder that the environment names.
 fn set(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute())
@@ -141,7 +151,7 @@ pub fn claim(meeting: &Path, folder: Option<&Path>) -> Result<Instance, Instance
     }
 }
 
-fn create_private(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_private(folder: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

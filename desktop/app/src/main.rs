@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use delurio_check::child::Program;
 use delurio_core::release;
 use delurio_desktop::instance::{self, Instance};
-use delurio_desktop::{folders, journal, judges, language, recents};
+use delurio_desktop::{folders, journal, judges, language, recents, settings};
 
 /// The hidden command a check runs as, in a process of its own: [`Program::this`].
 const CHECK: &str = "__check";
@@ -46,6 +46,10 @@ fn run() -> anyhow::Result<()> {
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         delurio_desktop::init(cx);
+        settings::follow_system_language(cx);
+        if let Some(place) = settings::place() {
+            settings::keep_in(place, cx);
+        }
         folders::watch(cx);
         match Program::this() {
             Ok(check) => language::check_with(check, cx),

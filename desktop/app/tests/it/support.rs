@@ -257,6 +257,17 @@ impl Desk<StartView> {
     }
 }
 
+impl Desk<()> {
+    /// Opens the settings with their key, from another window of the app.
+    pub fn settings<V: 'static>(from: &mut Desk<V>, cx: &mut TestAppContext) -> Self {
+        let before = from.cx.cx.windows();
+        from.press(&main_key(","));
+        let window = cx.windows().into_iter().find(|window| !before.contains(window)).expect("a window opened");
+        let view = cx.update(|cx| gpui_kit::AppContext::new(cx, |_| ()));
+        Self::of(window, view, cx)
+    }
+}
+
 impl<V: 'static> Desk<V> {
     fn of(window: AnyWindowHandle, view: Entity<V>, cx: &TestAppContext) -> Self {
         let mut cx = VisualTestContext::from_window(window, cx);

@@ -63,7 +63,7 @@ pub fn language() -> Language {
 }
 
 /// Has the app speak this language from now on. What is on screen is to be drawn again.
-pub fn speak(language: Language) {
+pub(crate) fn speak(language: Language) {
     IS_TURKISH.store(language == Language::Turkish, Ordering::Relaxed);
     gpui_kit::component::set_locale(language.tag());
 }
