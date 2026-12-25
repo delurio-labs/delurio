@@ -85,6 +85,15 @@ gaps:
   demo.edit: [erases]
 ";
 
+const CLAIMS: &str = "schema: delurio-graph/0
+kind: claims
+id: demo
+sources: { api: { openapi: api.json } }
+claims:
+  api:
+    POST /notes: { flows: [demo.edit, demo.other] }
+";
+
 const TUTORIAL: &str = "schema: delurio-graph/0
 kind: tutorial
 id: demo.edit.tutorial
@@ -198,6 +207,7 @@ fn made_up() -> Workspace {
         ("nav/nav.extracted.yaml", EXTRACTED),
         ("nav/catalog/tr.json", NAV_TR),
         ("needs.gaps.yaml", GAPS),
+        ("claims.yaml", CLAIMS),
     ] {
         disk.put(&file(rel), text);
     }
@@ -320,6 +330,7 @@ fn a_flow_is_renamed_where_any_file_names_it_by_id() {
         shown(&snap, &done.places),
         [
             "/bindings/edit.binding.yaml:3:7",
+            "/claims.yaml:7:28",
             "/edit/binding.yaml:3:7",
             "/edit/flow.yaml:3:5",
             "/edit/needs.yaml:3:5",

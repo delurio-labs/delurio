@@ -1,0 +1,15 @@
+schema: delurio-graph/0
+kind: flow
+id: shop.archive
+title: Archive a note
+domain: shop
+claims:
+  web: ["/notes/{id}"]
+initial: open
+states:
+  open: { title: Open, on: { ARCHIVE: archiving } }
+  archiving: { title: Archiving, invoke: { action: archiveNote }, on: { DONE: archived, FAIL.refused: refused } }
+  archived: { type: final, title: Archived }
+  refused: { type: final, title: Refused }
+failures:
+  archiving: { from: archiveNote, refused: [NOT_YOURS] }

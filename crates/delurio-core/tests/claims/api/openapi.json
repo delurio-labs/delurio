@@ -1,0 +1,12 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Shop", "version": "1" },
+  "servers": [{ "url": "https://shop.example/v1" }],
+  "paths": {
+    "/sign-in": { "post": { "responses": { "204": { "description": "Signed in" } } } },
+    "/notes/{id}": { "get": { "responses": { "200": { "description": "The note" } } } },
+    "/notes/{id}/archive": { "post": { "responses": { "204": { "description": "Archived" } } } },
+    "/keys": { "get": { "responses": { "200": { "description": "The keys" } } } },
+    "/health": { "get": { "responses": { "200": { "description": "Up" } } } }
+  }
+}

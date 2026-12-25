@@ -1,0 +1,12 @@
+schema: delurio-graph/0
+kind: domain
+id: shop
+entities:
+  Note:
+    fields:
+      id: { type: string }
+actions:
+  archiveNote:
+    route: POST /v1/notes/:id/archive
+    refusals:
+      NOT_YOURS: { status: 403 }

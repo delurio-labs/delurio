@@ -1,0 +1,11 @@
+schema: delurio-graph/0
+kind: flow
+id: shop.signIn
+title: Sign in
+claims:
+  api: [POST /v1/sign-in]
+  web: [/sign-in, "/notes/{noteId}"]
+initial: asked
+states:
+  asked: { title: Asked, on: { SEND: signed_in } }
+  signed_in: { type: final, title: Signed in }

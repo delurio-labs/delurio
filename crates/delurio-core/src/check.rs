@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::actors::check_actors;
 use crate::anchors::check_anchors;
 use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain, writing_actions};
+use crate::claims::check_claims;
 use crate::domain::{DomainPart, MergedDomain, in_reading_order, merge_domain};
 use crate::domain_names::{EntityPlace, check_domain_names};
 use crate::error::{At, Error, ErrorPlace, Result};
@@ -204,6 +205,14 @@ const RULES: &[Rule] = &[
     rule("openapi-credential", "An operation's success response gives a field of sensitivity: credential (SPEC.md §5)", E),
     rule("openapi-refusal", "A refusal's status or code is no response of its operation, or a 4xx or a code of the operation is no refusal (SPEC.md §5)", E),
     rule("openapi-security", "An action that needs something has no security requirement, or one that needs nothing has one (SPEC.md §5)", E),
+    rule("claims-source", "A source of the claims is not there, or is no OpenAPI document or route tree the check reads (SPEC.md §15)", E),
+    rule("claim-missing", "An operation or a page of a source has no entry in the claims (SPEC.md §15)", E),
+    rule("claim-gone", "The claims have an entry for an operation, a page or a source that is not there (SPEC.md §15)", E),
+    rule("claim-twice", "The claims give an operation or a page two entries (SPEC.md §15)", E),
+    rule("claim-flow-unknown", "The claims name a flow that is not under their folder (SPEC.md §15)", E),
+    rule("claim-unlisted", "A flow the claims name does not list the operation or the page back, or lists one the claims do not give it (SPEC.md §15)", E),
+    rule("claim-entity-unknown", "The claims class an operation or a page as a resource no domain has (SPEC.md §15)", E),
+    rule("claim-pending", "An operation or a page whose flow has no graph yet: counted, and fails nothing (SPEC.md §15)", N),
     rule("graph-warning", "Another warning of the graph", E),
     rule("nav-problem", "A problem of the navigation graph", E),
     rule("nav-note", "A note on the navigation graph", W),
@@ -1714,6 +1723,12 @@ fn found(dirs: &[String], app: Option<&str>) -> Report {
         let at = At { line: p.line, column: p.column };
         results.push(result(p.rule, &p.file, at, p.message.clone(), &p.graph, p.element.clone()));
     }
+    // each operation and page of the product claimed by a flow that lists it back, or classed (SPEC.md §15)
+    let claims = check_claims(&files, app.as_deref());
+    for p in &claims.problems {
+        let at = At { line: p.line, column: p.column };
+        results.push(result(p.rule, &p.file, at, p.message.clone(), &p.graph, p.element.clone()));
+    }
     in_check_order(&mut results);
 
     // what --no-app did not look for, said once rather than as a finding each (SPEC.md §10)
@@ -1728,6 +1743,10 @@ fn found(dirs: &[String], app: Option<&str>) -> Report {
         // the OpenAPI documents, once a domain names one
         if openapi.documents > 0 {
             what.push(count(openapi.documents, "OpenAPI document"));
+        }
+        // the sources of the claims, once there are claims
+        if claims.sources > 0 {
+            what.push(of(claims.sources, "source of claims", "sources of claims"));
         }
         let last = what.pop().unwrap_or_default();
         said.push(format!(
@@ -1858,11 +1877,14 @@ fn check_run(args: &[String]) -> i32 {
             let new = if new_notes > 0 { format!(" ({new_notes} new)") } else { String::new() };
             format!(", {}{new}", count(notes.len(), "missing changes note"))
         };
+        // the operations and pages the claims say are pending (SPEC.md §15), once there is one
+        let pending = results.iter().filter(|r| r.rule == "claim-pending").count();
+        let pending = if pending == 0 { String::new() } else { format!(", {}", count(pending, "pending claim")) };
         for s in &report.said {
             eprintln!("delurio check: note: {s}");
         }
         eprintln!(
-            "delurio check: {}, {}, {}{gaps}{missing_notes}; exit {exit_code}",
+            "delurio check: {}, {}, {}{gaps}{missing_notes}{pending}; exit {exit_code}",
             count(graphs, "graph"),
             count(errors, "error"),
             count(warnings, "warning")

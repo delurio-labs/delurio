@@ -9,6 +9,7 @@ pub mod affected;
 pub mod anchors;
 pub mod changes;
 pub mod check;
+pub mod claims;
 pub mod compare;
 pub mod config;
 pub mod coverage;
