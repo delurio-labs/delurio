@@ -10,17 +10,15 @@ use std::process::Command;
 use delurio_core::check::{VERSION, sha256_hex};
 use delurio_core::config::{self, App, Config, DEFAULT_BASELINE, numbers};
 use delurio_core::nodepath::{cwd, join2, relative};
-use delurio_core::release::{EXE, READS_FILE_SINCE, binary_in, cache_root, release_dir};
+use delurio_core::release::{
+    EXE, READS_FILE_SINCE, RELEASES, SUMS, asset, asset_at, binary_in, cache_root, checksum_in, release_dir,
+};
 
 /// the first release that gives a graph's clauses
 pub const CITES_SINCE: (u64, u64, u64) = (0, 30, 0);
 
 /// the first release that replays from the command line
 pub const REPLAYS_SINCE: (u64, u64, u64) = (0, 29, 0);
-
-/// where the releases are: each release's assets under `v<version>/`. `DELURIO_RELEASES` names a mirror with the same
-/// layout, an HTTPS address or a folder: a mirror belongs to a machine or an organisation, not to a project.
-pub const RELEASES: &str = "https://github.com/delurio-labs/delurio/releases/download";
 
 /// set for the release a switch runs, so it runs the command rather than switching again
 const PINNED_RUN: &str = "DELURIO_PINNED_RUN";
@@ -162,29 +160,6 @@ pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<Str
     out
 }
 
-/// the platform of this build, as the release names its binary (`delurio-v<version>-<platform>`), the npm package's
-/// platform packages alike; None where no release carries one
-pub const PLATFORM: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "musl")) {
-    Some("linux-x64-musl")
-} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-    Some("linux-x64-gnu")
-} else if cfg!(all(target_os = "linux", target_arch = "aarch64", target_env = "musl")) {
-    Some("linux-arm64-musl")
-} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    Some("linux-arm64-gnu")
-} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-    Some("darwin-arm64")
-} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-    Some("win32-x64-msvc")
-} else {
-    None
-};
-
-/// where a release's asset is: an HTTPS address, or a file of a mirror that is a folder
-fn asset_at(base: &str, version: &str, asset: &str) -> String {
-    format!("{}/v{version}/{asset}", base.trim_end_matches('/'))
-}
-
 /// An asset of a release, its bytes: copied from a mirror that is a folder, or fetched over HTTPS with curl (on
 /// macOS, Windows and nearly every Linux, and every CI runner); nothing is fetched over plain HTTP.
 fn fetch(at: &str) -> Result<Vec<u8>, String> {
@@ -218,14 +193,6 @@ fn fetch(at: &str) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// the checksum SHA256SUMS gives the asset (`<hex>  <name>`, or `<hex> *<name>`)
-fn checksum_in(sums: &str, asset: &str) -> Option<String> {
-    sums.lines().find_map(|l| {
-        let (hex, name) = l.trim_end().split_once(' ')?;
-        (name.trim_start().trim_start_matches('*') == asset).then(|| hex.to_ascii_lowercase())
-    })
-}
-
 /// The pinned release's binary in the user's cache, fetched into it once where it is not there: the binary of this
 /// platform, checked against the release's SHA256SUMS before it is kept. The reason where it cannot be had.
 pub fn pinned_binary(version: &str) -> Result<String, String> {
@@ -235,12 +202,12 @@ pub fn pinned_binary(version: &str) -> Result<String, String> {
     if Path::new(&binary).is_file() {
         return Ok(binary);
     }
-    let platform = PLATFORM.ok_or("no release is built for this platform")?;
+    let asset = asset(version).ok_or("no release is built for this platform")?;
+    // a mirror belongs to a machine or an organisation, not to a project
     let base = std::env::var("DELURIO_RELEASES").ok().filter(|b| !b.is_empty()).unwrap_or(RELEASES.to_string());
-    let asset = format!("delurio-v{version}-{platform}{EXE}");
     let at = asset_at(&base, version, &asset);
     eprintln!("delurio: fetching delurio {version} from {at}, once: it is kept in {dir}");
-    let sums = fetch(&asset_at(&base, version, "SHA256SUMS"))?;
+    let sums = fetch(&asset_at(&base, version, SUMS))?;
     let want = checksum_in(&String::from_utf8_lossy(&sums), &asset)
         .ok_or_else(|| format!("its SHA256SUMS names no {asset}: the release has no binary for this platform"))?;
     let bytes = fetch(&at)?;
@@ -502,19 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn checksums_as_sha256sum_writes_them() {
-        let sums = "AB12  delurio-v0.27.0-linux-x64-gnu\ncd34 *delurio-v0.27.0-win32-x64-msvc.exe\n";
-        assert_eq!(checksum_in(sums, "delurio-v0.27.0-linux-x64-gnu").as_deref(), Some("ab12"));
-        assert_eq!(checksum_in(sums, "delurio-v0.27.0-win32-x64-msvc.exe").as_deref(), Some("cd34"));
-        assert_eq!(checksum_in(sums, "delurio-v0.27.0-darwin-arm64"), None);
-    }
-
-    #[test]
     fn releases_are_fetched_over_https_only() {
         assert!(fetch("http://example.com/v0.27.0/SHA256SUMS").unwrap_err().contains("HTTPS only"));
-        assert_eq!(
-            asset_at("https://mirror.example/delurio/", "0.27.0", "SHA256SUMS"),
-            "https://mirror.example/delurio/v0.27.0/SHA256SUMS"
-        );
     }
 }

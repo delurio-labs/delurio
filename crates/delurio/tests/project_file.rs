@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use delurio::project::PLATFORM;
 use delurio_core::check::{VERSION, sha256_hex};
+use delurio_core::release::PLATFORM;
 
 const BIN: &str = env!("CARGO_BIN_EXE_delurio");
 
