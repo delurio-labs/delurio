@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
-use crate::check::{CheckResult, Report, SKIP, check_folders, graph_dirs, graph_files, in_check_order};
+use crate::check::{CheckResult, Report, SKIP, check_part, graph_dirs, graph_files, in_check_order};
 use crate::claims::invoked;
 use crate::js;
 use crate::nodepath::{basename, dirname, join2, resolve1};
@@ -114,7 +114,7 @@ pub fn unit_of<'u>(file: &str, units: &'u [String]) -> Option<&'u str> {
 /// `sources`: the findings on the unit's files are the whole check's on them, and those it gives on another's files
 /// (a kit's own, where the kit lies elsewhere) the whole check gives too
 pub fn check_unit(unit: &str, app: Option<&str>, sources: &Arc<dyn Sources>) -> Report {
-    sources::reading(sources.clone(), || check_folders(&[unit.to_string()], app))
+    sources::reading(sources.clone(), || check_part(&[unit.to_string()], app))
 }
 
 /// the check of the files of no unit: `delurio check <root>` on the folder with every unit's files hidden but its
@@ -167,7 +167,7 @@ pub fn check_shared(root: &str, units: &[String], app: Option<&str>, sources: &A
         }
         Arc::new(over) as Arc<dyn Sources>
     });
-    let mut report = sources::reading(hidden, || check_folders(std::slice::from_ref(&root), app));
+    let mut report = sources::reading(hidden, || check_part(std::slice::from_ref(&root), app));
     report.results.retain(|r| unit_of(&r.file, units).is_none());
     report
 }

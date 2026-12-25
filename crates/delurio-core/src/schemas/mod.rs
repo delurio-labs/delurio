@@ -336,7 +336,7 @@ fn visit(
 }
 
 // edits between two names, a swap of two neighbours counting as one (titel, title)
-fn distance(a: &str, b: &str) -> usize {
+pub(crate) fn distance(a: &str, b: &str) -> usize {
     let a: Vec<u16> = a.encode_utf16().collect();
     let b: Vec<u16> = b.encode_utf16().collect();
     let mut d: Vec<Vec<usize>> =

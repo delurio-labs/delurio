@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use delurio_core::check::{check_main, mark_baseline, sarif_text};
+use delurio_core::check::{check_main, check_part_main, mark_baseline, sarif_text};
 use delurio_core::sources::{self, Overlay, Sources};
 use delurio_core::units::check_shared;
 
@@ -26,8 +26,10 @@ pub type Buffers = BTreeMap<String, Option<Arc<str>>>;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Run {
-    /// `delurio check <folder>`: a unit's (T1), or the whole folder's (T2, and T1 where it is checked whole)
+    /// `delurio check <folder>`: the whole folder's (T2, and T1 where it is checked whole)
     Check { folder: String },
+    /// a unit's check (T1), as `Check` but for its citations, which name graphs a unit does not read (SPEC.md §16)
+    Unit { folder: String },
     /// the check of the files of no unit (`units::check_shared`): T1 of a shared file
     Shared { root: String, units: Vec<String> },
 }
@@ -72,7 +74,7 @@ impl Request {
     /// `unit-findings-equal-the-check`)
     pub fn part(plan: &Plan, part: &Part, reads: &Reads, buffers: &Buffers, settings: &Settings) -> Request {
         let run = match part {
-            Part::Unit(unit) => Run::Check { folder: unit.clone() },
+            Part::Unit(unit) => Run::Unit { folder: unit.clone() },
             Part::Shared => Run::Shared { root: plan.root.clone(), units: plan.units.to_vec() },
             Part::Whole => Run::Check { folder: plan.root.clone() },
         };
@@ -168,6 +170,10 @@ pub fn child_main() -> i32 {
         Run::Check { folder } => {
             let args = request.check_args(folder);
             sources::reading(sources, || check_main(&args))
+        }
+        Run::Unit { folder } => {
+            let args = request.check_args(folder);
+            sources::reading(sources, || check_part_main(&args))
         }
         Run::Shared { root, units } => {
             let mut report = check_shared(root, units, request.app.as_deref(), &sources);

@@ -9,6 +9,7 @@ pub mod affected;
 pub mod anchors;
 pub mod changes;
 pub mod check;
+pub mod cite;
 pub mod claims;
 pub mod claims_change;
 pub mod compare;

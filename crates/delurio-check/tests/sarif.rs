@@ -88,6 +88,20 @@ fn every_finding_of_the_examples_reads_back_as_the_check_found_it() {
 }
 
 #[test]
+fn a_citation_in_code_reads_back_at_its_file() {
+    let root = temp("citations");
+    std::fs::create_dir_all(format!("{root}/graphs/a")).unwrap();
+    std::fs::create_dir_all(format!("{root}/src")).unwrap();
+    let flow = "schema: delurio-graph/0\nkind: flow\nid: a.b\ntitle: A\ninitial: s\nstates:\n  s: { type: final }\n";
+    std::fs::write(format!("{root}/graphs/a/flow.yaml"), flow).unwrap();
+    std::fs::write(format!("{root}/delurio.yaml"), "delurio: 0.29.0\ncheck: { citations: [src] }\n").unwrap();
+    std::fs::write(format!("{root}/src/a.ts"), "// F(b) `s`, F(b) `t`\n").unwrap();
+    let report = check_folders(&[format!("{root}/graphs")], Some(&root));
+    assert!(report.results.iter().any(|r| r.rule == "citation-unknown" && r.file.ends_with("src/a.ts")));
+    round_trip(&report, true);
+}
+
+#[test]
 fn a_finding_read_back_has_its_findings_range_in_every_script() {
     let root = temp("ranges");
     let unit = format!("{root}/düzenle-日本語");

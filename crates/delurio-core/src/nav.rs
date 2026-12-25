@@ -497,7 +497,7 @@ fn spread(target: &mut Object, v: Option<&Value>) {
 
 // nav.yaml may extend a generated file (nav.extracted.yaml): its pages, guards and entries come first, and the hand-written
 // file adds to them or overrides single fields of a page. A guard may not be defined twice with different text.
-fn merge_docs(base: &Value, hand: &Value) -> Result<Object> {
+pub(crate) fn merge_docs(base: &Value, hand: &Value) -> Result<Object> {
     let hand_pages = hand.get_object("pages");
     let mut pages = Object::new();
     for (id, p) in base.get_object("pages").into_iter().flat_map(Object::iter) {

@@ -34,7 +34,7 @@ pub struct HandOver {
 const SKIP: [&str; 4] = ["viz", "video", "node_modules", ".git"];
 
 // the root to search: the nearest folder called `graphs` above the graph, else the graph's parent
-fn root_of(dir: &str) -> String {
+pub(crate) fn root_of(dir: &str) -> String {
     let mut d = dir.to_string();
     for _ in 0..5 {
         if nodepath::basename(&d) == "graphs" {

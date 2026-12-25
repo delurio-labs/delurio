@@ -50,19 +50,23 @@ pub fn read(sarif: &str, cwd: &str) -> Result<Found, String> {
         .flatten()
         .filter_map(|n| n.pointer("/message/text").and_then(Value::as_str).map(str::to_string))
         .collect();
+    // a citation in the application's code is under its folder, which is said from the one the child ran in
+    let app = run.pointer("/originalUriBaseIds/APPROOT/uri").and_then(Value::as_str).unwrap_or(".").to_string();
     let results = run
         .get("results")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .enumerate()
-        .map(|(i, r)| result(r, cwd).ok_or_else(|| format!("the check's SARIF result {i} is not one delurio writes")))
+        .map(|(i, r)| {
+            result(r, cwd, &app).ok_or_else(|| format!("the check's SARIF result {i} is not one delurio writes"))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let exit = i32::try_from(exit).map_err(|_| "the check's exit code is out of range".to_string())?;
     Ok(Found { results, exit, said, version })
 }
 
-fn result(r: &Value, cwd: &str) -> Option<CheckResult> {
+fn result(r: &Value, cwd: &str, app: &str) -> Option<CheckResult> {
     let text = |at: &str| r.pointer(at).and_then(Value::as_str);
     let number = |at: &str| r.pointer(at).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok());
     let level = match text("/level")? {
@@ -72,7 +76,8 @@ fn result(r: &Value, cwd: &str) -> Option<CheckResult> {
         _ => return None,
     };
     let at = "/locations/0/physicalLocation";
-    let file = resolve(&[cwd, text(&format!("{at}/artifactLocation/uri"))?]);
+    let base = if text(&format!("{at}/artifactLocation/uriBaseId")) == Some("APPROOT") { app } else { "." };
+    let file = resolve(&[cwd, base, text(&format!("{at}/artifactLocation/uri"))?]);
     let (line, column) = (number(&format!("{at}/region/startLine"))?, number(&format!("{at}/region/startColumn"))?);
     let rule = text("/ruleId")?;
     let named = text("/locations/0/logicalLocations/0/fullyQualifiedName")?;

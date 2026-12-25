@@ -66,6 +66,9 @@ pub struct Config {
     pub strict: Option<bool>,
     pub baseline: Option<String>,
     pub app: Option<App>,
+    /// `check.citations`, as written (from `dir`): the files and folders whose citations of the graphs are held, one
+    /// left out with a `!` before it (SPEC.md §16); None where the file asks for none
+    pub citations: Option<Vec<String>>,
     pub kit: Option<String>,
     pub locale: Option<String>,
     /// where the file does not follow config.schema.json: errors of the rule `config`, each its place, its words and
@@ -203,6 +206,9 @@ pub fn read(file: &str) -> Result<Config, LoadError> {
         Some(Value::String(a)) if !a.is_empty() => Some(App::Folder(a.clone())),
         _ => None,
     };
+    let citations = check.and_then(|c| c.get_array("citations")).and_then(|list| {
+        list.iter().map(|e| e.as_str().filter(|s| !s.trim_start_matches('!').is_empty()).map(str::to_string)).collect()
+    });
     Ok(Config {
         file: file.clone(),
         dir,
@@ -212,6 +218,7 @@ pub fn read(file: &str) -> Result<Config, LoadError> {
         strict: check.and_then(|c| c.get("strict")).and_then(Value::as_bool),
         baseline: string(check.and_then(|c| c.get("baseline"))),
         app,
+        citations,
         kit: string(page.and_then(|p| p.get("kit"))),
         locale: string(page.and_then(|p| p.get("locale"))),
         problems: {
@@ -276,7 +283,7 @@ mod tests {
     fn read_with_its_settings() {
         let root = tree(&[(
             "delurio.yaml",
-            "# the project's file\ndelurio: 0.27.0\ngraphs: [graphs, apps/web/test]\ncheck:\n  strict: true\n  baseline: graphs/delurio.baseline.sarif\n  app: false\npage:\n  kit: kits/acme\n  locale: tr\n",
+            "# the project's file\ndelurio: 0.27.0\ngraphs: [graphs, apps/web/test]\ncheck:\n  strict: true\n  baseline: graphs/delurio.baseline.sarif\n  app: false\n  citations: [apps, \"!apps/x.test.ts\"]\npage:\n  kit: kits/acme\n  locale: tr\n",
         )]);
         let c = read(&join2(&root, "delurio.yaml")).unwrap();
         assert_eq!(c.version, "0.27.0");
@@ -285,6 +292,7 @@ mod tests {
         assert_eq!(c.graph_folders(), [join2(&root, "graphs"), join2(&root, "apps/web/test")]);
         assert_eq!((c.strict, c.baseline.as_deref()), (Some(true), Some("graphs/delurio.baseline.sarif")));
         assert_eq!(c.app, Some(App::None));
+        assert_eq!(c.citations, Some(vec!["apps".to_string(), "!apps/x.test.ts".to_string()]));
         assert_eq!((c.kit.as_deref(), c.locale.as_deref()), (Some("kits/acme"), Some("tr")));
         assert!(c.problems.is_empty(), "{:?}", c.problems);
         assert_eq!(c.pin_place(&root), "delurio.yaml:2");
