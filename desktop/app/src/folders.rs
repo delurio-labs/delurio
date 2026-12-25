@@ -10,7 +10,7 @@ use delurio_desktop_source::{OpenError, Place};
 use futures::{StreamExt as _, lock::Mutex};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, Entity, Global, PathPromptOptions,
-    QuitMode, Task, WeakEntity,
+    QuitMode, SharedString, Task, WeakEntity,
 };
 
 use crate::{
@@ -267,6 +267,17 @@ pub fn serve(mut requests: Requests, cx: &App) {
         }
     })
     .detach();
+}
+
+/// Has the window in front say this, or the first there is when the system says none is.
+pub(crate) fn say_in_front(text: SharedString, cx: &mut App) {
+    let front = cx.active_window();
+    let all = all(cx);
+    if let Some((_, view)) = all.iter().find(|(window, _)| Some(*window) == front).or(all.first()) {
+        view.update(cx, |view, cx| view.say(text, cx));
+    } else if let Some((_, view)) = started(cx) {
+        view.update(cx, |view, cx| view.tell(text, cx));
+    }
 }
 
 /// Every folder's window.

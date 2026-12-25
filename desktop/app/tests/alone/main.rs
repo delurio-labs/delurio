@@ -1,12 +1,13 @@
-//! What is one for the whole process, in a process of its own: the language.
+//! What is one for the whole process, in a process of its own: the language, the log and the panics' files. One test
+//! each, since the tests of a program run at once.
 
 #[path = "../it/support.rs"]
 #[expect(dead_code, reason = "the other tests use the rest of it")]
 mod support;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, panic};
 
-use delurio_desktop::settings;
+use delurio_desktop::{crash, diagnostics, logs, settings};
 use gpui_kit::TestAppContext;
 
 use support::Desk;
@@ -61,7 +62,7 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
     #[cfg(not(target_os = "macos"))]
     {
         desk.press("f10 down");
-        for menu in ["Dosya", "Düzen", "Görünüm"] {
+        for menu in ["Dosya", "Düzen", "Görünüm", "Yardım"] {
             let tree = desk.tree();
             assert!(tree.contains(&format!("MenuItem \"{menu}\"")), "{tree}");
             assert_turkish(&tree, &english);
@@ -82,4 +83,50 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
     let tree = desk.tree();
     assert!(tree.contains("Region \"Problems\"") && tree.contains("\"This folder isn't checked.\""), "{tree}");
     assert_eq!(std::fs::read_to_string(path).expect("it was written"), "version = 1\nlanguage = \"en\"\n");
+}
+
+#[test]
+fn a_crash_and_the_log_are_written_and_hold_nothing_private() {
+    // put together here, so that none stands in the code as a whole
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let (content, home) = ("say: buy the ring", "/home/ayse/shop/graphs");
+    let dir = tempfile::tempdir().expect("a folder");
+    logs::keep_in(dir.path().join("log")).expect("the log is kept");
+    crash::keep_in(dir.path().join("crashes"));
+
+    log::warn!(target: "delurio_desktop", "read {home}/a.yaml with {token}: found `{content}`");
+    let crashed = std::thread::Builder::new().name("crashing".to_owned()).spawn({
+        let token = token.clone();
+        move || {
+            let text = format!("ş {content}");
+            // Rust's own words quote the text
+            let cut = panic::catch_unwind(|| text[..1].len());
+            assert!(cut.is_err());
+            panic!("no {home}/b.yaml for {token}");
+        }
+    });
+    assert!(crashed.expect("a thread").join().is_err());
+
+    let files = std::fs::read_dir(dir.path().join("crashes")).expect("the folder is there");
+    let files: Vec<_> =
+        files.map(|file| std::fs::read_to_string(file.expect("listed").path()).expect("it can be read")).collect();
+    let of_this: Vec<_> = files.iter().filter(|text| text.contains("thread: crashing")).collect();
+    assert_eq!(of_this.len(), 2, "{files:#?}");
+    let copied = diagnostics::text();
+    let log = std::fs::read_to_string(dir.path().join("log/desktop.log")).expect("the log is there");
+    for text in of_this.into_iter().chain([&copied]) {
+        for version in ["delurio-desktop ", "delurio-core ", "GPUI ", "gpui-kit "] {
+            assert!(text.contains(version), "no {version} in {text}");
+        }
+    }
+    for text in files.iter().chain([&copied, &log]) {
+        for private in [&token, content, "ayse"] {
+            assert!(!text.contains(private), "{private} in {text}");
+        }
+        if let Some(home) = std::env::home_dir().filter(|home| home.parent().is_some()) {
+            assert!(!text.contains(&*home.to_string_lossy()), "the home folder in {text}");
+        }
+    }
+    assert!(copied.contains("WARN delurio_desktop: read ~/shop/graphs/a.yaml with <secret>: found \"…\""), "{copied}");
+    assert!(copied.contains("ERROR delurio_desktop: panicked at "), "{copied}");
 }

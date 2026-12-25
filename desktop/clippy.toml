@@ -2,3 +2,16 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
+
+# The app opens no connection: what it logs, counts and writes of a crash stays on the computer. The one part that may
+# is to be the download of the version a repository pins, which will say so where it does.
+disallowed-types = [
+  { path = "std::net::TcpStream", reason = "the app opens no connection" },
+  { path = "std::net::TcpListener", reason = "the app opens no connection" },
+  { path = "std::net::UdpSocket", reason = "the app opens no connection" },
+]
+disallowed-methods = [
+  { path = "gpui::App::http_client", reason = "the app opens no connection" },
+  { path = "gpui::App::set_http_client", reason = "the app opens no connection" },
+  { path = "gpui::App::open_url", reason = "a browser opens a connection for the app" },
+]

@@ -6,7 +6,7 @@ use gpui_kit::TestAppContext;
 use crate::support::Desk;
 
 const ORDER: &str = "cafe/order.yaml";
-const MENUS: [&str; 3] = ["File", "Edit", "View"];
+const MENUS: [&str; 4] = ["File", "Edit", "View", "Help"];
 
 fn text(desk: &mut Desk) -> String {
     let view = desk.view.clone();
@@ -46,9 +46,15 @@ async fn f10_goes_to_the_bar_and_the_arrows_round_it(cx: &mut TestAppContext) {
     desk.press("down end");
     assert!(desk.tree_of("MenuBar").contains("\"File\" on_action=[\"Click\",\"Focus\"] expanded=true"));
     desk.press("escape f10");
-    for (key, menu) in
-        [("right", "Edit"), ("right", "View"), ("right", "File"), ("left", "View"), ("home", "File"), ("end", "View")]
-    {
+    for (key, menu) in [
+        ("right", "Edit"),
+        ("right", "View"),
+        ("right", "Help"),
+        ("right", "File"),
+        ("left", "Help"),
+        ("home", "File"),
+        ("end", "Help"),
+    ] {
         desk.press(key);
         assert_eq!(desk.keyboard(), format!("MenuItem \"{menu}\""), "{key}");
     }
@@ -115,10 +121,19 @@ async fn the_theme_in_use_is_marked(cx: &mut TestAppContext) {
         });
         assert_eq!(now, (chosen, dark), "{item}");
 
-        desk.press("f10 end down");
+        desk.press("f10 end left down");
         let menu = desk.tree_of("Menu");
         let marked: Vec<_> = menu.lines().filter(|line| line.contains("toggled=\"True\"")).collect();
         assert!(marked.len() == 1 && marked[0].contains(item), "{item}: {menu}");
         desk.press("escape");
     }
+}
+
+#[gpui_kit::test]
+async fn help_copies_the_diagnostics_and_says_so(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx).await;
+    choose(&mut desk, "Help", "Copy diagnostics");
+    let copied = desk.cx.read_from_clipboard().and_then(|item| item.text()).expect("something was copied");
+    assert!(copied.starts_with("delurio-desktop ") && copied.contains("\ngpui-kit "), "{copied}");
+    assert!(desk.tree().contains("Status \"Diagnostics copied: "), "{}", desk.tree());
 }

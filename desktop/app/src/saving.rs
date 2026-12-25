@@ -4,7 +4,7 @@ use delurio_desktop_source::SaveError;
 use futures::future::join_all;
 use gpui_kit::{App, AppContext as _, Entity, Task};
 
-use crate::{panels::FilePanel, window::MainView, words::words};
+use crate::{panels::FilePanel, usage, window::MainView, words::words};
 
 /// A file and the window's content it is open in.
 pub(crate) type OpenFile = (Entity<MainView>, Entity<FilePanel>);
@@ -29,6 +29,9 @@ pub(crate) fn save(files: Vec<OpenFile>, cx: &mut App) -> Task<Option<Entity<Mai
         let written = join_all(writes).await;
         cx.update(|cx| {
             let mut failed = None;
+            if written.iter().any(|(_, saved)| saved.is_ok()) {
+                usage::saved(cx);
+            }
             for ((view, file), (text, saved)) in files.into_iter().zip(written) {
                 let (saved, why) = match saved {
                     Ok(saved) => (Some((saved, &*text)), None),
@@ -45,6 +48,7 @@ pub(crate) fn save(files: Vec<OpenFile>, cx: &mut App) -> Task<Option<Entity<Mai
                     why => Some(why.to_string()),
                 };
                 if let Some(why) = why {
+                    log::warn!("a file was not saved: {why}");
                     let path = file.read(cx).path().clone();
                     view.update(cx, |view, cx| view.say_not_saved(&path, &why, cx));
                 }

@@ -21,8 +21,10 @@ futures.workspace = true
 gpui-kit.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
+log.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
@@ -31,7 +33,6 @@ thiserror.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]
-regex.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 insta.workspace = true
 proptest.workspace = true

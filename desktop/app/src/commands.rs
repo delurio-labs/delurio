@@ -7,7 +7,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    closing,
+    closing, diagnostics,
     panels::Side,
     settings, settings_window,
     theme::{self, Choice},
@@ -61,6 +61,8 @@ actions!(
         UseDarkTheme,
         /// Shows the settings, in a window of their own.
         OpenSettings,
+        /// Copies what a bug report needs: the versions, and the last lines of the log.
+        CopyDiagnostics,
     ]
 );
 
@@ -110,6 +112,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &UseLightTheme, cx| choose_theme(Choice::Light, cx));
     cx.on_action(|_: &UseDarkTheme, cx| choose_theme(Choice::Dark, cx));
     cx.on_action(|_: &OpenSettings, cx| settings_window::show(cx));
+    cx.on_action(|_: &CopyDiagnostics, cx| diagnostics::copy(cx));
     set_system_menus(cx);
 }
 
@@ -166,6 +169,11 @@ fn themes(cx: &App) -> [Entry; 3] {
     ]
 }
 
+/// N:desktop `notModeled`: Help copies the diagnostics, and opens nothing.
+fn help() -> MenuModel {
+    MenuModel { name: words!("Menu.help"), entries: vec![command(words!("Menu.copyDiagnostics"), CopyDiagnostics)] }
+}
+
 /// The start window's menus as they are now.
 pub(crate) fn start_menus(cx: &App) -> Vec<MenuModel> {
     let file = vec![
@@ -180,6 +188,7 @@ pub(crate) fn start_menus(cx: &App) -> Vec<MenuModel> {
     vec![
         MenuModel { name: words!("Menu.file"), entries: file },
         MenuModel { name: words!("Menu.view"), entries: themes(cx).into() },
+        help(),
     ]
 }
 
@@ -234,5 +243,6 @@ pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
             ],
         },
         MenuModel { name: words!("Menu.view"), entries: view },
+        help(),
     ]
 }

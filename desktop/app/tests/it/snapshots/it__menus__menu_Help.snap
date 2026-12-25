@@ -1,0 +1,6 @@
+---
+source: app/tests/it/menus.rs
+expression: "desk.tree_of(\"Menu\")"
+---
+Menu "Help" on_action=["Focus"] <- keyboard
+  MenuItem "Copy diagnostics" on_action=["Click"] selected=false position_in_set=1 size_of_set=1

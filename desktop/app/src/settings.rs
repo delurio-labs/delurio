@@ -55,6 +55,10 @@ pub fn follow_system_language(cx: &mut App) {
 /// Takes the settings from this file, which need not be there, and keeps them there from now on.
 pub fn keep_in(path: PathBuf, cx: &mut App) {
     let (file, settings, problems) = SettingsFile::open(path);
+    if !problems.is_empty() {
+        // no key by its name: the person may have put anything there
+        log::warn!("parts of the settings file that cannot be used: {}", problems.len());
+    }
     cx.update_global::<Known, _>(|known, _| {
         *known = Known { settings, file: Some(file), problems, system: known.system, ..Known::default() };
     });
@@ -88,6 +92,7 @@ pub(crate) fn change(change: impl FnOnce(&mut Settings), cx: &mut App) {
             // said already, as what is wrong with the file
             Err(_) if matches!(known.problems[..], [Problem::Later | Problem::Unread(_)]) => {}
             Err(error) => {
+                log::warn!("the settings were not written: {error}");
                 known.outcome = Some(Outcome::NotKept(error));
             }
         }

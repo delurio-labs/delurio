@@ -52,7 +52,7 @@ async fn a_theme_is_chosen_by_keyboard_and_kept(cx: &mut TestAppContext) {
     assert_eq!(read(&path), "version = 1\ntheme = \"dark\"\n");
 
     // the menu says the same thing, and is another way to it
-    desk.press("f10 end down");
+    desk.press("f10 end left down");
     let marked = desk.tree_of("Menu");
     assert!(marked.lines().any(|line| line.contains("Dark theme") && line.contains("toggled=\"True\"")), "{marked}");
     desk.press("escape");

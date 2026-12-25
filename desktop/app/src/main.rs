@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use delurio_check::child::Program;
 use delurio_core::release;
 use delurio_desktop::instance::{self, Instance};
-use delurio_desktop::{folders, journal, judges, language, recents, settings};
+use delurio_desktop::{crash, folders, journal, judges, language, logs, recents, settings, usage};
 
 /// The hidden command a check runs as, in a process of its own: [`Program::this`].
 const CHECK: &str = "__check";
@@ -44,11 +44,23 @@ fn run() -> anyhow::Result<()> {
         Instance::Told => return Ok(()),
     };
 
+    if let Some(place) = crash::place() {
+        crash::keep_in(place);
+    }
+    // with none, the app works as well, and has nothing to copy
+    if let Some(place) = logs::place() {
+        let _ = logs::keep_in(place);
+    }
+    log::info!("the app starts, version {}", env!("CARGO_PKG_VERSION"));
+
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
         delurio_desktop::init(cx);
         settings::follow_system_language(cx);
         if let Some(place) = settings::place() {
             settings::keep_in(place, cx);
+        }
+        if let Some(place) = usage::place() {
+            usage::keep_in(place, cx);
         }
         folders::watch(cx);
         match Program::this() {
@@ -61,12 +73,16 @@ fn run() -> anyhow::Result<()> {
             judges::releases_in(cache, cx);
         }
         // with none, quitting asks about edits that are not saved
-        if let Some(place) = journal::place() {
-            let _ = journal::keep_in(place, cx);
+        if let Some(place) = journal::place()
+            && let Err(error) = journal::keep_in(place, cx)
+        {
+            log::warn!("edits are not kept between runs: {error}");
         }
         // and the start window lists what opens from now on
-        if let Some(place) = recents::place() {
-            let _ = recents::keep_in(place, cx);
+        if let Some(place) = recents::place()
+            && let Err(error) = recents::keep_in(place, cx)
+        {
+            log::warn!("the folders opened are not kept between runs: {error}");
         }
         cx.spawn(async move |cx| {
             let shown = match folder {
@@ -82,6 +98,7 @@ fn run() -> anyhow::Result<()> {
                     cx.update(|cx| folders::serve(requests, cx));
                 }
                 Err(error) => {
+                    log::error!("the window did not open: {error:#}");
                     FAILED.get_or_init(|| error.context("the window did not open"));
                     cx.update(|cx| cx.quit());
                 }
