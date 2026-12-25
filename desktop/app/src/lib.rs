@@ -17,6 +17,7 @@ mod lines;
 mod listed;
 mod menu_bar;
 pub mod panels;
+mod pinned;
 mod places;
 pub mod recents;
 mod release;

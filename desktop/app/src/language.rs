@@ -13,7 +13,10 @@ use std::{
 
 use delurio_check::child::Program;
 use delurio_desktop_source::Place;
-use delurio_lsp::uri::{path_of, uri_of};
+use delurio_lsp::{
+    Judging,
+    uri::{path_of, uri_of},
+};
 use futures::{
     FutureExt as _, StreamExt as _,
     channel::{mpsc, oneshot},
@@ -110,11 +113,6 @@ impl Found {
         format!("{} {}", self.rule, self.message)
     }
 
-    /// The version that found it, in a folder that pins none.
-    pub(crate) fn unpinned(&self) -> Option<&str> {
-        self.from.as_deref()?.strip_suffix(", no pin")
-    }
-
     fn said(&self, now: SystemTime, rule: &str) -> String {
         let mut words = self.tier.clone().unwrap_or_default();
         if let Some(since) = self.old_since {
@@ -196,11 +194,14 @@ impl Language {
         // either ends once this end of the connection is gone, with the window or a pin that changed; one that ended
         // before is told of by the end of its news
         let send: Box<dyn Fn(Message)> = match judge {
-            Judge::App => Box::new(serve_here(program, tell)?),
-            Judge::Release { binary, .. } => {
-                let sender = release::serve(binary, tell)?;
+            Judge::App => Box::new(serve_here(program, Judging::Pinned, tell)?),
+            Judge::SessionOwn(_) => Box::new(serve_here(program, Judging::ThisSession, tell)?),
+            Judge::OnSave(release) => Box::new(serve_here(program, Judging::OnSave(release.clone()), tell)?),
+            Judge::Release(kept) => {
+                let sender = release::serve(&kept.binary, tell)?;
                 Box::new(move |message| drop(sender.send(message)))
             }
+            Judge::Absent(version) => return Err(io::Error::other(format!("{version} is not here"))),
         };
         let served = if served.is_empty() { root.clone() } else { format!("{root}/{served}") };
 
@@ -428,10 +429,14 @@ impl Language {
 }
 
 /// Starts this app's own server, on a thread. What it says goes to `tell`, which is closed when it ends.
-fn serve_here(program: Program, tell: mpsc::UnboundedSender<Message>) -> io::Result<impl Fn(Message) + use<>> {
+fn serve_here(
+    program: Program,
+    judging: Judging,
+    tell: mpsc::UnboundedSender<Message>,
+) -> io::Result<impl Fn(Message) + use<>> {
     let (server, Connection { sender, receiver }) = Connection::memory();
     thread::Builder::new().name("language".to_owned()).stack_size(STACK).spawn(move || {
-        delurio_lsp::serve(&server, program);
+        delurio_lsp::serve_as(&server, program, judging);
     })?;
     thread::Builder::new().name("language-news".to_owned()).spawn(move || {
         for message in receiver {
@@ -484,6 +489,12 @@ mod tests {
                 true,
                 1,
                 "T1, 1 minute old, from 0.29.0, no pin: nothing leads to it (state-unreachable)",
+            ),
+            (
+                "delurio 0.29.0, not the pinned 0.28.0 T0",
+                false,
+                0,
+                "T0, from 0.29.0, not the pinned 0.28.0: nothing leads to it (state-unreachable)",
             ),
             ("delurio", false, 0, "nothing leads to it (state-unreachable)"),
         ] {

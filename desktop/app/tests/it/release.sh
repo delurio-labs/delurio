@@ -1,7 +1,18 @@
 #!/bin/sh
 # A release's binary as the app runs it, `delurio lsp`: it finds one thing in every file it is shown, "judged by" the
-# folder it is kept in, which is named after its version, and the folder it serves. It dies when a `!` is typed.
+# folder it is kept in, which is named after its version, and the folder it serves. It dies when a `!` is typed. As
+# `delurio check <folder> --format sarif` it finds the same in the folder's flow.yaml, with the first line of that.
 LC_ALL=C
+if [ "$1" = check ]; then
+    echo "$@" >> "$(dirname "$0")/ran"
+    version=$(basename "$(dirname "$0")")
+    IFS= read -r first < "$2/flow.yaml"
+    printf '{"runs":[{"tool":{"driver":{"version":"%s"}},"invocations":[{"exitCode":0}],"results":[{"ruleId":"who",
+        "level":"warning","message":{"text":"judged by %s: %s"},"locations":[{"physicalLocation":{
+        "artifactLocation":{"uri":"%s/flow.yaml"},"region":{"startLine":1,"startColumn":1}},
+        "logicalLocations":[{"fullyQualifiedName":"shop/flow"}]}]}]}]}' "$version" "$version" "$first" "$2"
+    exit 0
+fi
 [ "$1" = lsp ] || exit 1
 echo "$$" >> "$(dirname "$0")/ran"
 ulimit -S -d > "$(dirname "$0")/held"
