@@ -150,6 +150,7 @@ pub enum FileKind {
     Tutorial,
     Binding,
     Gaps,
+    Claims,
 }
 
 impl FileKind {
@@ -164,6 +165,7 @@ impl FileKind {
             Some(SchemaKind::Needs) => Some(FileKind::Needs),
             Some(SchemaKind::Binding) => Some(FileKind::Binding),
             Some(SchemaKind::Gaps) => Some(FileKind::Gaps),
+            Some(SchemaKind::Claims) => Some(FileKind::Claims),
             // names of the code, none of a graph's
             Some(SchemaKind::DomainExtract) => None,
             None => (nodepath::basename(path) == "tutorial.yaml").then_some(FileKind::Tutorial),
@@ -374,7 +376,7 @@ pub(crate) fn key_says(kind: FileKind, path: &[Step]) -> Option<(Kind, Space, Ro
             }
         }
         FileKind::Gaps => at(path, &[P::K("gaps")]).then_some((Kind::Flow, Space::Workspace, r)),
-        FileKind::Needs | FileKind::Tutorial => None,
+        FileKind::Needs | FileKind::Tutorial | FileKind::Claims => None,
     }
 }
 
@@ -578,6 +580,11 @@ pub(crate) fn value_says(kind: FileKind, path: &[Step]) -> Option<Says> {
             }
         }
         FileKind::Gaps => None,
+        FileKind::Claims => at(path, &[P::K("claims"), P::Any, P::Any, P::K("flows"), P::Item]).then_some(Says::Alone(
+            Kind::Flow,
+            Space::Workspace,
+            r,
+        )),
     }
 }
 

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unpkg.com/@delurio/cli@0.30.0/schemas/claims.schema.json",
+  "title": "delurio claims of a product (claims.yaml)",
+  "description": "Every API operation and every page of a product, each claimed by the flows that cover it or classed with why none does, in delurio-graph/0 (SPEC.md §15). It sits at the root of the product's graphs and covers the flows under its folder. An operation or a page with no entry fails the check, and so does an entry for one that is gone.",
+  "type": "object",
+  "required": ["schema", "kind", "id", "sources", "claims"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "description": "The format and its version. Every graph file starts with it.",
+      "const": "delurio-graph/0"
+    },
+    "kind": { "description": "The kind of graph file. A claims.yaml is `claims`.", "const": "claims" },
+    "id": {
+      "type": "string",
+      "description": "The product's id, as its flows' ids begin.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "examples": ["example.notes"]
+    },
+    "title": { "type": "string", "description": "The registry in plain words, for people." },
+    "summary": { "type": "string", "description": "What the registry covers, in a few plain sentences." },
+    "status": {
+      "description": "`proposed`: written, nobody has approved it. `approved`: the owner reviewed and accepted the list.",
+      "enum": ["proposed", "approved"]
+    },
+    "sources": {
+      "type": "object",
+      "description": "What lists the product's operations and pages, each source by a name of its own: an API's OpenAPI documents, or an app's route tree. Every operation and page of a source has an entry under `claims.<source>`.",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/sourceName" },
+      "additionalProperties": { "$ref": "#/$defs/source" },
+      "examples": [{ "api": { "openapi": "api/openapi.json" }, "portal": { "tanstack": "apps/portal/src/routeTree.gen.ts" } }]
+    },
+    "claims": {
+      "type": "object",
+      "description": "The entries of each source, by its name: an operation as `METHOD /path`, a page as its path, a parameter in braces (`/notes/{id}`). Each has one class.",
+      "propertyNames": { "$ref": "#/$defs/sourceName" },
+      "additionalProperties": {
+        "type": "object",
+        "description": "The source's entries: each operation or page once.",
+        "additionalProperties": { "$ref": "#/$defs/claim" }
+      }
+    }
+  },
+  "$defs": {
+    "sourceName": {
+      "type": "string",
+      "description": "A source's name: an API or an app.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "path": {
+      "type": "string",
+      "description": "A file of the application, from its repository root (SPEC.md §9).",
+      "pattern": "^[^\\s:]+$"
+    },
+    "source": {
+      "type": "object",
+      "description": "Where the operations or the pages are read from: `openapi` or `tanstack`, one of them.",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "openapi": {
+          "description": "The API's OpenAPI 3.0 or 3.1 document, JSON or YAML, or a list of them read as one API: an operation two of them have is one operation.",
+          "anyOf": [
+            { "$ref": "#/$defs/path" },
+            { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/path" } }
+          ],
+          "examples": ["api/openapi.json"]
+        },
+        "tanstack": {
+          "$ref": "#/$defs/path",
+          "description": "The route tree TanStack Router generates for the app, `routeTree.gen.ts`. It gives each route's path and no method, so its entries are paths, server routes included.",
+          "examples": ["apps/portal/src/routeTree.gen.ts"]
+        }
+      }
+    },
+    "reason": {
+      "type": "string",
+      "description": "Why no flow covers it, in words.",
+      "pattern": "\\S"
+    },
+    "claim": {
+      "type": "object",
+      "description": "The class of an operation or a page, exactly one: the flows that cover it, or why none does.",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "flows": {
+          "type": "array",
+          "description": "The ids of the flows that cover it. Each lists it back, under `claims` in its flow.yaml or by the route of an action it invokes.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "description": "A flow's id, as its flow.yaml gives it.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "examples": [["example.restoreNote"]]
+        },
+        "resource": {
+          "type": "string",
+          "description": "A plain create, read, update or delete of an entity, by the entity's name in a domain: the domain's policies cover it.",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*$",
+          "examples": ["Note"]
+        },
+        "stateless": { "$ref": "#/$defs/reason", "description": "One request, one answer and no state of its own; why.", "examples": ["the discovery document"] },
+        "system": { "$ref": "#/$defs/reason", "description": "Not for the product's users, such as a health check or metrics; what it is.", "examples": ["the health check of the load balancer"] },
+        "pending": {
+          "type": "object",
+          "description": "A flow that has no graph yet. It is a debt: `delurio claims --base` fails a change that adds one.",
+          "required": ["issue", "until"],
+          "additionalProperties": false,
+          "properties": {
+            "issue": {
+              "description": "Where its graph is tracked: an issue's number, its reference or its address.",
+              "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "pattern": "\\S" }],
+              "examples": [608, "acme/notes#608"]
+            },
+            "until": {
+              "type": "string",
+              "description": "The day its graph is due, YYYY-MM-DD: for people, as no check reads the clock.",
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+              "examples": ["2027-03-31"]
+            }
+          }
+        }
+      }
+    }
+  }
+}

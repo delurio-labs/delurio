@@ -17,6 +17,19 @@
     "domain": { "$ref": "#/$defs/graphId", "description": "The id of the domain graph (domain.yaml) this flow's `invoke` actions and refusal codes come from; a shared domain sits in its own directory." },
     "ui": { "$ref": "#/$defs/graphId", "description": "The id of the UI graph (ui.yaml) of this flow's screens. A flow with no screen (an endpoint, a webhook, an MCP tool, a CI job) has none." },
     "scope": { "$ref": "#/$defs/scope" },
+    "claims": {
+      "type": "object",
+      "description": "The API operations and the pages this flow covers, by the source of claims.yaml that lists them (SPEC.md §15): an operation as `METHOD /path`, a page as its path. claims.yaml names the flow at each of them. An operation that is the route of an action the flow invokes needs no line here.",
+      "minProperties": 1,
+      "propertyNames": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": { "type": "string", "pattern": "^([A-Z]+ )?/\\S*$" }
+      },
+      "examples": [{ "api": ["POST /oauth/token"], "portal": ["/notes/{id}"] }]
+    },
     "decisions": {
       "type": "object",
       "description": "The questions still open in this flow, by id (D1, D2, ...), each with a recommendation and the states it affects.",

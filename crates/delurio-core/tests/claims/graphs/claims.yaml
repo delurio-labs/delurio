@@ -1,0 +1,20 @@
+schema: delurio-graph/0
+kind: claims
+id: shop
+status: proposed
+sources:
+  api: { openapi: [api/openapi.json, api/admin.yaml] }
+  web: { tanstack: web/routeTree.gen.ts }
+claims:
+  api:
+    POST /v1/sign-in: { flows: [shop.signIn] }
+    POST /v1/notes/{id}/archive: { flows: [shop.archive] }
+    GET /v1/notes/{noteId}: { resource: Note }
+    GET /v1/keys: { stateless: "the public keys, the same for everyone" }
+    GET /v1/health: { system: the load balancer's health check }
+    POST /v1/admin/import: { pending: { issue: 12, until: 2027-03-31 } }
+  web:
+    /: { stateless: a page of words }
+    /sign-in: { flows: [shop.signIn] }
+    /notes/{id}: { flows: [shop.archive, shop.signIn] }
+    /files/{...path}: { system: static files }

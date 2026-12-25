@@ -1,0 +1,8 @@
+openapi: 3.0.3
+info: { title: Shop admin, version: "1" }
+servers: [{ url: /v1 }]
+paths:
+  /health:
+    get: { responses: { "200": { description: Up } } }
+  /admin/import:
+    post: { responses: { "202": { description: Started } } }
