@@ -10,7 +10,7 @@
 //! are two equal checks. Each text is kept by its length and a 64-bit hash.
 //!
 //! What lies outside the folder on the disk (the project's file, the application's code under `--app`, a kit named
-//! outside it) is not in the key: an editor that sees it change clears the cache (`clear`). Only what the texts decide
+//! outside it, or in a folder that a link leads to) is not in the key: an editor that sees it change clears the cache (`clear`). Only what the texts decide
 //! is kept: a check that ran (`Found`) or panicked; never one that ran out of memory (its limit decides that), was
 //! killed, or ended otherwise.
 

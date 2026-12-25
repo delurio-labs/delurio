@@ -16,7 +16,7 @@ use crate::error::At;
 use crate::js;
 use crate::nodepath::{basename, dirname, join2, relative, resolve1};
 use crate::schemas::schema_kind_of;
-use crate::sources;
+use crate::sources::{self, read_at_most};
 use crate::starts::root_of;
 use crate::yaml::{key_at, read_yaml};
 
@@ -171,8 +171,7 @@ fn in_code(project: &Config, app: &str, holder: &mut Holder, out: &mut Held) {
     }
     let mut left_out = 0;
     for file in files {
-        let small = std::fs::metadata(&file).is_ok_and(|m| m.len() <= LARGEST);
-        let text = if small { std::fs::read(&file).ok().and_then(|b| String::from_utf8(b).ok()) } else { None };
+        let text = read_at_most(Path::new(&file), LARGEST).ok().and_then(|b| String::from_utf8(b).ok());
         let Some(text) = text else {
             left_out += 1;
             continue;

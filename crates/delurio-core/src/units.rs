@@ -182,7 +182,8 @@ fn every_file(dir: &str, out: &mut Vec<String>) {
         }
         let path = join2(dir, &name);
         match sources::kind(&path) {
-            Some(Kind::Folder) => every_file(&path, out),
+            Some(Kind::Folder) if sources::is_walked(&path) => every_file(&path, out),
+            Some(Kind::Folder) => {}
             Some(_) => out.push(path),
             None => {}
         }

@@ -73,7 +73,7 @@ fn flows_under(root: &str, depth: usize, out: &mut HashMap<String, Value>) {
             continue;
         }
         let sub = nodepath::join2(root, &name);
-        if sources::is_dir(&sub) {
+        if sources::is_walked(&sub) {
             flows_under(&sub, depth - 1, out);
         }
     }

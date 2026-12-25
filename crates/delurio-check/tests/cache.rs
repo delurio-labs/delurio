@@ -120,3 +120,46 @@ fn the_cache_keeps_what_the_texts_decide_and_gives_up_the_oldest() {
     cache.clear();
     assert!(cache.is_empty());
 }
+
+/// Two links that lead back up double the folders at every level, and a walk through them has no end in sight.
+#[cfg(unix)]
+#[test]
+fn no_walk_goes_into_a_folder_that_a_link_leads_to() {
+    use delurio_core::check::{check_folders, graph_dirs, graph_files};
+    use std::os::unix::fs::symlink;
+
+    let dir = std::env::temp_dir().join(format!("delurio-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (graphs, beside) = (dir.join("graphs"), dir.join("beside"));
+    std::fs::create_dir_all(graphs.join("shop")).unwrap();
+    std::fs::create_dir_all(&beside).unwrap();
+    // it names a domain and starts a flow, neither there: both are looked for in every folder
+    let flow = "schema: delurio-graph/0\nkind: flow\nid: shop.buy\ndomain: gone\ninitial: s\nstates:\n  s: { on: { GO: { target: done, starts: { flow: shop.gone } } } }\n  done: { type: final }\n";
+    std::fs::write(graphs.join("shop/flow.yaml"), flow).unwrap();
+    std::fs::write(beside.join("flow.yaml"), flow).unwrap();
+    symlink(beside.join("flow.yaml"), graphs.join("shop/nav.yaml")).unwrap();
+    for name in ["a", "b", "c"] {
+        symlink(&graphs, graphs.join("shop").join(name)).unwrap();
+    }
+    symlink(&beside, graphs.join("beside")).unwrap();
+
+    // the folder given may itself be a link
+    let given = dir.join("given");
+    symlink(&graphs, &given).unwrap();
+    let root = given.to_string_lossy().into_owned();
+    assert_eq!(graph_dirs(&root), [format!("{root}/shop")]);
+    let mut files = Vec::new();
+    graph_files(&root, &mut files);
+    // a file that a link leads to is still read
+    assert_eq!(files, [format!("{root}/shop/flow.yaml"), format!("{root}/shop/nav.yaml")]);
+
+    std::fs::remove_file(graphs.join("shop/nav.yaml")).unwrap();
+    let disk: Arc<dyn Sources> = Arc::new(Disk);
+    let plan = Plan::of(&root, &disk);
+    let reads = plan.reads(&Part::Whole, &disk);
+    let request = Request::folder(&plan, &Settings::default());
+    assert_eq!(Key::of(&request, &reads, &disk).files(), 1);
+    // and the check itself ends
+    assert!(!check_folders(&[root], None).broken);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

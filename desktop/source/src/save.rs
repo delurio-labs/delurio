@@ -10,6 +10,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use delurio_core::sources::{LARGEST, read_at_most};
 use tempfile::NamedTempFile;
 
 use crate::Place;
@@ -69,10 +70,10 @@ impl Place {
     ///
     /// The system's error when the file is not there or cannot be read, and
     /// [`IsADirectory`](io::ErrorKind::IsADirectory) or [`InvalidInput`](io::ErrorKind::InvalidInput) when it is no
-    /// file.
+    /// file, and [`FileTooLarge`](io::ErrorKind::FileTooLarge) when it is over [`LARGEST`].
     pub fn read(&self, file: &str) -> io::Result<File> {
         let real = self.real_path(file)?;
-        let bytes = read_whole(&real)?;
+        let bytes = read_at_most(&real, LARGEST)?;
         Ok(File::new(bytes, self.read_only(file, &real)))
     }
 
@@ -92,7 +93,7 @@ impl Place {
         if let Some(why) = self.read_only(file, &real) {
             return Err(SaveError::ReadOnly(why));
         }
-        match read_whole(&real) {
+        match read_at_most(&real, LARGEST) {
             Ok(bytes) if known.is_on_disk() && bytes == known.bytes() => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound && !known.is_on_disk() => {}
             Ok(_) => return Err(SaveError::ChangedOnDisk),
@@ -160,18 +161,6 @@ fn may_replace(real: &Path) -> bool {
 #[cfg(not(unix))]
 fn may_replace(real: &Path) -> bool {
     !fs::metadata(real).is_ok_and(|metadata| metadata.permissions().readonly())
-}
-
-fn read_whole(path: &Path) -> io::Result<Vec<u8>> {
-    // a pipe would keep whoever opens it waiting
-    let kind = fs::metadata(path)?;
-    if kind.is_dir() {
-        return Err(io::ErrorKind::IsADirectory.into());
-    }
-    if !kind.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file"));
-    }
-    fs::read(path)
 }
 
 /// Puts a file with these bytes at `path`, over the one there or where there is none.
@@ -370,6 +359,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_too_large_is_neither_read_nor_saved_over() -> Outcome {
+        let shop = Shop::with(b"id: old\n")?;
+        let known = shop.place.read(FLOW)?;
+        fs::File::options().write(true).open(shop.path(FLOW))?.set_len(LARGEST + 1)?;
+        assert_matches!(shop.place.read(FLOW), Err(error) if error.kind() == io::ErrorKind::FileTooLarge);
+        let refused = shop.place.save(FLOW, &known, "id: new\n");
+        assert_matches!(refused, Err(SaveError::Io(error)) if error.kind() == io::ErrorKind::FileTooLarge);
+        assert_eq!(fs::metadata(shop.path(FLOW))?.len(), LARGEST + 1);
+        Ok(())
+    }
+
+    #[test]
     fn what_a_dead_process_left_is_swept_and_what_a_live_one_writes_is_not() -> Outcome {
         let shop = Shop::with(b"id: old\n")?;
         let long_ago = SystemTime::now() - 2 * LEFT;
@@ -410,6 +411,18 @@ mod tests {
             assert_eq!(fs::read_to_string(shop.path(FLOW))?, "id: new\n");
             assert_eq!(fs::metadata(shop.path(FLOW))?.permissions().mode() & 0o777, 0o640);
             assert!(fs::symlink_metadata(shop.path("link.yaml"))?.is_symlink());
+            Ok(())
+        }
+
+        /// Opening one would wait for a writer that never comes.
+        #[test]
+        fn a_pipe_is_not_read() -> Outcome {
+            let shop = Shop::with(b"")?;
+            assert!(std::process::Command::new("mkfifo").arg(shop.path("pipe.yaml")).status()?.success());
+            symlink("pipe.yaml", shop.path("link.yaml"))?;
+            for file in ["pipe.yaml", "link.yaml"] {
+                assert_matches!(shop.place.read(file), Err(e) if e.kind() == io::ErrorKind::InvalidInput, "{file}");
+            }
             Ok(())
         }
 

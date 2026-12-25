@@ -154,6 +154,10 @@ fn string(v: Option<&Value>) -> Option<String> {
 /// The project's file at `file`, read: an error of the rule `load` where it cannot be read, is not YAML as a graph file
 /// is (SPEC.md §1), or names no exact release.
 pub fn read(file: &str) -> Result<Config, LoadError> {
+    yaml::with_stack(|| read_here(file))
+}
+
+fn read_here(file: &str) -> Result<Config, LoadError> {
     let file = resolve1(file);
     let fail = |at: At, message: String| LoadError { file: file.clone(), at, message };
     let start = At { line: 1, column: 1 };
@@ -247,6 +251,19 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
         root.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_file_that_nests_deep_is_read_or_refused_on_any_stack() {
+        let nested = |n: usize| format!("delurio: 0.27.0\na: {}1{}\n", "{a: ".repeat(n), "}".repeat(n));
+        let root = tree(&[("delurio.yaml", &nested(999)), ("deeper/delurio.yaml", &nested(100_000))]);
+        // as small as a thread of a pool has on any system
+        let on_little = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || (read(&join2(&root, "delurio.yaml")), read(&join2(&root, "deeper/delurio.yaml"))));
+        let (deep, deeper) = on_little.unwrap().join().unwrap();
+        assert_eq!(deep.unwrap().version, "0.27.0");
+        assert!(deeper.unwrap_err().message.starts_with("not YAML: Maximum call stack size exceeded"));
     }
 
     #[test]

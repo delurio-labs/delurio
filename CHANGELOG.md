@@ -11,6 +11,13 @@ Code names the part of a graph it rests on, by its name, and `delurio cite` give
 - `check`: `citation-unknown`, `citation-ambiguous` and `citation-line`, a citation that names nothing, two things or a line. In a graph's own words they are warnings and are always read. In code they are errors, and only the files and folders that `check.citations` of `delurio.yaml` lists are read, so nothing changes for a project that does not ask. In SARIF a finding in code is under the base `APPROOT`.
 - What to do on an upgrade: nothing, unless a graph's words cite another graph's part wrongly, which is now a warning. To hold your code's citations, add `check.citations`.
 
+A pipe, a link that leads back up or a pin nested deep, in a folder that may be anyone's, no longer hangs or ends a command or the desktop editor ([#93](https://github.com/delurio-labs/delurio/issues/93)).
+
+- Only a file is read, and none over 16 MiB: a pipe, a device or a larger file under a graph's name is a file that cannot be read. A coverage report given to `delurio coverage` may still be a pipe.
+- A folder that a link leads to is not searched for graphs, by any command: two links that lead back up made a check that never ended. A file that a link leads to is read as before, and so is a folder given on the command line or in `delurio.yaml`.
+- A `delurio.yaml` that nests hundreds of levels deep no longer ends the process, and JSON nested deeper than 1,000 levels is refused, as YAML was.
+- What to do on an upgrade: nothing, unless graphs are reached only through a linked folder inside `graphs`; name that folder in `graphs` of `delurio.yaml` too, or they are no longer checked.
+
 ## 0.29.0 (2026-12-25)
 
 A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give; a graph that uses none of them is judged as before. The screens' rules are new errors, so it bumps the minor: What to do on an upgrade, below, says what they ask.

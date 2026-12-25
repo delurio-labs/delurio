@@ -241,6 +241,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_file_that_nests_deep_is_broken_or_read_and_ends_nothing() -> Outcome {
+        let nested = |levels: usize| format!("delurio: 0.29.0\na: {}{}\n", "[".repeat(levels), "]".repeat(levels));
+        let (_dir, place) = folder(
+            "shop",
+            &[
+                ("shop/.git/HEAD", ""),
+                ("shop/delurio.yaml", &nested(999)),
+                ("shop/deeper/delurio.yaml", &nested(200_000)),
+            ],
+        )?;
+        // as small a stack as a pool's thread has on any system
+        let asking = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || Pins::read(&place, NOTHING))?;
+        let pins = asking.join().map_err(|_| "it panicked")?;
+        assert_eq!(pins.of("flow.yaml"), ("", &version("0.29.0")));
+        assert_eq!(pins.of("deeper/flow.yaml"), ("deeper", &Pin::Broken));
+        Ok(())
+    }
+
+    #[test]
     fn only_what_may_hold_a_pin_has_them_read_again() -> Outcome {
         let files = [("shop/.git/HEAD", ""), ("shop/a/b/delurio.yaml", "delurio: 0.28.0\n"), ("shop/c/flow.yaml", "")];
         let (dir, place) = folder("shop", &files)?;

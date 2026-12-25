@@ -310,7 +310,7 @@ fn graph_dirs_into(root: &str, out: &mut Vec<String>) {
             continue;
         }
         let sub = join2(root, &name);
-        if is_dir(&sub) {
+        if sources::is_walked(&sub) {
             graph_dirs_into(&sub, out);
         }
     }
@@ -324,9 +324,9 @@ pub fn graph_files(root: &str, out: &mut Vec<String>) {
             continue;
         }
         let path = join2(root, &name);
-        if is_dir(&path) {
+        if sources::is_walked(&path) {
             graph_files(&path, out);
-        } else if schema_kind_of(&path).is_some() {
+        } else if !is_dir(&path) && schema_kind_of(&path).is_some() {
             out.push(path);
         }
     }

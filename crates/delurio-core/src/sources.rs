@@ -1,9 +1,14 @@
 //! Where the checker reads a folder's files from: the disk, or the disk with an editor's unsaved buffers laid over it
 //! (the desktop editor's `Sources`). Every read of a project's files goes through here, so a check, a load or a parse
 //! run inside `reading` sees each buffer as if it were saved, a file that is only in a buffer as if it were on the
-//! disk, and a file deleted in the editor as gone. Three reads stay the disk's: the two commands that write files,
-//! `init` and `openapi` (`openapi_export`), read the folder they write to, and a kit's font file is binary, no
-//! editor's buffer, and whether a link leads out of the kit is the disk's to say. What delurio writes goes to the disk.
+//! disk, and a file deleted in the editor as gone. Four reads stay the disk's: the two commands that write files,
+//! `init` and `openapi` (`openapi_export`), read the folder they write to; a kit's font file is binary, no editor's
+//! buffer, and whether a link leads out of the kit is the disk's to say; and a coverage report is named on the command
+//! line, where it may be a pipe. What delurio writes goes to the disk.
+//!
+//! The folder may be anyone's. What a name of it leads to is read only when it is a file and not over `LARGEST`, so a
+//! pipe or a device keeps no reader waiting, and a walk through its folders goes into none that a link leads to
+//! (`is_walked`): a link may lead back up, and two such make a walk without end.
 //!
 //! The sources belong to a thread, as `parsing_once`'s parse does: `reading(sources, run)` lays them for `run`, and a
 //! thread the checker starts takes its parent's (`current`). Outside `reading` every read is the disk's, as it was
@@ -11,7 +16,8 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io;
+use std::io::{self, Read as _};
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::nodepath;
@@ -34,6 +40,36 @@ pub trait Sources: Send + Sync {
     fn kind(&self, path: &str) -> Option<Kind>;
     /// the names in a folder, in no order, as `readdirSync(dir)` gives them
     fn names(&self, dir: &str) -> io::Result<Vec<String>>;
+    /// whether the path itself is a link, wherever that leads
+    fn is_link(&self, path: &str) -> bool;
+}
+
+/// the most bytes a file may have and be read: far over any graph or OpenAPI document, and little enough to hold
+pub const LARGEST: u64 = 16 * 1024 * 1024;
+
+/// A file's bytes, when it is a file and has at most `largest` of them.
+///
+/// # Errors
+///
+/// The system's error; [`IsADirectory`](io::ErrorKind::IsADirectory) for a folder;
+/// [`InvalidInput`](io::ErrorKind::InvalidInput) for a pipe, a socket or a device, which could keep its reader waiting
+/// or never end; [`FileTooLarge`](io::ErrorKind::FileTooLarge) for a file over `largest`.
+pub fn read_at_most(path: &Path, largest: u64) -> io::Result<Vec<u8>> {
+    let there = std::fs::metadata(path)?;
+    if there.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    if !there.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is not a file"));
+    }
+    let too_large = || io::Error::new(io::ErrorKind::FileTooLarge, format!("it is over {} MiB", largest >> 20));
+    if there.len() > largest {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(there.len()).unwrap_or(0));
+    // a file may hold more than it says, as those of /proc do, or grow
+    std::fs::File::open(path)?.take(largest + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > largest { Err(too_large()) } else { Ok(bytes) }
 }
 
 /// the files on the disk
@@ -41,7 +77,7 @@ pub struct Disk;
 
 impl Sources for Disk {
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
+        read_at_most(Path::new(path), LARGEST)
     }
 
     fn kind(&self, path: &str) -> Option<Kind> {
@@ -57,6 +93,10 @@ impl Sources for Disk {
 
     fn names(&self, dir: &str) -> io::Result<Vec<String>> {
         Ok(std::fs::read_dir(dir)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+    }
+
+    fn is_link(&self, path: &str) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
     }
 }
 
@@ -150,6 +190,10 @@ impl Sources for Overlay {
             }
         }
         Ok(names)
+    }
+
+    fn is_link(&self, path: &str) -> bool {
+        self.under.is_link(path)
     }
 }
 
@@ -252,6 +296,11 @@ pub fn is_dir(path: &str) -> bool {
     kind(path) == Some(Kind::Folder)
 }
 
+/// whether a walk through a project's folders goes into `path`: a folder, and not by a link
+pub fn is_walked(path: &str) -> bool {
+    is_dir(path) && !with(|s| s.is_link(path))
+}
+
 /// `readdirSync(dir)`: the names in a folder, in no order
 pub fn names(dir: &str) -> io::Result<Vec<String>> {
     with(|s| s.names(dir))
@@ -295,6 +344,9 @@ mod tests {
                 }
             }
             Ok(out)
+        }
+        fn is_link(&self, _: &str) -> bool {
+            false
         }
     }
 
@@ -414,6 +466,33 @@ mod tests {
         let on_disk = std::fs::read(&missing).unwrap_err();
         let in_buffer = o.read(&file).unwrap_err();
         assert_eq!((in_buffer.kind(), in_buffer.raw_os_error()), (on_disk.kind(), on_disk.raw_os_error()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_file_of_a_bounded_size_is_read() {
+        let dir = std::env::temp_dir().join(format!("delurio-sources-bounded-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("flow.yaml");
+        std::fs::write(&file, "12345678").unwrap();
+        assert_eq!(read_at_most(&file, 8).unwrap(), b"12345678");
+        assert_eq!(read_at_most(&file, 7).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+        std::fs::File::options().write(true).open(&file).unwrap().set_len(LARGEST + 1).unwrap();
+        assert_eq!(read(&file.to_string_lossy()).unwrap_err().to_string(), "it is over 16 MiB");
+        assert_eq!(read(&dir.to_string_lossy()).unwrap_err().kind(), io::ErrorKind::IsADirectory);
+        #[cfg(unix)]
+        {
+            let pipe = dir.join("pipe.yaml");
+            assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+            // each would keep whoever opens it waiting, or never end
+            for endless in [&*pipe.to_string_lossy(), "/dev/zero"] {
+                assert_eq!(read(endless).unwrap_err().kind(), io::ErrorKind::InvalidInput, "{endless}");
+            }
+        }
+        // a file that says it is empty, and is not
+        #[cfg(target_os = "linux")]
+        assert_eq!(read_at_most(Path::new("/proc/self/status"), 8).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

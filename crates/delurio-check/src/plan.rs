@@ -212,6 +212,10 @@ impl Sources for Only {
         let names = self.under.names(dir)?;
         Ok(names.into_iter().filter(|name| self.kind(&join2(dir, name)).is_some()).collect())
     }
+
+    fn is_link(&self, path: &str) -> bool {
+        self.under.is_link(path)
+    }
 }
 
 /// `path` is `dir` or lies inside it (both absolute and normal)
@@ -229,7 +233,8 @@ pub(crate) fn files_under(dir: &str, out: &mut Vec<String>) {
         }
         let path = join2(dir, &name);
         match sources::kind(&path) {
-            Some(Kind::Folder) => files_under(&path, out),
+            Some(Kind::Folder) if sources::is_walked(&path) => files_under(&path, out),
+            Some(Kind::Folder) => {}
             Some(_) => out.push(path),
             None => {}
         }

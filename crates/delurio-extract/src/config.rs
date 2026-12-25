@@ -126,7 +126,7 @@ fn walk(root: &str, dir: &str, re: &Regex, out: &mut Vec<String>) {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = if dir.is_empty() { name.clone() } else { format!("{dir}/{name}") };
-        if entry.path().is_dir() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             if name != "node_modules" && !name.starts_with('.') {
                 walk(root, &path, re, out);
             }
@@ -177,5 +177,21 @@ mod tests {
         assert!(matches("src/**/schema*.ts", "src/a/b/schema-billing.ts"));
         assert!(!matches("src/**/schema*.ts", "lib/src/schema.ts"));
         assert!(left_out("src/db/users.test.ts") && left_out("src/db/env.d.ts") && !left_out("src/db/users.ts"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pattern_goes_into_no_folder_that_a_link_leads_to() {
+        let root = std::env::temp_dir().join(format!("delurio-extract-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src/db")).unwrap();
+        std::fs::write(root.join("src/db/users.ts"), "").unwrap();
+        // two that lead back up: a walk through them would not end
+        for name in ["a", "b"] {
+            std::os::unix::fs::symlink(root.join("src"), root.join("src/db").join(name)).unwrap();
+        }
+        let found = modules(&root.to_string_lossy(), &["src/**/*.ts".to_string()]);
+        assert_eq!(found, Ok(vec!["src/db/users.ts".to_string()]));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -171,9 +171,9 @@ pub fn judge(dirs: &[&str], files: &[&str]) -> std::result::Result<Vec<Judged>, 
     // every report, read whole before any flow is judged
     let mut got: IndexMap<String, Reached> = IndexMap::new();
     for file in files {
-        let text = sources::read_text(file).map_err(|e| format!("{file}: the coverage report cannot be read: {e}"))?;
-        let flows =
-            read_report(&text).map_err(|why| format!("{file}: not a coverage report ({COVERAGE_SCHEMA}): {why}"))?;
+        let text = std::fs::read(file).map_err(|e| format!("{file}: the coverage report cannot be read: {e}"))?;
+        let flows = read_report(&String::from_utf8_lossy(&text))
+            .map_err(|why| format!("{file}: not a coverage report ({COVERAGE_SCHEMA}): {why}"))?;
         for (id, r) in flows {
             let into = got.entry(id).or_default();
             into.states.extend(r.states);
