@@ -220,13 +220,9 @@ fn basename_without(p: &str, ext: &str) -> String {
     }
 }
 
-/// `domain_of` finds the flow's domain, called at most once: a caller that reads the domain for another rule as well
-/// hands over the one it found (the TypeScript default is `|| flow_domain(g, None)`)
-pub fn check_changes(g: &Graph, domain_of: impl FnOnce() -> Option<Domain>) -> Option<ChangesCheck> {
-    if g.ui().absent() {
-        return None;
-    }
-    let domain = domain_of()?;
+/// the actions of a domain that write: whose route or server function is not a GET, that are a step inside the service
+/// returning an entity, or that a policy lets someone `write` with (SPEC.md §4)
+pub fn writing_actions(domain: &Domain) -> IndexSet<String> {
     let mut writing: IndexSet<String> = IndexSet::new();
     for (name, a) in domain.actions().into_iter().flat_map(|o| o.iter()) {
         let a = DomainAction(a);
@@ -249,6 +245,17 @@ pub fn check_changes(g: &Graph, domain_of: impl FnOnce() -> Option<Domain>) -> O
             }
         }
     }
+    writing
+}
+
+/// `domain_of` finds the flow's domain, called at most once: a caller that reads the domain for another rule as well
+/// hands over the one it found (the TypeScript default is `|| flow_domain(g, None)`)
+pub fn check_changes(g: &Graph, domain_of: impl FnOnce() -> Option<Domain>) -> Option<ChangesCheck> {
+    if g.ui().absent() {
+        return None;
+    }
+    let domain = domain_of()?;
+    let writing = writing_actions(&domain);
     let mut writes: Vec<String> = IndexSet::<String>::from_iter(
         g.flow()
             .states()

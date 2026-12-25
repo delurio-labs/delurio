@@ -146,6 +146,17 @@ fn texts(g: &Graph, n: UiNode<'_>, row: Option<&Object>, warn: Warn) -> Vec<Stri
     Vec::new()
 }
 
+/// the words of a label (a key, one of several keys, or a literal), with the sample values of its params and of a row;
+/// None for a label that gives none of these, or whose key the catalog lacks
+pub(crate) fn label_words(g: &Graph, l: Label<'_>, row: Option<&Object>) -> Option<Vec<String>> {
+    if let Some(literal) = l.literal() {
+        return Some(vec![literal.to_string()]);
+    }
+    let keys = key_of(l, "key").map(|k| vec![k]).or_else(|| one_of(l))?;
+    let src = Src { params: l.params(), row };
+    keys.iter().map(|k| g.message(k).map(|_| fill(g, k, src, &mut |_| {}))).collect()
+}
+
 fn accessible_name(g: &Graph, n: UiNode<'_>, row: Option<&Object>, warn: Warn) -> Option<String> {
     let nm = n.name();
     if let Some(key) = nm.and_then(|l| key_of(l, "key")) {

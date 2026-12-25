@@ -55,7 +55,7 @@ fn reads(flow: Flow<'_>, src: &str, vars: &HashSet<&str>, seen: &mut Vec<String>
 }
 
 /// what a transition holds as its effects, as the model reads them: a list's names, a string's characters
-fn effect_names(t: &Transition<'_>) -> Vec<String> {
+pub(crate) fn effect_names(t: &Transition<'_>) -> Vec<String> {
     let Transition::Full(v) = t else { return Vec::new() };
     match v.get("effect") {
         Some(Value::Array(items)) => items.iter().map(js::to_js_string).collect(),

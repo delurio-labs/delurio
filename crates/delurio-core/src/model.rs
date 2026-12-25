@@ -1295,6 +1295,11 @@ impl Model {
         Some(allowed)
     }
 
+    /// the codes of every value of a variable's domain
+    pub(crate) fn codes_of(&self, var: usize) -> &[u16] {
+        self.domain_codes.get(var).map_or(&[], Vec::as_slice)
+    }
+
     /// the starting values of each variable, and how many combinations of them there are (none where they are more than
     /// a number can hold): every combination, the first variable slowest, is a start (`initial_at`)
     pub(crate) fn initial_choices(&self) -> (Vec<Vec<u16>>, usize) {

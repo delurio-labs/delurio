@@ -94,7 +94,7 @@
     },
     "rules": {
       "type": "array",
-      "description": "Rules the screens must keep, in words. Written but no tool reads them yet (#3).",
+      "description": "Rules the screens must keep, in words. One that says what it `holds` is checked; the others are for the reader, and no tool checks them (SPEC.md §4, Rules of the screens).",
       "items": {
         "type": "object",
         "description": "A rule of the screens.",
@@ -102,7 +102,11 @@
         "additionalProperties": false,
         "properties": {
           "id": { "type": "string", "description": "The rule's id." },
-          "rule": { "type": "string", "description": "The rule, in words." }
+          "rule": { "type": "string", "description": "The rule, in words." },
+          "holds": {
+            "description": "What `check` holds of the screens for this rule: `no-default-confirm`, no page gives its initialFocus to an action whose intent is confirm or destructive; `label-in-name`, where a node gives both, its visible text is in its accessible name, in every locale (WCAG 2.5.3).",
+            "enum": ["no-default-confirm", "label-in-name"]
+          }
         }
       }
     }
@@ -295,12 +299,13 @@
           "enum": ["date", "time", "datetime-local", "month", "week", "file", "color", "summary"]
         },
         "intent": {
-          "description": "For actions: `confirm`, `dismiss` or `secondary`.",
-          "enum": ["confirm", "dismiss", "secondary"]
+          "description": "For actions: `confirm`, the answer that lets an action run; `destructive`, an action that removes, ends or refuses something, which opens a question and never runs by itself (SPEC.md §4, Rules of the screens); `dismiss`, leaving without acting; or `secondary`.",
+          "enum": ["confirm", "destructive", "dismiss", "secondary"]
         },
         "name": { "$ref": "#/$defs/label", "description": "The accessible name (Accessible Name and Description Computation 1.2), kept apart from `text` so that \"the visible text is in the name\" (WCAG 2.5.3) is checkable." },
         "text": { "$ref": "#/$defs/label", "description": "The visible text." },
         "in": { "$ref": "#/$defs/states", "description": "The flow states the node is shown in." },
+        "neverShown": { "type": "string", "minLength": 1, "description": "Why no situation the flow reaches shows this node, which is written all the same: `check` does not fail on it, and fails if one shows it (SPEC.md §4, Rules of the screens)." },
         "unless": { "$ref": "#/$defs/states", "description": "The flow states the node is not shown in." },
         "when": { "$ref": "#/$defs/expression", "description": "A guard or context flag of the flow that must hold for the node to show." },
         "disabledIn": { "$ref": "#/$defs/states", "description": "The states where the node is shown but disabled." },
@@ -403,6 +408,11 @@
           "$comment": "a node that names its native control gives no role: WAI-ARIA gives that control none",
           "if": { "required": ["native"] },
           "then": { "properties": { "role": false } }
+        },
+        {
+          "$comment": "a destructive action sends an event: check follows it to the question it opens",
+          "if": { "required": ["intent"], "properties": { "intent": { "const": "destructive" } } },
+          "then": { "required": ["emits"] }
         },
         {
           "$comment": "duringStep is only on a node that sends an event: it says where that event is handled",
