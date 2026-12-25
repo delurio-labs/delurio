@@ -32,13 +32,8 @@ use crate::{
     recents::{self, Known},
     theme,
     window::{self, NAME},
+    words::words,
 };
-
-const TITLE: &str = "Open a folder";
-const INTRO: &str = "Open a folder of a repository to edit its graphs. Nothing in the folder runs when it opens: it is \
-                     checked by the version of delurio its repository pins.";
-const RECENT: &str = "Recent";
-const NO_RECENT: &str = "Folders you open are listed here.";
 
 /// The key context of the folders' tree.
 const TREE: &str = "DelurioRecent";
@@ -56,20 +51,13 @@ pub enum Notice {
 
 impl Notice {
     pub(crate) fn failed(error: &anyhow::Error) -> Self {
-        Self::Failed(format!("The folder can't be opened: {error:#}.").into())
+        Self::Failed(words!("Start.failed", error = format!("{error:#}")))
     }
 
     fn text(&self) -> SharedString {
         match self {
-            Self::Gone(path) => format!(
-                "{} is no longer there. It may have been moved or deleted, or its disk isn't connected.",
-                shown(path)
-            )
-            .into(),
-            Self::CannotOpen(path) => {
-                format!("{} can't be opened: it isn't there, it isn't a folder, or you can't read it.", shown(path))
-                    .into()
-            }
+            Self::Gone(path) => words!("Start.gone", path = shown(path)),
+            Self::CannotOpen(path) => words!("Start.cannotOpen", path = shown(path)),
             Self::Failed(text) => text.clone(),
         }
     }
@@ -432,7 +420,7 @@ impl StartView {
         div()
             .id("recent")
             .role(Role::Tree)
-            .aria_label(RECENT)
+            .aria_label(words!("Recent.title"))
             .test_support()
             .key_context(TREE)
             .on_action(cx.listener(|this, _: &SelectUp, window, cx| {
@@ -480,7 +468,7 @@ impl StartView {
             .when(matches!(notice, Notice::Gone(_)), |this| {
                 this.child(
                     Button::new("remove")
-                        .label("Remove from the list")
+                        .label(words!("Start.removeRecent"))
                         .disabled(self.is_busy())
                         .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx))),
                 )
@@ -496,15 +484,22 @@ impl Render for StartView {
             self.current = focused;
         }
 
-        let heading = |id: &'static str, level: usize, text: &'static str| {
-            div().id(id).role(Role::Heading).aria_level(level).aria_label(text).test_support().flex_none().child(text)
+        let heading = |id: &'static str, level: usize, text: SharedString| {
+            div()
+                .id(id)
+                .role(Role::Heading)
+                .aria_level(level)
+                .aria_label(text.clone())
+                .test_support()
+                .flex_none()
+                .child(text)
         };
-        let text = |id: &'static str, text: &'static str| {
-            let text = div().id(id).role(Role::Label).aria_label(text).test_support().flex_none().child(text);
+        let text = |id: &'static str, text: SharedString| {
+            let text = div().id(id).role(Role::Label).aria_label(text.clone()).test_support().flex_none().child(text);
             text.text_sm().text_color(cx.theme().muted_foreground)
         };
         let reading = match &self.step {
-            Step::Reading(name) => Some(LiveRegion::new("reading", format!("Opening {name}…"))),
+            Step::Reading(name) => Some(LiveRegion::new("reading", words!("Start.reading", folder = name))),
             _ => None,
         };
 
@@ -538,12 +533,12 @@ impl Render for StartView {
                     .gap_3()
                     .p_6()
                     .child(
-                        heading("title", 1, TITLE)
+                        heading("title", 1, words!("Start.title"))
                             .track_focus(&self.title)
                             .text_2xl()
                             .font_weight(FontWeight::SEMIBOLD),
                     )
-                    .child(text("intro", INTRO))
+                    .child(text("intro", words!("Start.intro")))
                     .child(
                         div()
                             .flex_none()
@@ -552,7 +547,7 @@ impl Render for StartView {
                             .gap_3()
                             .child(
                                 Button::new("open-folder")
-                                    .label("Open folder…")
+                                    .label(words!("Start.openFolder"))
                                     .primary()
                                     .track_focus(&self.open_folder)
                                     .disabled(self.is_busy())
@@ -563,10 +558,14 @@ impl Render for StartView {
                     .children(self.notice.as_ref().map(|notice| self.notice(notice, cx)))
                     .map(|this| {
                         if self.rows.is_empty() {
-                            this.child(text("no-recent", NO_RECENT))
+                            this.child(text("no-recent", words!("Recent.none")))
                         } else {
-                            this.child(heading("recent-title", 2, RECENT).mt_3().font_weight(FontWeight::SEMIBOLD))
-                                .child(self.tree(cx))
+                            this.child(
+                                heading("recent-title", 2, words!("Recent.title"))
+                                    .mt_3()
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(self.tree(cx))
                         }
                     }),
             )

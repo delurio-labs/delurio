@@ -21,6 +21,7 @@ use crate::{
     panels::FilePanel,
     pinned::{Standing, Why},
     window::MainView,
+    words::words,
 };
 
 pub use crate::pinned::NotFetched;
@@ -173,7 +174,7 @@ impl Judges {
         let (folder, server) = servers.find(|(_, server)| server.language.as_ref() == Some(language))?;
         server.language = None;
         let is_release = matches!(server.judge, Judge::Release(_));
-        (!is_release).then(|| not_judged(folder, "the checker stopped"))
+        (!is_release).then(|| not_judged(folder, &words!("Problems.checkerStopped")))
     }
 
     /// Takes the pins as they are now. What became of those that could be read before is given, in words.
@@ -195,7 +196,7 @@ impl Judges {
             });
             if !is_first && let Some(before) = before.filter(|before| *before != pin) {
                 let of = if folder.is_empty() { String::new() } else { format!("{folder}: ") };
-                changes.push(format!("{of}Pin {} → {}", name_of(&before), name_of(&pin)));
+                changes.push(format!("{of}{}", words!("Pin.changed", from = name_of(&before), to = name_of(&pin))));
             }
             if pins.at(&folder).is_some() {
                 self.known.insert(folder, pin);
@@ -209,11 +210,11 @@ impl Judges {
 }
 
 /// A pin as its change is said.
-fn name_of(pin: &Pin) -> &str {
+fn name_of(pin: &Pin) -> SharedString {
     match pin {
-        Pin::Version(version) => version,
-        Pin::None => "none",
-        Pin::Broken => "unreadable",
+        Pin::Version(version) => version.clone().into(),
+        Pin::None => words!("Pin.nameNone"),
+        Pin::Broken => words!("Pin.nameBroken"),
     }
 }
 
@@ -427,6 +428,9 @@ pub(crate) fn is_pin_file(path: &str) -> bool {
 
 /// Says that the findings of a folder, by its path from the window's, are not shown, and why.
 fn not_judged(folder: &str, why: &str) -> SharedString {
-    let what = if folder.is_empty() { "This folder" } else { folder };
-    format!("{what} isn't checked: {why}. Open it again to check it.").into()
+    if folder.is_empty() {
+        words!("Problems.thisNotChecked", why = why)
+    } else {
+        words!("Problems.folderNotChecked", folder = folder, why = why)
+    }
 }

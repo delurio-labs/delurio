@@ -29,6 +29,7 @@ pub mod start;
 pub mod theme;
 mod tongue;
 pub mod window;
+pub mod words;
 
 use gpui_kit::App;
 

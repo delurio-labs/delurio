@@ -26,7 +26,7 @@ use gpui_kit::{
     px,
 };
 
-use crate::{panels::FilePanel, window::MainView};
+use crate::{panels::FilePanel, window::MainView, words::words};
 
 /// The window's docks.
 pub(crate) struct Docks {
@@ -52,14 +52,14 @@ impl DockAreaRenderer for Docks {
                 div()
                     .id("no-file")
                     .role(Role::Label)
-                    .aria_label("No file is open.")
+                    .aria_label(words!("Files.none"))
                     .absolute()
                     .inset_0()
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No file is open."),
+                    .child(words!("Files.none")),
             )
         })
     }
@@ -131,7 +131,7 @@ impl TabGroupRenderer for Files {
                 };
                 Tab::new()
                     .label(name)
-                    .aria_label(if edited { format!("{path}, changed, not saved") } else { path.to_string() })
+                    .aria_label(if edited { words!("Files.notSaved", file = path) } else { path.clone() })
                     .when(edited, |tab| {
                         tab.prefix(div().ml_2().size_2().flex_none().rounded_full().bg(cx.theme().foreground))
                     })
@@ -155,7 +155,7 @@ impl TabGroupRenderer for Files {
                     .suffix(
                         Button::new(("close", ix))
                             .icon(IconName::Close)
-                            .accessibility_label(format!("Close {path}"))
+                            .accessibility_label(words!("Files.close", file = path))
                             .xsmall()
                             .ghost()
                             .mr_1()

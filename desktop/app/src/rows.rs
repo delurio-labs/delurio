@@ -8,7 +8,7 @@ use gpui_kit::{SharedString, component::input::Rope};
 use lsp_types::{Range, SymbolKind};
 use serde::Deserialize;
 
-use crate::{history::Edit, language::Found, places, tongue};
+use crate::{history::Edit, language::Found, places, tongue, words::words};
 
 /// A row, and the place it goes to.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,7 +39,7 @@ pub(crate) fn of_found(path: &str, found: &[Found], now: std::time::SystemTime) 
         path: path.to_owned().into(),
         range: found.range,
         depth: 0,
-        tongue: tongue::OWN,
+        tongue: tongue::CHECKER,
     };
     found.iter().map(row).collect()
 }
@@ -82,9 +82,11 @@ pub(crate) fn of_names(path: &SharedString, tongue: &SharedString, names: Vec<Sy
     fn add(names: Vec<Symbol>, depth: usize, path: &SharedString, tongue: &SharedString, rows: &mut Vec<Row>) {
         for Symbol { name, own_kind, kind, range, selection_range, children } in names {
             let kind = own_kind.as_deref().unwrap_or_else(|| in_words(kind));
+            // the kind is the graphs' own word, and a catalog that has none for it says that one
+            let said = words!("Outline.kind", kind = kind.replace(' ', "_"), words = kind);
             let (first, last) = (range.start.line + 1, range.end.line + 1);
             rows.push(Row {
-                words: format!("{name}, {kind}, lines {first} to {last}").into(),
+                words: words!("Outline.item", name = name, kind = said, first = first, last = last),
                 about: format!("{kind} {name}").into(),
                 path: path.clone(),
                 range: selection_range,

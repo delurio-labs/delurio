@@ -15,6 +15,7 @@ use crate::{
     instance,
     panels::{FilePanel, Unkept},
     window::MainView,
+    words::words,
 };
 
 /// The app's journal, once it has one.
@@ -105,6 +106,7 @@ pub(crate) fn kept(folder: &Place, cx: &App) -> Task<Vec<(String, Edits)>> {
 /// F(desktop.local.edit) `restored`: what the window says of edits that came back.
 pub(crate) fn restored(at: SystemTime) -> SharedString {
     let at = Timestamp::try_from(at).unwrap_or_default().to_zoned_datetime(TimeZone::system());
-    let at = at.strftime("%B %-d, %Y, %H:%M");
-    format!("Your edits that weren't saved on {at} are back. They aren't saved yet.").into()
+    let time = at.strftime("%H:%M");
+    let at = words!("Date.at", month = at.month(), day = at.day(), year = at.year(), time = time);
+    words!("Save.restored", at = at)
 }

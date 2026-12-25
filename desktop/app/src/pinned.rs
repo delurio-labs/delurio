@@ -9,7 +9,7 @@ use gpui_kit::{
     div,
 };
 
-use crate::window::MainView;
+use crate::{window::MainView, words::words};
 
 /// Why a release could not be fetched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,26 +48,16 @@ impl Why {
         }
     }
 
-    fn words(self, version: &str) -> String {
-        let pinned = format!("{version}, which this repository pins,");
-        let until = "No findings until it runs.";
+    fn words(self, version: &str) -> SharedString {
         match self {
-            Self::NotFetched(NotFetched::Offline) => {
-                format!("{pinned} can't be downloaded while you're offline. {until}")
-            }
-            Self::NotFetched(NotFetched::Failed) => format!("{pinned} couldn't be downloaded. {until}"),
-            Self::NotFetched(NotFetched::NotVerified) => {
-                format!("The download of {version} didn't match its release, so it wasn't run. {until}")
-            }
-            Self::NotFetched(NotFetched::Unreleased) => format!("{pinned} was never released. {until}"),
-            Self::NotFetched(NotFetched::Off) => {
-                format!("{pinned} isn't here, and downloading other versions is turned off in Settings. {until}")
-            }
-            Self::TooOld => {
-                format!("{pinned} has no release this app can download: it is older than 0.11.0. {until}")
-            }
-            Self::NoFetch => format!("{pinned} isn't here, and this app can't download it. {until}"),
-            Self::Stopped => format!("{pinned} stopped. No findings until it runs again."),
+            Self::NotFetched(NotFetched::Offline) => words!("Pin.offline", version = version),
+            Self::NotFetched(NotFetched::Failed) => words!("Pin.fetchFailed", version = version),
+            Self::NotFetched(NotFetched::NotVerified) => words!("Pin.notVerified", version = version),
+            Self::NotFetched(NotFetched::Unreleased) => words!("Pin.unreleased", version = version),
+            Self::NotFetched(NotFetched::Off) => words!("Pin.fetchOff", version = version),
+            Self::TooOld => words!("Pin.tooOld", version = version),
+            Self::NoFetch => words!("Pin.noFetch", version = version),
+            Self::Stopped => words!("Pin.stopped", version = version),
         }
     }
 }
@@ -98,21 +88,14 @@ impl Standing {
     }
 
     /// What the status bar says.
-    fn status(&self) -> Option<String> {
+    fn status(&self) -> Option<SharedString> {
         Some(match self {
             Self::Quiet | Self::Unavailable(..) => return None,
-            Self::Unpinned => format!("No pin: checked with this app's {VERSION}"),
-            Self::Other(version) => format!("Checked with {version}, the version this repository pins"),
-            Self::Fetching(version) => {
-                format!("Downloading {version}, the version this repository pins. No findings until it runs.")
-            }
-            Self::BeforeLsp(version) => format!(
-                "{version}, which this repository pins, came before delurio's language server: it checks the folder \
-                 when you save, and nothing as you type."
-            ),
-            Self::SessionOwn(version) => {
-                format!("Checked with this app's {VERSION} for this session, not the pinned {version}")
-            }
+            Self::Unpinned => words!("Pin.none", own = VERSION),
+            Self::Other(version) => words!("Pin.other", version = version),
+            Self::Fetching(version) => words!("Pin.fetching", version = version),
+            Self::BeforeLsp(version) => words!("Pin.beforeLsp", version = version),
+            Self::SessionOwn(version) => words!("Pin.sessionOwn", own = VERSION, version = version),
         })
     }
 }
@@ -125,8 +108,8 @@ pub(crate) fn unavailable(
     cx: &Context<'_, MainView>,
 ) -> Option<impl IntoElement + use<>> {
     let Standing::Unavailable(version, why) = standing else { return None };
-    let text = SharedString::from(why.words(version));
-    let button = |id: &'static str, label: String, act: fn(&mut MainView, &str, &mut Context<'_, MainView>)| {
+    let text = why.words(version);
+    let button = |id: &'static str, label: SharedString, act: fn(&mut MainView, &str, &mut Context<'_, MainView>)| {
         let folder = folder.to_owned();
         Button::new(id).label(label).on_click(cx.listener(move |view, _, window, cx| {
             act(view, &folder, cx);
@@ -134,8 +117,8 @@ pub(crate) fn unavailable(
             view.go_to_file(window, cx);
         }))
     };
-    let try_again = why.may_pass().then(|| button("try-again", "Try again".to_owned(), MainView::try_again));
-    let own = button("check-as-own", format!("Check with this app's {VERSION} for now"), MainView::check_as_own);
+    let try_again = why.may_pass().then(|| button("try-again", words!("Pin.tryAgain"), MainView::try_again));
+    let own = button("check-as-own", words!("Pin.checkAsOwn", own = VERSION), MainView::check_as_own);
     // the keyboard comes to the first of them
     let (try_again, own) = match try_again {
         Some(try_again) => (Some(try_again.track_focus(first)), own),

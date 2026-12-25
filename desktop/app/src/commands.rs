@@ -2,7 +2,7 @@
 //! nothing needs a key learnt first.
 
 use gpui_kit::{
-    Action, App, KeyBinding, Menu, MenuItem, actions,
+    Action, App, KeyBinding, Menu, MenuItem, SharedString, actions,
     base::input::{Copy, Cut, GoToDefinition, Paste, Redo, SelectAll, ShowCompletions, ShowHover, Undo},
 };
 
@@ -10,6 +10,7 @@ use crate::{
     closing,
     panels::Side,
     theme::{self, Choice},
+    words::words,
 };
 
 actions!(
@@ -122,15 +123,15 @@ fn set_system_menus(cx: &App) {
 
 /// One menu of the menu bar.
 pub(crate) struct MenuModel {
-    pub(crate) name: &'static str,
+    pub(crate) name: SharedString,
     pub(crate) entries: Vec<Entry>,
 }
 
 /// A row of a menu.
 pub(crate) enum Entry {
-    Command(&'static str, Box<dyn Action>),
+    Command(SharedString, Box<dyn Action>),
     /// One of several, marked when it is the one in use.
-    Choice(&'static str, bool, Box<dyn Action>),
+    Choice(SharedString, bool, Box<dyn Action>),
     Separator,
 }
 
@@ -144,11 +145,11 @@ impl MenuModel {
     }
 }
 
-fn system_item(name: &'static str, action: Box<dyn Action>, checked: bool) -> MenuItem {
-    MenuItem::Action { name: name.into(), action, os_action: None, checked, disabled: false }
+fn system_item(name: SharedString, action: Box<dyn Action>, checked: bool) -> MenuItem {
+    MenuItem::Action { name, action, os_action: None, checked, disabled: false }
 }
 
-fn command(name: &'static str, action: impl Action) -> Entry {
+fn command(name: SharedString, action: impl Action) -> Entry {
     Entry::Command(name, Box::new(action))
 }
 
@@ -156,72 +157,75 @@ fn command(name: &'static str, action: impl Action) -> Entry {
 fn themes(cx: &App) -> [Entry; 3] {
     let theme = |name, choice, action: Box<dyn Action>| Entry::Choice(name, theme::choice(cx) == choice, action);
     [
-        theme("System theme", Choice::System, Box::new(UseSystemTheme)),
-        theme("Light theme", Choice::Light, Box::new(UseLightTheme)),
-        theme("Dark theme", Choice::Dark, Box::new(UseDarkTheme)),
+        theme(words!("Menu.themeSystem"), Choice::System, Box::new(UseSystemTheme)),
+        theme(words!("Menu.themeLight"), Choice::Light, Box::new(UseLightTheme)),
+        theme(words!("Menu.themeDark"), Choice::Dark, Box::new(UseDarkTheme)),
     ]
 }
 
 /// The start window's menus as they are now.
 pub(crate) fn start_menus(cx: &App) -> Vec<MenuModel> {
     let file = vec![
-        command("Open folder…", OpenFolder),
+        command(words!("Start.openFolder"), OpenFolder),
         Entry::Separator,
-        command("Close window", CloseWindow),
+        command(words!("Menu.closeWindow"), CloseWindow),
         Entry::Separator,
-        command("Quit", Quit),
+        command(words!("Menu.quit"), Quit),
     ];
-    vec![MenuModel { name: "File", entries: file }, MenuModel { name: "View", entries: themes(cx).into() }]
+    vec![
+        MenuModel { name: words!("Menu.file"), entries: file },
+        MenuModel { name: words!("Menu.view"), entries: themes(cx).into() },
+    ]
 }
 
 /// The menus of a folder's window as they are now.
 pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
     let mut view = vec![
-        command("File in front", GoToFile),
+        command(words!("Menu.fileInFront"), GoToFile),
         command(Side::Files.name(), GoToFiles),
         command(Side::Outline.name(), GoToOutline),
         command(Side::References.name(), GoToReferences),
         command(Side::Problems.name(), GoToProblems),
-        command("Hide this panel", HidePanel),
+        command(words!("Menu.hidePanel"), HidePanel),
         Entry::Separator,
-        command("Next file", NextFile),
-        command("Previous file", PreviousFile),
-        command("Next part of the window", NextPart),
-        command("Previous part of the window", PreviousPart),
+        command(words!("Menu.nextFile"), NextFile),
+        command(words!("Menu.previousFile"), PreviousFile),
+        command(words!("Menu.nextPart"), NextPart),
+        command(words!("Menu.previousPart"), PreviousPart),
         Entry::Separator,
     ];
     view.extend(themes(cx));
     vec![
         MenuModel {
-            name: "File",
+            name: words!("Menu.file"),
             entries: vec![
-                command("Open folder…", OpenFolder),
-                command("Save", Save),
+                command(words!("Start.openFolder"), OpenFolder),
+                command(words!("Menu.save"), Save),
                 Entry::Separator,
-                command("Close file", CloseFile),
-                command("Close window", CloseWindow),
+                command(words!("Menu.closeFile"), CloseFile),
+                command(words!("Menu.closeWindow"), CloseWindow),
                 Entry::Separator,
-                command("Quit", Quit),
+                command(words!("Menu.quit"), Quit),
             ],
         },
         MenuModel {
-            name: "Edit",
+            name: words!("Menu.edit"),
             entries: vec![
-                command("Undo", Undo),
-                command("Redo", Redo),
+                command(words!("Menu.undo"), Undo),
+                command(words!("Menu.redo"), Redo),
                 Entry::Separator,
-                command("Cut", Cut),
-                command("Copy", Copy),
-                command("Paste", Paste),
-                command("Select all", SelectAll),
+                command(words!("Menu.cut"), Cut),
+                command(words!("Menu.copy"), Copy),
+                command(words!("Menu.paste"), Paste),
+                command(words!("Menu.selectAll"), SelectAll),
                 Entry::Separator,
-                command("Complete the name", ShowCompletions),
-                command("What is this name?", ShowHover),
-                command("Go to definition", GoToDefinition),
-                command("Find references", FindReferences),
-                command("Rename…", Rename),
+                command(words!("Menu.completeName"), ShowCompletions),
+                command(words!("Menu.whatIsThis"), ShowHover),
+                command(words!("Menu.goToDefinition"), GoToDefinition),
+                command(words!("Menu.findReferences"), FindReferences),
+                command(words!("Menu.rename"), Rename),
             ],
         },
-        MenuModel { name: "View", entries: view },
+        MenuModel { name: words!("Menu.view"), entries: view },
     ]
 }

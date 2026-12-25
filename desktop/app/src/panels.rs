@@ -11,12 +11,13 @@ use gpui_kit::{
         RoleOverride, TestSupportExt as _,
         actions::{Confirm, SelectDown, SelectFirst, SelectLast, SelectUp},
         dock::{DockPlacement, Panel, PanelEvent},
-        input::{Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, ShowHover},
+        input::{Copy, Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, SelectAll, ShowHover},
     },
     component::{
         ActiveTheme as _,
         input::{Editor, EditorState, InputEvent, Rope},
         live_region::LiveRegion,
+        native_menu::NativeMenu,
     },
     div, list,
     prelude::FluentBuilder as _,
@@ -31,6 +32,7 @@ use crate::{
     places,
     rows::{self, Row},
     tongue,
+    words::words,
 };
 
 /// A side panel of the window.
@@ -52,7 +54,17 @@ impl Side {
 
     /// The panel's name: its heading, and what a screen reader calls it.
     #[must_use]
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> SharedString {
+        match self {
+            Self::Files => words!("Files.name"),
+            Self::Outline => words!("Outline.title"),
+            Self::References => words!("References.title"),
+            Self::Problems => words!("Problems.title"),
+        }
+    }
+
+    /// What the dock and the drawn elements know it by, in any language.
+    fn id(self) -> &'static str {
         match self {
             Self::Files => "Files",
             Self::Outline => "Outline",
@@ -78,21 +90,15 @@ impl Side {
     }
 
     /// What it says before anything is listed in it.
-    fn empty(self) -> &'static str {
+    pub(crate) fn empty(self) -> SharedString {
         match self {
-            Self::Files => "The folder's files are not listed yet.",
-            Self::Outline => NO_OUTLINE,
-            Self::References => "Shift+F12 lists here where the name at the caret is used.",
-            Self::Problems => NOT_CHECKED,
+            Self::Files => words!("Files.notListed"),
+            Self::Outline => words!("Files.none"),
+            Self::References => words!("References.hint"),
+            Self::Problems => words!("Problems.notChecked"),
         }
     }
 }
-
-/// What the outline says with no file in front.
-pub(crate) const NO_OUTLINE: &str = "No file is open.";
-
-/// What the problems say in an app that judges nothing.
-pub(crate) const NOT_CHECKED: &str = "This folder isn't checked.";
 
 /// The key context of a side panel's rows.
 const LIST: &str = "DelurioRows";
@@ -150,7 +156,7 @@ impl SidePanel {
             list: cx.focus_handle().tab_stop(true),
             rows: Rc::default(),
             current: 0,
-            empty: side.empty().into(),
+            empty: side.empty(),
             note: None,
             news: None,
             // a little more than what is on screen, so that the next row's height is known
@@ -297,7 +303,7 @@ impl Focusable for SidePanel {
 
 impl Panel for SidePanel {
     fn panel_name(&self) -> &'static str {
-        self.side.name()
+        self.side.id()
     }
 
     fn visible(&self, _: &App) -> bool {
@@ -312,9 +318,9 @@ impl Render for SidePanel {
             self.listed.take();
         }
         div()
-            .id(name)
+            .id(self.side.id())
             .role(Role::Region)
-            .aria_label(name)
+            .aria_label(name.clone())
             .test_support()
             .size_full()
             .flex()
@@ -326,14 +332,14 @@ impl Render for SidePanel {
                     .id("heading")
                     .role(Role::Heading)
                     .aria_level(2)
-                    .aria_label(name)
+                    .aria_label(name.clone())
                     .test_support()
                     .flex_none()
                     .px_3()
                     .py_2()
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(name),
+                    .child(name.clone()),
             )
             .children(self.news.clone().map(|news| {
                 let words = LiveRegion::new("news", news).flex_none().px_3().pb_2().text_sm();
@@ -444,7 +450,7 @@ enum Told {
     /// The editor's popover shows it, and only a screen reader needs to be told.
     Shown(SharedString),
     /// Nothing else shows it.
-    Here(&'static str),
+    Here(SharedString),
 }
 
 /// What the person did to a file's text.
@@ -604,26 +610,26 @@ impl FilePanel {
     pub(crate) fn described(&mut self, words: Option<&str>, cx: &mut Context<'_, Self>) {
         self.tell(Asked::WhatItIs, cx, || match words {
             Some(words) => Told::Shown(spoken(words).into()),
-            None => Told::Here("Nothing is known of this place."),
+            None => Told::Here(words!("Editor.nothingKnown")),
         });
     }
 
     /// Takes how many places the name at the caret is given in. The editor goes to the first.
     pub(crate) fn found_definitions(&mut self, count: usize, cx: &mut Context<'_, Self>) {
         if count == 0 {
-            self.tell(Asked::WhereItIsGiven, cx, || Told::Here("This is given nowhere in the folder."));
+            self.tell(Asked::WhereItIsGiven, cx, || Told::Here(words!("Editor.givenNowhere")));
         }
     }
 
     /// Takes the names offered at the caret. A screen reader is told of the first ones; the keyboard stays in the text.
     pub(crate) fn offered(&mut self, names: &[&str], cx: &mut Context<'_, Self>) {
         const SAID: usize = 5;
-        let words = match names {
-            [] => return,
-            [name] => format!("1 name offered: {name}"),
-            _ => format!("{} names offered: {}", names.len(), names[..names.len().min(SAID)].join(", ")),
-        };
-        self.told = Some((self.editor.read(cx).cursor(), Told::Shown(words.into())));
+        if names.is_empty() {
+            return;
+        }
+        let first = names[..names.len().min(SAID)].join(", ");
+        let words = words!("Editor.offered", count = names.len(), names = first);
+        self.told = Some((self.editor.read(cx).cursor(), Told::Shown(words)));
         cx.notify();
     }
 
@@ -1022,13 +1028,14 @@ impl Render for FilePanel {
                         .appearance(false)
                         .bordered(false)
                         .readonly(self.is_locked(cx))
+                        .context_menu(menu_of(&self.editor))
                         // the node beside it stands for it
                         .role(RoleOverride::Presentational),
                 ),
             )
             .children((!self.here.1.is_empty()).then(|| {
                 let words = LiveRegion::new("found-here", self.here.1.clone()).flex_none().px_3().py_1().text_sm();
-                tongue::within(tongue::OWN, words.border_t_1().border_color(cx.theme().border))
+                tongue::within(tongue::CHECKER, words.border_t_1().border_color(cx.theme().border))
             }))
             .children(self.told.as_ref().map(|(_, told)| match told {
                 // the names in it are the file's
@@ -1037,11 +1044,32 @@ impl Render for FilePanel {
                     tongue::within(self.tongue.clone(), words)
                 }
                 Told::Here(words) => {
-                    let words = LiveRegion::new("told", *words).flex_none().px_3().py_1().text_sm();
-                    tongue::within(tongue::OWN, words.border_t_1().border_color(cx.theme().border))
+                    let words = LiveRegion::new("told", words.clone()).flex_none().px_3().py_1().text_sm();
+                    tongue::within(tongue::own(), words.border_t_1().border_color(cx.theme().border))
                 }
             }));
         tongue::within(self.tongue.clone(), panel)
+    }
+}
+
+/// The menu of a click with the right button. gpui-kit's own has no Turkish.
+fn menu_of(editor: &Entity<EditorState>) -> impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static {
+    let editor = editor.downgrade();
+    move |menu, _, cx| {
+        let Some(editor) = editor.upgrade() else { return menu };
+        let can = editor.read(cx).context_menu_capabilities();
+        let writes = !can.is_disabled() && !can.is_readonly();
+        menu.menu_with_disabled(
+            words!("Menu.goToDefinition"),
+            can.is_disabled() || !can.has_definition(),
+            Box::new(GoToDefinition),
+        )
+        .separator()
+        .menu_with_disabled(words!("Menu.cut"), !(writes && can.is_copyable()), Box::new(Cut))
+        .menu_with_disabled(words!("Menu.copy"), !can.is_copyable(), Box::new(Copy))
+        .menu_with_disabled(words!("Menu.paste"), !writes, Box::new(Paste))
+        .separator()
+        .menu(words!("Menu.selectAll"), Box::new(SelectAll))
     }
 }
 
@@ -1082,13 +1110,12 @@ fn would_edit(event: &KeyDownEvent) -> bool {
 
 pub(crate) fn why_read_only(path: &str, why: ReadOnly) -> SharedString {
     match why {
-        ReadOnly::Generated => format!("{path} is read-only: it is generated."),
-        ReadOnly::Outside => format!("{path} is read-only: a link leads to it from outside this folder."),
-        ReadOnly::NoPermission => format!("{path} is read-only: you can't write it."),
+        ReadOnly::Generated => words!("Editor.readOnlyGenerated", file = path),
+        ReadOnly::Outside => words!("Editor.readOnlyOutside", file = path),
+        ReadOnly::NoPermission => words!("Editor.readOnlyNoPermission", file = path),
         // a reason this window does not know yet
-        _ => format!("{path} is read-only."),
+        _ => words!("Editor.readOnly", file = path),
     }
-    .into()
 }
 
 #[cfg(test)]
