@@ -2,20 +2,9 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## 0.30.0 (unreleased)
+## 0.29.0 (2026-12-25)
 
-A domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give, so it bumps the minor; a graph that uses none of them is judged as before.
-
-- `delurio extract [<folder>...] [--check] [--app <dir>]` writes `entities.generated.yaml` and `schemas.generated.yaml` beside each `domain.extract.yaml` (`kind: domain-extract`, new), which names the modules, the naming rules and their exceptions, and the JSON Schema of a column type delurio does not know. The same code gives the same bytes. `--check` writes nothing, prints a unified diff and exits 2 on any difference.
-- It is the one command that runs a project's code: the modules load in a Node child (26 or later) with no environment variables, no network, no writes and no child processes, reading only the app's folder. `check`, `page` and `lsp` still run none.
-- An entity takes `table`, `refs`, `indexes` and `checks`, and a field `column`. A domain takes `schemas`, JSON Schemas by name, which a `$ref: "#/schemas/<name>"` takes in a body, a query, a result, a field or another schema; the OpenAPI checks read through it, and `delurio openapi` writes the ones in use to `components.schemas`.
-- `check`: a `$ref` to a schema the domain does not have is an error, `schema-unknown`; a ref's `target` and the fields of refs and indexes are held by `entity-unknown` and `field-unknown`.
-- `delurio lsp` renames no name a generated file gives, and says which file.
-- The Rust crate `delurio-extract` is new.
-
-## 0.29.0 (2026-12-24)
-
-A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. No rule and no schema changes: it judges no graph differently. New commands and a new crate bump the minor.
+A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give, so it bumps the minor; a graph that uses none of them is judged as before.
 
 - `delurio replay [<flow>...] --project <id>` replays every flow that has a binding, or the ones named, from the working tree as it is. `--start "<command>"` with `--ready <host:port>` brings the app up and takes it down after. It exits 0 where every step matched, 1 where one did not, 2 where it could not run or was refused, and 130 where it was interrupted, and writes each flow's `replay.md`, `replay.json` and `coverage.json` under `.delurio/replay/`. It needs a project on delur.io.
 - The machine only dials out, to `tunnel.delur.io` on 443, over TLS 1.3 with X25519MLKEM768 or not at all. The engine reaches the addresses of the bindings' `apps` and of each `--allow <host:port>`, at most 20, printed first; a link-local or cloud metadata address is refused even when it is listed. A binding's commands run on the machine, read from the checkout, with no shell. A value of `data` or `{env.NAME}` is sent only when a step asks for it, and is masked in every report. `--no-pictures` keeps the pictures of failed steps on the machine.
@@ -27,6 +16,12 @@ A replay reaches the app where it runs: `delurio replay` has delurio's engine wa
 - `editors/vscode`, in the repository and not published: VS Code's YAML extension takes the graphs' schemas from the release that serves the folder, with no `delurio init`, and the editor's terminals get a `delurio` where the PATH has none.
 - The Rust crate `delurio-replay` (`login` and `replay`) is new. The binaries and the npm addons grow with it: the linux-x64-gnu addon from 13.6 MB to about 31 MB.
 - README.md: Replay the running app says what leaves the machine and what comes in, and how a CI job runs it.
+- `delurio extract [<folder>...] [--check] [--app <dir>]` writes `entities.generated.yaml` and `schemas.generated.yaml` beside each `domain.extract.yaml` (`kind: domain-extract`, new), which names the modules, the naming rules and their exceptions, and the JSON Schema of a column type delurio does not know. The same code gives the same bytes. `--check` writes nothing, prints a unified diff and exits 2 on any difference.
+- `delurio extract` is the one command that runs a project's code: the modules load in a Node child (26 or later) with no environment variables, no network, no writes and no child processes, reading only the app's folder. `check`, `page` and `lsp` still run none.
+- An entity takes `table`, `refs`, `indexes` and `checks`, and a field `column`. A domain takes `schemas`, JSON Schemas by name, which a `$ref: "#/schemas/<name>"` takes in a body, a query, a result, a field or another schema; the OpenAPI checks read through it, and `delurio openapi` writes the ones in use to `components.schemas`.
+- `check`: a `$ref` to a schema the domain does not have is an error, `schema-unknown`; a ref's `target` and the fields of refs and indexes are held by `entity-unknown` and `field-unknown`.
+- `delurio lsp` renames no name a generated file gives, and says which file.
+- The Rust crate `delurio-extract` is new.
 
 ## 0.28.0 (2026-12-21)
 
