@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Builds the desktop editor and installs it for the person who runs this, on Linux, without root.
+#   desktop/install-local              builds and installs, or installs over an earlier one
+#   desktop/install-local --uninstall  removes it, and all it kept but the settings and the journal of unsaved edits
+#   desktop/install-local --binary <file>  installs this binary in the place of building one
+# It needs what a build does: rustup, and GPUI's libraries (ci/linux-libraries.sh, for Debian and Ubuntu).
+set -euo pipefail
+
+fail() {
+  echo "install-local: $1" >&2
+  exit 1
+}
+
+usage="usage: install-local [--uninstall | --binary <file>]"
+uninstall=
+binary=
+case "$#:${1-}" in
+  0:) ;;
+  1:--uninstall) uninstall=yes ;;
+  2:--binary) binary=$(realpath -e -- "$2") ;;
+  *) fail "$usage" ;;
+esac
+
+[ "$(uname -s)" = Linux ] || fail "this installs on Linux alone; elsewhere, cargo build --release makes the app"
+[ "$(id -u)" -ne 0 ] || fail "run it as the person who will use the app, not as root"
+[[ ${HOME-} = /* ]] || fail "HOME names no folder"
+
+# The folders the app itself goes by: one the environment names, when it is absolute, or the usual one.
+folder() { if [[ $1 = /* ]]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+data=$(folder "${XDG_DATA_HOME-}" "$HOME/.local/share")
+state=$(folder "${XDG_STATE_HOME-}" "$HOME/.local/state")/delurio
+runtime=$(folder "${XDG_RUNTIME_DIR-}" "${state%/delurio}")/delurio
+config=$(folder "${XDG_CONFIG_HOME-}" "$HOME/.config")/delurio
+
+id=io.delur.desktop # the windows' app id too, by which a desktop finds their icon
+app=$HOME/.local/bin/delurio-desktop
+entry=$data/applications/$id.desktop
+icons=$data/icons/hicolor
+icon=$icons/scalable/apps/$id.svg
+papers=$data/doc/delurio-desktop
+
+# A check is a process of the app's own binary, and what a running app keeps would be written again.
+not_running() {
+  local lock=$runtime/desktop.lock
+  [ ! -e "$lock" ] || flock --nonblock "$lock" true || fail "the app is running: quit it first"
+}
+
+# Only a cache that is there can be stale; without one the icons are looked up in their folders.
+refresh_icons() {
+  if [ -e "$icons/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null; then
+    gtk-update-icon-cache --quiet --force --ignore-theme-index "$icons" || true
+  fi
+}
+
+# Removes a folder of the app's when nothing is left in it: what somebody else put there stays.
+remove_empty() { [ ! -d "$1" ] || rmdir --ignore-fail-on-non-empty -- "$1"; }
+
+not_running
+
+if [ -n "$uninstall" ]; then
+  rm -f -- "$app" "$entry" "$icon" "$papers/licences.html"
+  rm -f -- "$state"/log/desktop.log "$state"/log/desktop.1.log "$state"/crashes/*.txt
+  rm -f -- "$state"/recent.json "$state"/usage.json "$runtime"/desktop.lock "$runtime"/desktop.sock
+  for left in "$papers" "$state/log" "$state/crashes" "$runtime" "$state"; do remove_empty "$left"; done
+  refresh_icons
+  echo "delurio is removed. These stay, where they are there:"
+  echo "  the settings                   $config/desktop.toml"
+  echo "  the journal of unsaved edits   $state/journal"
+  exit 0
+fi
+
+cd "$(dirname "$(realpath "$0")")"
+made=$(mktemp -d)
+trap 'rm -rf -- "$made"' EXIT
+
+cargo run --quiet --release --locked --package delurio-desktop-licences -- "$made/licences.html"
+if [ -z "$binary" ]; then
+  cargo build --release --locked --package delurio-desktop
+  binary=${CARGO_TARGET_DIR:-target}/release/delurio-desktop
+fi
+
+# In an entry's Exec a quoted argument has ", `, $ and \ behind a \, and every \ is then doubled as in any value; a %
+# is written twice.
+command=$(sed -e 's/[\\"`$]/\\&/g' -e 's/\\/\\\\/g' -e 's/%/%%/g' <<<"$app")
+cat >"$made/entry" <<EOF
+[Desktop Entry]
+Type=Application
+Name=delurio
+GenericName=Graph Editor
+GenericName[tr]=Graf Düzenleyici
+Comment=Edit and check the graphs in a folder
+Comment[tr]=Bir klasördeki grafları düzenle ve denetle
+Exec="$command"
+Icon=$id
+Terminal=false
+Categories=Development;
+StartupWMClass=$id
+EOF
+
+# again: a build takes minutes
+not_running
+install -D --mode=755 -- "$binary" "$app"
+install -D --mode=644 -- "$id.svg" "$icon"
+install -D --mode=644 -- "$made/licences.html" "$papers/licences.html"
+install -D --mode=644 -- "$made/entry" "$entry"
+refresh_icons
+
+echo "delurio is installed: the desktop's launcher has it, and $app starts it."
+echo "The licences of what it is built from: $papers/licences.html"
