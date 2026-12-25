@@ -178,7 +178,7 @@ pub fn spawn(
         Some(threads) => command.env("DELURIO_CHECK_THREADS", threads.to_string()),
         None => command.env_remove("DELURIO_CHECK_THREADS"),
     };
-    hold(&mut command, limit.memory_mb);
+    hold(&mut command, limit.memory_mb, true);
     let started = Instant::now();
     let mut process = command.spawn()?;
     let (stdin, stdout, stderr) = (process.stdin.take(), process.stdout.take(), process.stderr.take());
@@ -277,9 +277,15 @@ pub fn thousands(n: u64) -> String {
     out
 }
 
-/// the child's limits, set between fork and exec
+/// Holds another long-lived child of an editor, a language server, to its memory as a check is held to its own, and has
+/// the kernel kill it before the editor. The checks the server starts are each held to theirs, which may be more.
+pub fn hold_server(command: &mut Command, memory_mb: u64) {
+    hold(command, memory_mb, false);
+}
+
+/// the child's limits, set between fork and exec; `for_good`: neither it nor what it starts can raise them
 #[cfg(target_os = "linux")]
-fn hold(command: &mut Command, memory_mb: u64) {
+fn hold(command: &mut Command, memory_mb: u64, for_good: bool) {
     use std::os::unix::process::CommandExt;
     let bytes = memory_mb.saturating_mul(1024 * 1024);
     // SAFETY: the closure runs in the child between fork and exec, so it may call only async-signal-safe functions:
@@ -288,20 +294,21 @@ fn hold(command: &mut Command, memory_mb: u64) {
     unsafe {
         command.pre_exec(move || {
             macro_rules! limit {
-                ($resource:expr, $value:expr) => {{
+                ($resource:expr, $value:expr, $for_good:expr) => {{
                     let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
                     if libc::getrlimit($resource, &mut now) != 0 {
                         return Err(io::Error::last_os_error());
                     }
                     // never above the hard limit the editor itself is held to
                     let value = ($value as libc::rlim_t).min(now.rlim_max);
-                    if libc::setrlimit($resource, &libc::rlimit { rlim_cur: value, rlim_max: value }) != 0 {
+                    let most = if $for_good { value } else { now.rlim_max };
+                    if libc::setrlimit($resource, &libc::rlimit { rlim_cur: value, rlim_max: most }) != 0 {
                         return Err(io::Error::last_os_error());
                     }
                 }};
             }
-            limit!(libc::RLIMIT_DATA, bytes);
-            limit!(libc::RLIMIT_CORE, 0);
+            limit!(libc::RLIMIT_DATA, bytes, for_good);
+            limit!(libc::RLIMIT_CORE, 0, true);
             // the first the kernel kills when memory runs out; a kernel without the file leaves it as it is
             let fd = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
             if fd >= 0 {
@@ -314,7 +321,7 @@ fn hold(command: &mut Command, memory_mb: u64) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn hold(_: &mut Command, _: u64) {}
+fn hold(_: &mut Command, _: u64, _: bool) {}
 
 #[cfg(test)]
 mod tests {

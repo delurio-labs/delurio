@@ -7,7 +7,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use delurio_check::child::{FOLDER_MEMORY_SETTING, Limit, Limits, Outcome, Program, spawn};
+use delurio_check::child::{FOLDER_MEMORY_SETTING, Limit, Limits, Outcome, Program, hold_server, spawn};
 use delurio_check::request::{Request, Run};
 
 fn request() -> Request {
@@ -55,4 +55,13 @@ fn the_folder_s_check_is_held_to_its_own_on_two_threads() {
 fn a_child_that_cannot_start_is_an_error_at_once() {
     let program = Program { path: "/nonexistent/delurio-ğ".into(), args: Vec::new() };
     assert!(spawn(&program, &request(), &Limits::default().unit(), |_, _| {}).is_err());
+}
+
+#[test]
+fn a_server_is_held_to_its_memory_and_its_checks_to_their_own() {
+    let mut shell = std::process::Command::new("/bin/sh");
+    shell.args(["-c", "ulimit -S -d; ulimit -c; cat /proc/self/oom_score_adj; ulimit -S -d 4194304 && ulimit -S -d"]);
+    hold_server(&mut shell, 2048);
+    let said = shell.output().unwrap().stdout;
+    assert_eq!(String::from_utf8(said).unwrap(), "2097152\n0\n1000\n4194304\n");
 }

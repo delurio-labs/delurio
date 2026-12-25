@@ -9,7 +9,8 @@ use std::process::Command;
 
 use delurio_core::check::{VERSION, sha256_hex};
 use delurio_core::config::{self, App, Config, DEFAULT_BASELINE, numbers};
-use delurio_core::nodepath::{cwd, join2, relative, resolve1};
+use delurio_core::nodepath::{cwd, join2, relative};
+use delurio_core::release::{EXE, binary_in, cache_root, release_dir};
 
 /// the first release that reads the project's file: one older is given the file's settings as flags
 pub const READS_FILE_SINCE: (u64, u64, u64) = (0, 27, 0);
@@ -155,29 +156,6 @@ pub const PLATFORM: Option<&str> = if cfg!(all(target_os = "linux", target_arch 
     None
 };
 
-const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
-
-/// The user's cache of releases: `DELURIO_CACHE`, else `$XDG_CACHE_HOME/delurio` (`~/.cache/delurio`),
-/// `~/Library/Caches/delurio` on macOS, `%LOCALAPPDATA%\delurio` on Windows.
-pub fn cache_root() -> Option<String> {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    if let Some(c) = env("DELURIO_CACHE") {
-        return Some(resolve1(&c));
-    }
-    if cfg!(windows) {
-        return env("LOCALAPPDATA").map(|d| join2(&d, "delurio"));
-    }
-    if cfg!(target_os = "macos") {
-        return env("HOME").map(|h| join2(&h, "Library/Caches/delurio"));
-    }
-    env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|h| join2(&h, ".cache"))).map(|c| join2(&c, "delurio"))
-}
-
-/// the folder a release is kept in
-pub fn release_dir(cache: &str, version: &str) -> String {
-    join2(cache, &format!("cli/{version}"))
-}
-
 /// where a release's asset is: an HTTPS address, or a file of a mirror that is a folder
 fn asset_at(base: &str, version: &str, asset: &str) -> String {
     format!("{}/v{version}/{asset}", base.trim_end_matches('/'))
@@ -229,7 +207,7 @@ fn checksum_in(sums: &str, asset: &str) -> Option<String> {
 pub fn pinned_binary(version: &str) -> Result<String, String> {
     let cache = cache_root().ok_or("there is no cache folder for it (set DELURIO_CACHE)")?;
     let dir = release_dir(&cache, version);
-    let binary = join2(&dir, &format!("delurio{EXE}"));
+    let binary = binary_in(&dir);
     if Path::new(&binary).is_file() {
         return Ok(binary);
     }
