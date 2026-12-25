@@ -15,13 +15,16 @@
 //! runs unlimited (the plan's M9 adds them).
 
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::request::Request;
+use delurio_core::config::numbers;
+use delurio_core::release::READS_FILE_SINCE;
+
+use crate::request::{Request, Run};
 
 /// the setting that gives a unit's check (T1) its memory, in MB
 pub const UNIT_MEMORY_SETTING: &str = "check.unitMemoryMb";
@@ -91,6 +94,14 @@ impl Program {
     pub fn this() -> io::Result<Program> {
         Ok(Program { path: std::env::current_exe()?, args: vec!["__check".to_string()] })
     }
+}
+
+/// another release, whose own `delurio check` a child runs: what a folder pinned to it is held to when the release came
+/// before `delurio lsp` (the plan's §5.3, `pinBeforeLsp`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub version: String,
+    pub binary: PathBuf,
 }
 
 /// how a check child ended
@@ -171,9 +182,38 @@ pub fn spawn(
     limit: &Limit,
     done: impl FnOnce(Outcome, Duration) + Send + 'static,
 ) -> io::Result<Child> {
-    let input = request.to_json();
-    let mut command = Command::new(&program.path);
-    command.args(&program.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    start(&program.path, &program.args, request.to_json(), limit, done)
+}
+
+/// The same with a release's own check, which reads the saved files alone: no buffer of the request reaches it, and the
+/// files of no unit are no check of its own.
+pub fn spawn_release(
+    release: &Release,
+    request: &Request,
+    limit: &Limit,
+    done: impl FnOnce(Outcome, Duration) + Send + 'static,
+) -> io::Result<Child> {
+    let Run::Check { folder } = &request.run else {
+        return Err(io::Error::other("a release checks a folder, not the files of no unit"));
+    };
+    let mut args = vec!["check".to_string()];
+    args.extend(request.check_args(folder));
+    // one that reads the pin on the disk would fetch and run another where an unsaved edit pins this one
+    if numbers(&release.version).is_some_and(|n| n >= READS_FILE_SINCE) {
+        args.push("--no-switch".to_string());
+    }
+    start(&release.binary, &args, Vec::new(), limit, done)
+}
+
+fn start(
+    binary: &Path,
+    args: &[String],
+    input: Vec<u8>,
+    limit: &Limit,
+    done: impl FnOnce(Outcome, Duration) + Send + 'static,
+) -> io::Result<Child> {
+    let mut command = Command::new(binary);
+    command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     match limit.threads {
         Some(threads) => command.env("DELURIO_CHECK_THREADS", threads.to_string()),
         None => command.env_remove("DELURIO_CHECK_THREADS"),

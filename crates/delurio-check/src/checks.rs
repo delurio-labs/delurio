@@ -20,7 +20,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::child::{Child, Limits, Outcome, Program, spawn};
+use crate::child::{Child, Limits, Outcome, Program, Release, spawn, spawn_release};
 use crate::plan::{Part, Reads};
 use crate::request::Request;
 
@@ -103,9 +103,15 @@ struct FolderState {
     again: bool,
 }
 
+/// what a check runs in
+enum Runs {
+    Program(Program),
+    Release(Release),
+}
+
 /// the check children of one folder
 pub struct Checks {
-    program: Program,
+    runs: Runs,
     limits: Limits,
     done: Arc<dyn Fn(Done) + Send + Sync>,
     next: u64,
@@ -116,7 +122,17 @@ pub struct Checks {
 impl Checks {
     /// each child runs `program`, held to `limits`; `done` is called once for each, on a thread of its own
     pub fn new(program: Program, limits: Limits, done: impl Fn(Done) + Send + Sync + 'static) -> Checks {
-        Checks { program, limits, done: Arc::new(done), next: 0, parts: HashMap::new(), folder: FolderState::default() }
+        Checks::running(Runs::Program(program), limits, done)
+    }
+
+    /// The same, each child another release's own `delurio check`: the folder's check (T2) alone, as that release reads
+    /// no buffer.
+    pub fn of_release(release: Release, limits: Limits, done: impl Fn(Done) + Send + Sync + 'static) -> Checks {
+        Checks::running(Runs::Release(release), limits, done)
+    }
+
+    fn running(runs: Runs, limits: Limits, done: impl Fn(Done) + Send + Sync + 'static) -> Checks {
+        Checks { runs, limits, done: Arc::new(done), next: 0, parts: HashMap::new(), folder: FolderState::default() }
     }
 
     pub fn limits(&self) -> &Limits {
@@ -231,7 +247,11 @@ impl Checks {
 
     fn spawn(&self, request: &Request, limit: &crate::child::Limit, id: u64, tier: Tier) -> io::Result<Child> {
         let done = self.done.clone();
-        spawn(&self.program, request, limit, move |outcome, took| done(Done { id, tier, outcome, took }))
+        let done = move |outcome, took| done(Done { id, tier, outcome, took });
+        match &self.runs {
+            Runs::Program(program) => spawn(program, request, limit, done),
+            Runs::Release(release) => spawn_release(release, request, limit, done),
+        }
     }
 }
 

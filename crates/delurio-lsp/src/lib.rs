@@ -15,6 +15,9 @@
 //!   check in a child. A check's result is kept by the texts it read (`cache`), and a child's SARIF is read back and
 //!   placed on ranges in the text it read. A T1 or T2 finding older than the text says its tier and its age
 //!   (`stale-findings-say-their-age`).
+//! - **What it is held to** (`Judging`): the pin, unless the editor that starts it says otherwise, as only the desktop
+//!   does: a folder pinned to another version is served for a session, every finding saying which version gave it and
+//!   which is pinned; or it is judged by the pinned release's own check on save, where that release has no server.
 //! - **Answers** (`serving`'s ASK and RENAME): definition, references, hover, the outline, completion (with
 //!   `completionItem/resolve`), rename with `prepareRename`, and the views' `delurio/model` and `delurio/screens`, each
 //!   delurio-lang's.
@@ -33,8 +36,8 @@ use serde_json::{Value, json};
 use delurio_check::cache::{Cache, Key};
 use delurio_check::checks::{Checks, Done, Finished, SaveOnly, Started, Why};
 use delurio_check::child::{
-    FOLDER_MEMORY_SETTING, FOLDER_THREADS_SETTING, Limits, Outcome, Program, SAVE_ONLY_SETTING, UNIT_MEMORY_SETTING,
-    thousands,
+    FOLDER_MEMORY_SETTING, FOLDER_THREADS_SETTING, Limits, Outcome, Program, Release, SAVE_ONLY_SETTING,
+    UNIT_MEMORY_SETTING, thousands,
 };
 use delurio_check::plan::{Part, Plan, Reads};
 use delurio_check::request::{Buffers, Request as CheckRequest, Settings};
@@ -114,8 +117,26 @@ pub fn check_program(args: &[String]) -> Program {
     Program { path, args: words }
 }
 
+/// Which version's findings the server gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Judging {
+    /// this version's, in a folder that pins it or pins none; a folder pinned to another is not served
+    Pinned,
+    /// this version's in a folder pinned to another too, as its person asked for this session: every finding then names
+    /// both versions
+    ThisSession,
+    /// those of this release alone, which the folder pins and which has no server: its own check on save, and nothing
+    /// as one types. The answers are this version's, which judge nothing.
+    OnSave(Release),
+}
+
 /// serves an editor on `connection` from its `initialize` to its `exit`: 0 after a `shutdown`, else 1
 pub fn serve(connection: &Connection, program: Program) -> i32 {
+    serve_as(connection, program, Judging::Pinned)
+}
+
+/// The same, the folder judged as `judging` says.
+pub fn serve_as(connection: &Connection, program: Program, judging: Judging) -> i32 {
     let (id, params) = match connection.initialize_start() {
         Ok(started) => started,
         Err(e) => {
@@ -128,7 +149,7 @@ pub fn serve(connection: &Connection, program: Program) -> i32 {
         eprintln!("delurio lsp: {e}");
         return 1;
     }
-    let mut server = Server::new(connection, init, program);
+    let mut server = Server::new(connection, init, program, judging);
     server.start();
     server.run()
 }
@@ -271,6 +292,7 @@ struct Server<'c> {
     ages_apart: bool,
     kinds: bool,
     program: Program,
+    judging: Judging,
     limits: Limits,
     pause_after: Duration,
     /// the folder's pin; None before it is read
@@ -302,8 +324,8 @@ struct Server<'c> {
 }
 
 impl<'c> Server<'c> {
-    fn new(connection: &'c Connection, init: Init, program: Program) -> Server<'c> {
-        let (checks, done) = Server::checks(&program, &init.limits);
+    fn new(connection: &'c Connection, init: Init, program: Program, judging: Judging) -> Server<'c> {
+        let (checks, done) = Server::checks(&program, &judging, &init.limits);
         Server {
             connection,
             ws: Workspace::on_disk(&init.folder),
@@ -312,6 +334,7 @@ impl<'c> Server<'c> {
             ages_apart: init.ages_apart,
             kinds: init.kinds,
             program,
+            judging,
             limits: init.limits,
             pause_after: init.pause,
             pin: None,
@@ -335,11 +358,15 @@ impl<'c> Server<'c> {
         }
     }
 
-    fn checks(program: &Program, limits: &Limits) -> (Checks, Receiver<Done>) {
+    fn checks(program: &Program, judging: &Judging, limits: &Limits) -> (Checks, Receiver<Done>) {
         let (tx, rx) = unbounded();
-        let checks = Checks::new(program.clone(), limits.clone(), move |done| {
+        let done = move |done| {
             let _ = tx.send(done);
-        });
+        };
+        let checks = match judging {
+            Judging::Pinned | Judging::ThisSession => Checks::new(program.clone(), limits.clone(), done),
+            Judging::OnSave(release) => Checks::of_release(release.clone(), limits.clone(), done),
+        };
         (checks, rx)
     }
 
@@ -452,7 +479,7 @@ impl<'c> Server<'c> {
             self.log(&format!("pin {} → {}", version(before), version(pin)));
         }
         // whatever ran was the old pin's
-        let (checks, done) = Server::checks(&self.program, &self.limits);
+        let (checks, done) = Server::checks(&self.program, &self.judging, &self.limits);
         (self.checks, self.done) = (checks, done);
         self.pending.clear();
         self.preparing.clear();
@@ -463,7 +490,7 @@ impl<'c> Server<'c> {
         let published = std::mem::take(&mut self.findings.published);
         self.findings = Findings::new(cwd(), self.ages_apart);
         self.findings.published = published;
-        self.served = pin.served(&self.folder);
+        self.served = pin.served(&self.folder, &self.judging);
         let message = pin.message(&self.folder);
         let refusal = pin.refusal();
         match self.served.clone() {
@@ -659,15 +686,23 @@ impl<'c> Server<'c> {
         if !graph_file {
             return;
         }
-        let found = self.t0.diagnostics(&snap, path);
-        self.findings.t0.insert(path.to_string(), found);
         let symbols = self.t0.symbols(&snap, path);
         self.index.set(path, symbols);
+        if self.is_judged_on_save() {
+            return;
+        }
+        let found = self.t0.diagnostics(&snap, path);
+        self.findings.t0.insert(path.to_string(), found);
         if let Some(dir) = self.flow_folder_of(path, &snap) {
             let age = Age::of(&snap);
             let load = self.t0.load(&snap, &dir).finding.map(|f| self.t0.place(&snap, f, Tier::T0, age));
             self.findings.loads.insert(dir, load);
         }
+    }
+
+    /// whether another release gives the findings, on save, and this version none of its own
+    fn is_judged_on_save(&self) -> bool {
+        matches!(self.judging, Judging::OnSave(_))
     }
 
     /// the flow folder a file is of: the nearest folder at or above it in the folder that holds a flow.yaml
@@ -742,6 +777,9 @@ impl<'c> Server<'c> {
 
     /// a pause in typing: T1, the check of the part being edited
     fn paused(&mut self, file: &str) {
+        if self.is_judged_on_save() {
+            return;
+        }
         let Some((root, settings)) = self.served.clone() else { return };
         self.prepare(Tier::T1, file, move |snap, file| {
             let sources = snap.sources();
@@ -851,6 +889,10 @@ impl<'c> Server<'c> {
         tiered.age = Some(age);
         match &outcome {
             Outcome::Found { sarif, .. } => match delurio_check::sarif::read(sarif, &cwd()) {
+                Ok(found) if self.is_of_another(&found.version) => {
+                    let why = format!("what is kept as the pinned release says it is {}", found.version);
+                    tiered.failed = Some(self.failure(snap, age, tiered.tier, file, "CHECK_FAILED", why));
+                }
                 Ok(found) => {
                     for said in &found.said {
                         self.log(&format!("{}: {said}", tiered.tier.as_str()));
@@ -871,6 +913,11 @@ impl<'c> Server<'c> {
         }
         self.findings.put(tiered);
         self.publish_all();
+    }
+
+    /// whether a check that came back is not of the release that judges on save
+    fn is_of_another(&self, version: &str) -> bool {
+        matches!(&self.judging, Judging::OnSave(release) if release.version != version)
     }
 
     /// the one finding a check that gave none says: at the top of the file it was asked for
@@ -921,8 +968,11 @@ impl<'c> Server<'c> {
 
     fn publish(&mut self, paths: impl IntoIterator<Item = String>) {
         let snap = self.ws.snapshot();
-        let label = match self.pin {
-            Some(Pin::None) => Some(format!("{VERSION}, no pin")),
+        let label = match (&self.pin, &self.judging) {
+            (Some(Pin::None), _) => Some(format!("{VERSION}, no pin")),
+            (Some(Pin::Other(config)), Judging::ThisSession) => {
+                Some(format!("{VERSION}, not the pinned {}", config.version))
+            }
             _ => None,
         };
         for path in paths {

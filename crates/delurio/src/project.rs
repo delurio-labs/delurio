@@ -10,10 +10,7 @@ use std::process::Command;
 use delurio_core::check::{VERSION, sha256_hex};
 use delurio_core::config::{self, App, Config, DEFAULT_BASELINE, numbers};
 use delurio_core::nodepath::{cwd, join2, relative};
-use delurio_core::release::{EXE, binary_in, cache_root, release_dir};
-
-/// the first release that reads the project's file: one older is given the file's settings as flags
-pub const READS_FILE_SINCE: (u64, u64, u64) = (0, 27, 0);
+use delurio_core::release::{EXE, READS_FILE_SINCE, binary_in, cache_root, release_dir};
 
 /// the first release that replays from the command line
 pub const REPLAYS_SINCE: (u64, u64, u64) = (0, 29, 0);

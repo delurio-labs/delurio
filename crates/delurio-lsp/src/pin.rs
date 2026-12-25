@@ -11,6 +11,8 @@ use delurio_core::config::{self, App, Config, DEFAULT_BASELINE, LoadError};
 use delurio_core::nodepath::join2;
 use delurio_core::sources::{self, Sources};
 
+use crate::Judging;
+
 /// the folder's pin, as the server reads it
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pin {
@@ -50,14 +52,15 @@ impl Pin {
     /// what a folder served is checked as: its graphs folder (the project's file's first, else the workspace folder),
     /// and the settings `delurio check` takes from the file where no flag gives them (`project::with_settings`); None
     /// for a folder not served
-    pub fn served(&self, folder: &str) -> Option<(String, Settings)> {
+    pub fn served(&self, folder: &str, judging: &Judging) -> Option<(String, Settings)> {
         match self {
-            Pin::Own(config) => {
+            Pin::Other(_) if *judging == Judging::Pinned => None,
+            Pin::Own(config) | Pin::Other(config) => {
                 let root = config.graph_folders().into_iter().next().unwrap_or_else(|| folder.to_string());
                 Some((root, settings_of(config)))
             }
             Pin::None => Some((folder.to_string(), Settings { app: Some(folder.to_string()), ..Settings::default() })),
-            Pin::Other(_) | Pin::Broken(_) => None,
+            Pin::Broken(_) => None,
         }
     }
 
