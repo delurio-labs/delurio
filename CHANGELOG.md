@@ -23,13 +23,13 @@ A replay reaches the app where it runs: `delurio replay` has delurio's engine wa
 - `delurio lsp` renames no name a generated file gives, and says which file.
 - The Rust crate `delurio-extract` is new.
 
-A graph's screens are held to the rules of accessibility and safety that need no code: a dialog has a name and says where the focus goes when it closes, a destructive action runs only once it is confirmed, and every node is shown somewhere ([#3](https://github.com/delurio-labs/delurio/issues/3)). Each is a new error that fails `--strict`, and holds every graph with screens.
+A graph's screens are held to the rules of accessibility and safety that need no code: a dialog and a control have a name, a dialog says where the focus goes when it closes, a destructive action runs only once it is confirmed, and every node is shown somewhere ([#3](https://github.com/delurio-labs/delurio/issues/3)). Each is a new error that fails `--strict`, and holds every graph with screens.
 
-- `check`: `dialog-labelled`, a dialog with no `name`, or named by a node that is no text it shows; `focus-return`, a modal dialog that closes into a state where no focus rule gives the focus to a node; `destructive-needs-confirm`, a way from a destructive action to its step on which no node with `intent: confirm` is pressed, with the way in the notes and in SARIF's `codeFlows`; `node-never-shown`, a node no situation the flow reaches shows (SPEC.md §4, Rules of the screens).
+- `check`: `dialog-labelled`, a dialog with no `name`, or named by a node that is no text it shows; `accessible-name-missing`, an action or a field with neither a `text` nor a `name`; `focus-return`, a modal dialog that closes into a state where no focus rule gives the focus to a node; `destructive-needs-confirm`, a way from a destructive action to its step on which no node with `intent: confirm` is pressed, with the way in the notes and in SARIF's `codeFlows`; `node-never-shown`, a node no situation the flow reaches shows (SPEC.md §4, Rules of the screens).
 - `ui.yaml`: `intent: destructive` marks the action that opens the question. Only a marked action is held. A kit whose component maps `intents` needs a word for it, or `check` gives `kit-uncovered`.
 - `ui.yaml`: `neverShown: <why>` on a node says why nothing shows it, such as a part of a feature not built yet; `check` gives the error if a situation shows it after all.
 - `rules` of `ui.yaml` are read: an entry with `holds: no-default-confirm` or `holds: label-in-name` is checked, and a broken one is `ui-rule`. An entry without `holds` stays words for the reader, so no graph has to change its rules.
-- What to do on an upgrade: name each dialog; add a `returnsFocus`, or a `focus.<state>`, for each state it closes into, the state a confirmed step runs in included; take out nodes nothing shows, or say why they stay.
+- What to do on an upgrade: name each dialog and each control; add a `returnsFocus`, or a `focus.<state>`, for each state it closes into, the state a confirmed step runs in included; take out nodes nothing shows, or say why they stay.
 
 An operation or a page that no graph covers fails a CI ([#7](https://github.com/delurio-labs/delurio/issues/7)). A product with no `claims.yaml` is judged as before.
 

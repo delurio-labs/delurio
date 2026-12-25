@@ -1,5 +1,5 @@
 //! The accessibility and safety rules of a flow's screens that need no code to be checked (SPEC.md §4, Rules of the
-//! screens; delurio#3): a dialog has a name, a modal dialog that closes says where the focus goes, a destructive action
+//! screens; delurio#3): a dialog and a control have a name, a modal dialog that closes says where the focus goes, a destructive action
 //! runs only once its confirmation is pressed, every node is shown in some situation, and a rule of `rules:` that says
 //! what it `holds` is held. What `focus`, `returnsFocus` and `emits` say is `ui_check`'s.
 
@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 
 use crate::error::Result;
 use crate::graph::{
-    FocusTarget, Graph, OPENER, State, UiNode, alternatives, focus_after, is_dialog, is_modal, shown_in,
+    FocusTarget, Graph, Label, OPENER, State, UiNode, alternatives, focus_after, is_dialog, is_modal, shown_in,
 };
 use crate::js::{self, Object, Value};
 use crate::lazy::Lazy;
@@ -22,6 +22,8 @@ use crate::wireframe::label_words;
 
 /// the rule of a dialog with no name, or whose name is a node that is no text it shows (SPEC.md §4)
 pub const DIALOG_LABELLED: &str = "dialog-labelled";
+/// the rule of an action or a field that nothing names: no `name` and no `text` (SPEC.md §4)
+pub const ACCESSIBLE_NAME_MISSING: &str = "accessible-name-missing";
 /// the rule of a modal dialog that closes into a state where nothing says what has the focus (SPEC.md §4)
 pub const FOCUS_RETURN: &str = "focus-return";
 /// the rule of a destructive action whose step runs with no confirmation pressed on the way (SPEC.md §4)
@@ -91,6 +93,32 @@ pub fn check_dialog_names(g: &Graph) -> Vec<UiProblem> {
                 "the dialog {id} is named by {by}, which {why}: a dialog is named by a text it shows wherever it is shown (SPEC.md §4)"
             ),
         });
+    }
+    out
+}
+
+/// Every action and every field has a name: its `name`, or its `text`, which names it where it gives no `name`. A
+/// `literal` of nothing but spaces is none. Whether a message of the catalog has words is `catalog-key-missing`'s.
+pub fn check_control_names(g: &Graph) -> Vec<UiProblem> {
+    let says = |l: Label<'_>| l.literal().is_none_or(|words| !words.trim().is_empty());
+    let mut out = Vec::new();
+    for (id, n) in g.ui().nodes() {
+        let what = match n.kind() {
+            Some(kind @ ("action" | "field")) => kind,
+            _ => continue,
+        };
+        // a `name` that says nothing hides the text, as an empty name does in the browser's own reading
+        let named = n.name().or_else(|| n.text()).is_some_and(says);
+        if !named {
+            out.push(UiProblem {
+                rule: ACCESSIBLE_NAME_MISSING,
+                path: at_node(id),
+                element: format!("nodes/{id}/name"),
+                message: format!(
+                    "the {what} {id} has neither a text nor a name, so a screen reader says what kind of control it is and not what it does: give it a text, or, where it shows only an icon, a name (SPEC.md §4)"
+                ),
+            });
+        }
     }
     out
 }
@@ -855,6 +883,33 @@ edges:
         assert!(not_shown[0].message.contains("is not shown in deleting"), "{}", not_shown[0].message);
         let no_text = names(&[("{ labelledBy: askTitle }", "{ labelledBy: yes }")]);
         assert!(no_text[0].message.contains("is not a text node"), "{}", no_text[0].message);
+    }
+
+    #[test]
+    fn a_control_has_a_text_or_a_name() {
+        // the yes of the dialog, with these words, among nodes that all have some
+        let yes = |words: &str| {
+            let to = format!("intent: confirm,{words} in: [asking]");
+            let g = graph(
+                &[],
+                &[
+                    ("intent: destructive, in", "intent: destructive, text: { key: Remove }, in"),
+                    ("intent: confirm, in: [asking]", to.as_str()),
+                    ("intent: dismiss, in", "intent: dismiss, name: { labelledBy: askTitle }, in"),
+                ],
+            );
+            elements(&check_control_names(&g)).into_iter().map(str::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(yes(""), ["nodes/yes/name"]);
+        assert_eq!(yes(" text: { literal: ' ' },"), ["nodes/yes/name"]);
+        assert_eq!(yes(" text: { key: Remove }, name: { literal: '' },"), ["nodes/yes/name"]);
+        assert!(yes(" text: { key: Remove },").is_empty());
+        assert!(yes(" name: { literal: Remove },").is_empty());
+        // a field is held as an action is, and a text is not
+        let field = graph(&[], &[("yes: { type: action, role: button", "yes: { type: field, role: textbox")]);
+        let found = check_control_names(&field);
+        assert_eq!(elements(&found), ["nodes/remove/name", "nodes/yes/name", "nodes/no/name"]);
+        assert!(found[1].message.contains("the field yes"), "{}", found[1].message);
     }
 
     #[test]

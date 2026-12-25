@@ -1,7 +1,7 @@
 # The rules of the screens (SPEC.md §4, Rules of the screens): one graph that holds them all, and for each rule a copy
-# that breaks it alone, which gives that one error at its line of ui.yaml. A dialog has a name, says where the focus goes
-# when it closes, a destructive action runs only once it is confirmed whichever way the question is left, a node is shown
-# somewhere or says why it is not, and a rule that says what it holds is held
+# that breaks it alone, which gives that one error at its line of ui.yaml. A dialog has a name and says where the focus
+# goes when it closes, a control has a name, a destructive action runs only once it is confirmed whichever way the
+# question is left, a node is shown somewhere or says why it is not, and a rule that says what it holds is held
 base="$TMPDIR_CASE/screen-rules/base"
 mkdir -p "$base/catalog"
 cat > "$base/flow.yaml" <<'YAML'
@@ -80,6 +80,7 @@ breaks() {
   grep -Fx 'delurio check: 1 graph, 1 error, 0 warnings; exit 2' "$copy.txt"
 }
 breaks no-name ui.yaml '/^  ask:/s/ name: { labelledBy: askTitle },//' dialog-labelled ask 'has no name'
+breaks no-words ui.yaml '/^  later:/s/ text: { key: later },//' accessible-name-missing later 'neither a text nor a name'
 breaks no-return ui.yaml '/returnsFocus/s/returnsFocus: \[ask, remove\]/labelledBy: [ask, askTitle]/' focus-return ask 'listing'
 breaks no-question flow.yaml 's/REMOVE: { target: asking/REMOVE: { target: removing/; s/^main: .*/main: [REMOVE, DONE]/' destructive-needs-confirm remove 'removing'
 breaks another-way flow.yaml 's/SKIP: { target: listing, effect: \[forget\]/SKIP: { target: removing/' destructive-needs-confirm remove 'SKIP'
