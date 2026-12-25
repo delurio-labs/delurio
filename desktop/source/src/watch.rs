@@ -180,7 +180,7 @@ fn follow(watcher: &mut RecommendedWatcher, folder: &Path) -> notify::Result<()>
     failed
 }
 
-fn is_left_out(folder: &Path) -> bool {
+pub(crate) fn is_left_out(folder: &Path) -> bool {
     folder.file_name().is_some_and(|name| name == ".git" || name == "node_modules")
         || folder.join("CACHEDIR.TAG").exists()
 }
