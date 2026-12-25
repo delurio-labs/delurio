@@ -194,9 +194,11 @@ fn places(
     Ok(out)
 }
 
-/// a file a tool writes, which a person's edit would be lost from: the extractor's nav
+/// a file a tool writes, which a person's edit would be lost from: the extractor's nav, and what `delurio extract` writes
+/// of a domain (SPEC.md §5, Generated from the code)
 fn generated(path: &str) -> bool {
-    nodepath::basename(path) == "nav.extracted.yaml"
+    let name = nodepath::basename(path);
+    name == "nav.extracted.yaml" || name.ends_with(".generated.yaml")
 }
 
 /// the names the format gives a meaning (SPEC.md §2, §6): an invoke's outcomes, leaving the page, a nav's first page

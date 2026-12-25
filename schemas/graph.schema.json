@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "delurio graph file (any kind)",
-  "description": "Any YAML file of delurio-graph/0, held to the schema of the kind it names in `kind`: a flow, a UI graph, a navigation graph or the one generated from the app's source, a domain or a part of a split one, a flow's needs, a product's gaps, or a binding. One schema for a whole folder of graphs, whatever each file is named, so an editor needs one entry for the folder (README.md, Write a graph in an editor). A file whose `kind` is none of these is held to nothing here. It has no `$id`: each kind's schema is read from beside it, from the same release.",
+  "description": "Any YAML file of delurio-graph/0, held to the schema of the kind it names in `kind`: a flow, a UI graph, a navigation graph or the one generated from the app's source, a domain or a part of a split one, a flow's needs, a product's gaps, a binding, or what a domain is extracted from. One schema for a whole folder of graphs, whatever each file is named, so an editor needs one entry for the folder (README.md, Write a graph in an editor). A file whose `kind` is none of these is held to nothing here. It has no `$id`: each kind's schema is read from beside it, from the same release.",
   "allOf": [
     {
       "if": { "properties": { "kind": { "const": "flow" } }, "required": ["kind"] },
@@ -34,6 +34,10 @@
     {
       "if": { "properties": { "kind": { "const": "binding" } }, "required": ["kind"] },
       "then": { "$ref": "binding.schema.json" }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "domain-extract" } }, "required": ["kind"] },
+      "then": { "$ref": "domain-extract.schema.json" }
     }
   ]
 }

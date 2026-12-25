@@ -1,0 +1,19 @@
+# The part written by hand, beside the generated one: it only adds.
+schema: delurio-graph/0
+kind: domain
+id: shop
+entities:
+  Customer:
+    fields:
+      email: { sensitivity: personal }
+  Order:
+    fields:
+      notes: { type: array, items: { type: object } }
+actions:
+  signUp:
+    route: POST /sign-up
+    body: { $ref: "#/schemas/SignUp" }
+    result: { returns: Customer, status: 201 }
+  search:
+    route: GET /orders
+    query: { $ref: "#/schemas/Search" }

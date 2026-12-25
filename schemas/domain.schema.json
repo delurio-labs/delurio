@@ -26,6 +26,11 @@
       "description": "The data, by entity name. An entity is the JSON Schema `{ type: object, properties: <fields>, required: <required> }`.",
       "additionalProperties": { "$ref": "#/$defs/entity" }
     },
+    "schemas": {
+      "type": "object",
+      "description": "JSON Schemas the domain keeps by name, such as the request shapes the code declares (SPEC.md §5, Generated from the code). An action's `query`, `body` or `result`, or any schema inside them, takes one with `$ref: \"#/schemas/<name>\"`.",
+      "additionalProperties": { "$ref": "#/$defs/schema" }
+    },
     "actors": {
       "type": "object",
       "description": "The parties that act on the domain from outside it, by name (SPEC.md §5, Actors): a flow's `by` names them, and where a domain gives them, each policy's `actor` is one of them.",
@@ -86,6 +91,23 @@
         },
         "required": { "$ref": "#/$defs/names", "description": "The fields that must be present, each one of its `fields`." },
         "key": { "$ref": "#/$defs/names", "description": "The fields that identify the entity, each one of its `fields`; `[id]` when left out.", "examples": [["userId", "clientId"]] },
+        "table": { "type": "string", "minLength": 1, "description": "The database table that holds the entity, with its schema where it is not the default one.", "examples": ["users", "billing.invoices"] },
+        "refs": {
+          "type": "object",
+          "description": "What the entity points to, by name: each a foreign key of its table.",
+          "additionalProperties": { "$ref": "#/$defs/ref" }
+        },
+        "indexes": {
+          "type": "object",
+          "description": "The indexes and constraints of the table that say something about the data, by name: what is unique over several fields, or only where a condition holds, and what is indexed only there. What is unique by one field alone is the field's own `unique`.",
+          "additionalProperties": { "$ref": "#/$defs/index" }
+        },
+        "checks": {
+          "type": "object",
+          "description": "The check constraints of the table, by name: each the condition every row meets, in SQL, its columns by their names in the database.",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "examples": [{ "orders_total_positive": "total > 0" }]
+        },
         "lifecycle": {
           "type": "array",
           "description": "The entity's states, as `from -> to: why` sentences. Quote each: an unquoted item that contains `: ` is read as a map.",
@@ -103,8 +125,57 @@
         "source": { "$ref": "#/$defs/sourceAnchor" }
       }
     },
+    "ref": {
+      "type": "object",
+      "description": "A foreign key: the fields that hold it, and the entity it points to.",
+      "required": ["fields", "target", "cardinality"],
+      "additionalProperties": false,
+      "properties": {
+        "fields": { "$ref": "#/$defs/names", "description": "The entity's own fields that hold the key." },
+        "target": { "type": "string", "description": "The entity it points to, one of the domain's own." },
+        "targetFields": { "$ref": "#/$defs/names", "description": "The target's fields it points to; the target's `key` when left out." },
+        "cardinality": { "description": "`many-to-one`: many of this entity may point to the same one. `one-to-one`: at most one does, as its fields are unique.", "enum": ["many-to-one", "one-to-one"] },
+        "onDelete": { "description": "What the database does with this entity as the one it points to is deleted; it refuses the deletion when left out.", "enum": ["cascade", "restrict", "set null", "set default"] },
+        "onUpdate": { "description": "What the database does as the key it points to changes; it refuses the change when left out.", "enum": ["cascade", "restrict", "set null", "set default"] }
+      }
+    },
+    "index": {
+      "type": "object",
+      "description": "An index or a unique constraint of the entity's table.",
+      "required": ["fields"],
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "type": "array",
+          "description": "What it is on, in order: fields of the entity, or an expression in SQL.",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              { "type": "string" },
+              { "type": "object", "required": ["sql"], "additionalProperties": false, "properties": { "sql": { "type": "string", "minLength": 1 } } }
+            ]
+          }
+        },
+        "unique": { "description": "No two rows have the same values there.", "const": true },
+        "nullsNotDistinct": { "description": "Two empty values are the same value to it.", "const": true },
+        "where": { "type": "string", "minLength": 1, "description": "The condition, in SQL, of the rows it holds: the rest are not in it.", "examples": ["revoked_at IS NULL"] }
+      }
+    },
+    "column": {
+      "type": "object",
+      "description": "The database column that holds a field.",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "description": "The column's name in the database, as the conditions of `indexes` and `checks` write it." },
+        "type": { "type": "string", "minLength": 1, "description": "Its SQL type.", "examples": ["uuid", "varchar(255)"] },
+        "default": { "type": "string", "minLength": 1, "description": "The SQL expression that gives its value where none is given. A plain value is the field's own `default`.", "examples": ["now()"] },
+        "generated": { "type": "string", "minLength": 1, "description": "The SQL expression the database always computes it from, or `identity`." },
+        "setBy": { "description": "`app`: the application's code gives its value where none is given.", "const": "app" }
+      }
+    },
     "field": {
-      "description": "A field: a JSON Schema (2020-12) with delurio's keywords (`references`, `unique`, `sensitivity`). `null` is a type like any other: an optional time is `{ type: [string, \"null\"], format: date-time }`.",
+      "description": "A field: a JSON Schema (2020-12) with delurio's keywords (`references`, `unique`, `sensitivity`, `column`). `null` is a type like any other: an optional time is `{ type: [string, \"null\"], format: date-time }`.",
       "$ref": "#/$defs/schemaObject"
     },
     "schema": {
@@ -216,6 +287,7 @@
           "description": "delurio: what may be shown, logged or kept. `credential`: never shown, logged or stored in clear. `personal`: data about a person. `internal`: never shown to users.",
           "enum": ["credential", "personal", "internal"]
         },
+        "column": { "$ref": "#/$defs/column", "description": "delurio: the database column that holds the field (SPEC.md §5, Generated from the code)." },
         "owner": { "description": "delurio, capture only: a word the capture keeps on a field; no tool reads it." },
         "note": { "description": "delurio, capture only: a word the capture keeps on a field; no tool reads it." },
         "editableBy": { "description": "delurio, capture only: a word the capture keeps on a field; no tool reads it." },

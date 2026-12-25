@@ -456,6 +456,7 @@ const ANCHOR_ORDER: [(SchemaKind, &[&str]); 4] = [
             "source",
             "entities.*.source",
             "entities.*.fields.*.source",
+            "schemas.*.source",
             "actions.*.source",
             "actions.*.body.source",
             "actions.*.query.source",
@@ -921,6 +922,18 @@ fn domain_changes(before: Option<&Object>, after: &Object) -> (IndexMap<String, 
         all_actions.insert(k.as_str(), v.clone());
     }
     let (e0, e1) = (map_of(before, "entities"), map_of(after, "entities"));
+    let (s0, s1) = (map_of(before, "schemas"), map_of(after, "schemas"));
+    let schemas: IndexSet<&String> = s0.keys().chain(s1.keys()).collect();
+    for schema in schemas {
+        if json(s0.get(schema)) == json(s1.get(schema)) {
+            continue;
+        }
+        for (name, action) in all_actions.iter() {
+            if word_in(&js::stringify(action), schema) {
+                note(&mut actions, name, format!("changes the schema {schema}, which the action {name} names"));
+            }
+        }
+    }
     let (p0, p1) = (list_of(before, "policies"), list_of(after, "policies"));
     let entities: IndexSet<&String> = e0.keys().chain(e1.keys()).collect();
     for entity in entities {
@@ -969,7 +982,7 @@ fn domain_changes(before: Option<&Object>, after: &Object) -> (IndexMap<String, 
     let keys: IndexSet<&String> = before.keys().chain(after.keys()).collect();
     for key in keys {
         if META_KEYS.contains(&key.as_str())
-            || ["actions", "entities", "policies", "invariants"].contains(&key.as_str())
+            || ["actions", "entities", "schemas", "policies", "invariants"].contains(&key.as_str())
         {
             continue;
         }
@@ -989,7 +1002,9 @@ fn anchor_actions(a: &Anchor, doc: &Object, file_doc: Option<&Value>) -> Option<
     let (Some(top), Some(key)) = (a.segs.first(), a.segs.get(1)) else { return None };
     match top.as_str() {
         "actions" => Some(vec![key.clone()]),
-        "entities" => Some(actions.keys().filter(|n| word_in(&json(actions.get(n.as_str())), key)).cloned().collect()),
+        "entities" | "schemas" => {
+            Some(actions.keys().filter(|n| word_in(&json(actions.get(n.as_str())), key)).cloned().collect())
+        }
         "policies" | "invariants" if file_doc.is_some_and(Value::is_object) => {
             let item = file_doc
                 .and_then(|d| d.get_array(top))

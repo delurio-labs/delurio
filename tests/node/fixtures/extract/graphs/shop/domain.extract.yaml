@@ -1,0 +1,9 @@
+schema: delurio-graph/0
+kind: domain-extract
+id: shop
+drizzle:
+  modules: [tests/node/fixtures/extract/db/*.ts]
+  strip: [shop_]
+  refs: { shop_orders.placed_by: buyer }
+zod:
+  modules: [tests/node/fixtures/extract/api/index.ts]

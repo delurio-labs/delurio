@@ -84,7 +84,8 @@ fn from_here(abs: &str) -> String {
 
 /// The arguments of `command` (without it) with the file's settings, where the arguments say nothing of them: the
 /// graphs folders, `check.strict`, `check.baseline` (or delurio.baseline.sarif beside the file, where it exists) and
-/// `check.app` for `check`; the first graphs folder, `page.kit` and `page.locale` for `page`. A flag given wins, and
+/// `check.app` for `check`; the first graphs folder, `page.kit` and `page.locale` for `page`; the graphs folders and
+/// `check.app` for `extract`. A flag given wins, and
 /// so do folders given. Other commands are given nothing.
 pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<String> {
     let mut out: Vec<String> = args.to_vec();
@@ -112,6 +113,19 @@ pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<Str
                     Some(App::Folder(f)) => out.extend(["--app".to_string(), from_here(&config.path(f))]),
                     None => out.extend(["--app".to_string(), from_here(&config.dir)]),
                 }
+            }
+        }
+        "extract" => {
+            if positionals(args).is_empty() {
+                out.extend(config.graph_folders().iter().map(|g| from_here(g)));
+            }
+            if !has(args, "--app") {
+                // `check.app: false` looks for no code, and extract reads nothing else: the file's folder
+                let app = match &config.app {
+                    Some(App::Folder(f)) => config.path(f),
+                    _ => config.dir.clone(),
+                };
+                out.extend(["--app".to_string(), from_here(&app)]);
             }
         }
         "page" => {

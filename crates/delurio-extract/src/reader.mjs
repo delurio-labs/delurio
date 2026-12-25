@@ -8,10 +8,15 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const request = JSON.parse(process.argv[2]);
+// `request` is declared on the line node.rs writes above this program: the root, and the modules of each part
 
-// stdout is the answer's alone: what a module prints as it loads goes to stderr
-process.stdout.write = process.stderr.write.bind(process.stderr);
+// stdout is the answer's alone: what a module prints as it loads goes to stderr, at once, as this program ends itself
+process.stdout.write = process.stderr.write = (chunk, encoding, done) => {
+  put(2, typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  const called = typeof encoding === 'function' ? encoding : done;
+  if (called) process.nextTick(called);
+  return true;
+};
 
 /** an error whose words are the person's to read, with no stack */
 class Said extends Error {}
@@ -320,11 +325,13 @@ const MARK = 'unrepresentable: ';
 
 // ---- the answer ----
 
-function answer(document) {
-  const bytes = Buffer.from(JSON.stringify(document));
+const answer = (document) => put(1, Buffer.from(JSON.stringify(document)));
+
+/** all of the bytes, however little a pipe takes at once */
+function put(to, bytes) {
   for (let at = 0; at < bytes.length; ) {
     try {
-      at += writeSync(1, bytes, at);
+      at += writeSync(to, bytes, at);
     } catch (error) {
       if (error?.code !== 'EAGAIN') throw error;
     }

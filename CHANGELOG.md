@@ -2,6 +2,17 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.30.0 (unreleased)
+
+A domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give, so it bumps the minor; a graph that uses none of them is judged as before.
+
+- `delurio extract [<folder>...] [--check] [--app <dir>]` writes `entities.generated.yaml` and `schemas.generated.yaml` beside each `domain.extract.yaml` (`kind: domain-extract`, new), which names the modules, the naming rules and their exceptions, and the JSON Schema of a column type delurio does not know. The same code gives the same bytes. `--check` writes nothing, prints a unified diff and exits 2 on any difference.
+- It is the one command that runs a project's code: the modules load in a Node child (26 or later) with no environment variables, no network, no writes and no child processes, reading only the app's folder. `check`, `page` and `lsp` still run none.
+- An entity takes `table`, `refs`, `indexes` and `checks`, and a field `column`. A domain takes `schemas`, JSON Schemas by name, which a `$ref: "#/schemas/<name>"` takes in a body, a query, a result, a field or another schema; the OpenAPI checks read through it, and `delurio openapi` writes the ones in use to `components.schemas`.
+- `check`: a `$ref` to a schema the domain does not have is an error, `schema-unknown`; a ref's `target` and the fields of refs and indexes are held by `entity-unknown` and `field-unknown`.
+- `delurio lsp` renames no name a generated file gives, and says which file.
+- The Rust crate `delurio-extract` is new.
+
 ## 0.29.0 (2026-12-24)
 
 A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. No rule and no schema changes: it judges no graph differently. New commands and a new crate bump the minor.

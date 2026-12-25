@@ -72,6 +72,8 @@ jobs:
           echo '{ "name": "app", "private": true, "type": "module" }' > package.json
           npm install --ignore-scripts --omit=optional --no-audit --no-fund "$RUNNER_TEMP/packs/"delurio-cli-0*.tgz "$RUNNER_TEMP/packs/"delurio-cli-linux-x64-gnu-*.tgz
           cp -r "$GITHUB_WORKSPACE/examples" "$GITHUB_WORKSPACE/tests" .
+          # what the project `delurio extract` reads in the tests (tests/node/fixtures/extract) is written with
+          mkdir -p node_modules && cp -r "$GITHUB_WORKSPACE/node_modules/drizzle-orm" "$GITHUB_WORKSPACE/node_modules/zod" node_modules/
           node --test tests/node/
           npx delurio --help
           node node_modules/@delurio/cli/js/cli.js check examples --strict

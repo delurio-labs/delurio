@@ -25,6 +25,7 @@ pub enum NameRule {
     EntityUnknown,
     FieldUnknown,
     PolicyUnknown,
+    SchemaUnknown,
 }
 
 impl NameRule {
@@ -33,6 +34,7 @@ impl NameRule {
             NameRule::EntityUnknown => "entity-unknown",
             NameRule::FieldUnknown => "field-unknown",
             NameRule::PolicyUnknown => "policy-unknown",
+            NameRule::SchemaUnknown => "schema-unknown",
         }
     }
 }
@@ -93,10 +95,10 @@ const ONE: [&str; 11] = [
 const LIST: [&str; 4] = ["allOf", "anyOf", "oneOf", "prefixItems"];
 const BY_NAME: [&str; 4] = ["properties", "patternProperties", "$defs", "dependentSchemas"];
 
-/// every `references` in a schema, with the path to the schema that gives it
-fn references_in<'a>(schema: Option<&'a Value>, path: Vec<String>, out: &mut Vec<(Vec<String>, &'a Value)>) {
+/// every `keyword` (`references`, `$ref`) in a schema, with the path to the schema that gives it
+fn given_in<'a>(keyword: &str, schema: Option<&'a Value>, path: Vec<String>, out: &mut Vec<(Vec<String>, &'a Value)>) {
     let Some(Value::Object(s)) = schema else { return };
-    if let Some(name) = s.get("references") {
+    if let Some(name) = s.get(keyword) {
         out.push((path.clone(), name));
     }
     let with = |extra: &[&str]| {
@@ -105,19 +107,19 @@ fn references_in<'a>(schema: Option<&'a Value>, path: Vec<String>, out: &mut Vec
         p
     };
     for k in ONE {
-        references_in(s.get(k), with(&[k]), out);
+        given_in(keyword, s.get(k), with(&[k]), out);
     }
     for k in LIST {
         if let Some(Value::Array(items)) = s.get(k) {
             for (i, x) in items.iter().enumerate() {
-                references_in(Some(x), with(&[k, &i.to_string()]), out);
+                given_in(keyword, Some(x), with(&[k, &i.to_string()]), out);
             }
         }
     }
     for k in BY_NAME {
         if let Some(Value::Object(o)) = s.get(k) {
             for (name, x) in o.iter() {
-                references_in(Some(x), with(&[k, name]), out);
+                given_in(keyword, Some(x), with(&[k, name]), out);
             }
         }
     }
@@ -160,6 +162,7 @@ pub fn check_domain_names(
     let entities = doc.get("entities").and_then(Value::as_object).unwrap_or(&empty);
     let actions = doc.get("actions").and_then(Value::as_object).unwrap_or(&empty);
     let actors = doc.get("actors").and_then(Value::as_object);
+    let schemas = doc.get("schemas").and_then(Value::as_object);
     let is_entity = |name: &str| entities.contains_key(name);
     let is_action = |name: &str| actions.contains_key(name);
     let fields_of = |entity: &str| entities.get(entity).and_then(|e| e.get("fields")).and_then(Value::as_object);
@@ -196,30 +199,52 @@ pub fn check_domain_names(
                 notes,
             });
         };
-        let references =
-            |at: &mut Finding<'_>, schema: Option<&Value>, path: Vec<String>, place: &dyn Fn(&str) -> String| {
-                let mut found = Vec::new();
-                references_in(schema, path.clone(), &mut found);
-                for (r_path, name) in found {
-                    let Value::String(name) = name else { continue };
-                    if is_entity(name) {
-                        continue;
-                    }
-                    let rest = inside(&r_path[path.len()..]);
-                    let mut with = r_path.clone();
-                    with.push("references".into());
-                    at(
-                        NameRule::EntityUnknown,
-                        with,
-                        format!(
-                            "{} references {name}, which is not an entity of the domain {id} (SPEC.md §5)",
-                            place(&rest)
-                        ),
-                        format!("{}/references", r_path.join("/")),
-                        Some(name),
-                    );
+        let references = |at: &mut Finding<'_>,
+                          schema: Option<&Value>,
+                          path: Vec<String>,
+                          place: &dyn Fn(&str) -> String| {
+            let mut found = Vec::new();
+            given_in("references", schema, path.clone(), &mut found);
+            for (r_path, name) in found {
+                let Value::String(name) = name else { continue };
+                if is_entity(name) {
+                    continue;
                 }
-            };
+                let rest = inside(&r_path[path.len()..]);
+                let mut with = r_path.clone();
+                with.push("references".into());
+                at(
+                    NameRule::EntityUnknown,
+                    with,
+                    format!(
+                        "{} references {name}, which is not an entity of the domain {id} (SPEC.md §5)",
+                        place(&rest)
+                    ),
+                    format!("{}/references", r_path.join("/")),
+                    Some(name),
+                );
+            }
+            // `$ref: "#/schemas/<name>"`, or a place inside that schema
+            let mut found = Vec::new();
+            given_in("$ref", schema, path.clone(), &mut found);
+            for (r_path, to) in found {
+                let Some(named) = to.as_str().and_then(|r| r.strip_prefix("#/schemas/")) else { continue };
+                let named = named.split('/').next().unwrap_or(named).replace("~1", "/").replace("~0", "~");
+                if schemas.is_some_and(|s| s.contains_key(&named)) {
+                    continue;
+                }
+                let rest = inside(&r_path[path.len()..]);
+                let mut with = r_path.clone();
+                with.push("$ref".into());
+                at(
+                    NameRule::SchemaUnknown,
+                    with,
+                    format!("{} takes {named}, which is not a schema of the domain {id} (SPEC.md §5)", place(&rest)),
+                    format!("{}/$ref", r_path.join("/")),
+                    None,
+                );
+            }
+        };
         let at_rest = |rest: &str| if rest.is_empty() { String::new() } else { format!(", at {rest},") };
 
         for (entity, e) in data.get("entities").and_then(Value::as_object).into_iter().flat_map(|o| o.iter()) {
@@ -247,11 +272,62 @@ pub fn check_domain_names(
                     );
                 }
             }
+            for (name, r) in e.get("refs").and_then(Value::as_object).into_iter().flat_map(|o| o.iter()) {
+                let target = r.get_str("target");
+                if let Some(target) = target.filter(|t| !is_entity(t)) {
+                    at(
+                        NameRule::EntityUnknown,
+                        strs(&["entities", entity, "refs", name, "target"]),
+                        format!(
+                            "the ref {entity}.{name} points to {target}, which is not an entity of the domain {id} (SPEC.md §5)"
+                        ),
+                        format!("entities/{entity}/refs/{name}/target"),
+                        Some(target),
+                    );
+                }
+                for (key, of) in [("fields", Some(entity.as_str())), ("targetFields", target)] {
+                    let Some(there) = of.and_then(fields_of) else { continue };
+                    for (i, field) in r.get_array(key).into_iter().flatten().enumerate() {
+                        let Some(field) = field.as_str().filter(|f| !there.contains_key(f)) else { continue };
+                        at(
+                            NameRule::FieldUnknown,
+                            strs(&["entities", entity, "refs", name, key, &i.to_string()]),
+                            format!(
+                                "the ref {entity}.{name} names {field}, which is not a field of {} (SPEC.md §5)",
+                                of.unwrap_or("")
+                            ),
+                            format!("entities/{entity}/refs/{name}/{key}/{field}"),
+                            None,
+                        );
+                    }
+                }
+            }
+            for (name, index) in e.get("indexes").and_then(Value::as_object).into_iter().flat_map(|o| o.iter()) {
+                let Some(fields) = fields else { continue };
+                for (i, field) in index.get_array("fields").into_iter().flatten().enumerate() {
+                    let Some(field) = field.as_str().filter(|f| !fields.contains_key(f)) else { continue };
+                    at(
+                        NameRule::FieldUnknown,
+                        strs(&["entities", entity, "indexes", name, "fields", &i.to_string()]),
+                        format!(
+                            "the index {name} of the entity {entity} is on {field}, which is not one of its fields (SPEC.md §5)"
+                        ),
+                        format!("entities/{entity}/indexes/{name}/fields/{field}"),
+                        None,
+                    );
+                }
+            }
             for (field, schema) in e.get("fields").and_then(Value::as_object).into_iter().flat_map(|o| o.iter()) {
                 references(&mut at, Some(schema), strs(&["entities", entity, "fields", field]), &|rest| {
                     format!("the field {entity}.{field}{}", at_rest(rest))
                 });
             }
+        }
+
+        for (name, schema) in data.get("schemas").and_then(Value::as_object).into_iter().flat_map(|o| o.iter()) {
+            references(&mut at, Some(schema), strs(&["schemas", name]), &|rest| {
+                format!("the schema {name}{}", at_rest(rest))
+            });
         }
 
         for (action, a) in data.get("actions").and_then(Value::as_object).into_iter().flat_map(|o| o.iter()) {
@@ -346,6 +422,47 @@ mod tests {
             column: 3,
             domain: "people".into(),
         })
+    }
+
+    #[test]
+    fn the_names_of_refs_indexes_and_schemas() {
+        let t = r##"kind: domain
+id: x
+entities:
+  Note:
+    fields: { id: { type: string }, by: { $ref: "#/schemas/Gone" } }
+    refs:
+      ok: { fields: [by], target: Person, targetFields: [id] }
+      bad: { fields: [bye], target: Ghost }
+      far: { fields: [by], target: Person, targetFields: [name] }
+    indexes: { one: { fields: [by, { sql: lower(by) }, at], unique: true } }
+  Person: { fields: { id: { type: string } } }
+schemas:
+  A: { $ref: "#/schemas/B/$defs/x" }
+  B: { items: { $ref: "#/schemas/C" }, $defs: { x: {} }, default: { $ref: "#/schemas/D" } }
+actions:
+  make: { body: { $ref: "#/schemas/A" }, query: { properties: { q: { $ref: "#/schemas/E" } } } }
+"##;
+        let parts = [DomainPart { file: "n.yaml".into(), text: t.into() }];
+        let doc = crate::domain::merge_domain(&parts).doc;
+        let mut said: Vec<String> = check_domain_names(&parts, &doc, "x", &nowhere)
+            .iter()
+            .map(|p| format!("{} {}:{} {}", p.rule.as_str(), p.line, p.column, p.element))
+            .collect();
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                "entity-unknown 8:29 entities/Note/refs/bad/target",
+                "field-unknown 10:56 entities/Note/indexes/one/fields/at",
+                "field-unknown 8:23 entities/Note/refs/bad/fields/bye",
+                "field-unknown 9:59 entities/Note/refs/far/targetFields/name",
+                // D is named in a default, which is data
+                "schema-unknown 14:17 schemas/B/items/$ref",
+                "schema-unknown 16:70 actions/make/query/properties/q/$ref",
+                "schema-unknown 5:43 entities/Note/fields/by/$ref",
+            ]
+        );
     }
 
     #[test]

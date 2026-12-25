@@ -193,6 +193,27 @@ npx @delurio/cli page graphs --serve      # http://127.0.0.1:4600/, written agai
 
 `--watch` writes the pages again on every change without serving them. `--serve` listens on 127.0.0.1 only and serves the written pages and nothing else; when a save leaves a graph that cannot be loaded, the open page says why until the next good save.
 
+## Write the domain from the code
+
+```sh
+npx @delurio/cli extract           # writes entities.generated.yaml and schemas.generated.yaml
+npx @delurio/cli extract --check   # in CI: a diff and exit 2 where the code has moved on
+```
+
+Where the app has Drizzle tables or Zod 4 schemas, a part of its domain is in the code already. A `domain.extract.yaml` in the domain's folder names the modules:
+
+```yaml
+schema: delurio-graph/0
+kind: domain-extract
+id: shop
+drizzle: { modules: [libs/db/src/schema/*.ts], strip: [shop_] }
+zod: { modules: [apps/api/src/schemas/*.ts] }
+```
+
+`extract` then writes the entities (fields, refs, unique and partial indexes, check constraints) and the named schemas, and what only a person knows stays in the domain's other files (SPEC.md §5, Generated from the code). Keep the generated files out of your formatter, or `--check` reads its changes as drift.
+
+It is the only command that runs your code: it loads those modules in a Node 26 or later of its own, with no environment variables, no network, no writes and no child processes. That guards against mistakes, not against malicious code.
+
 ## What a revision changes, in words
 
 ```sh
@@ -295,7 +316,7 @@ The entry points are `graph`, `model`, `story`, `wireframe`, `kit`, `edges`, `ht
 
 The Rust crates are the same code for a Rust program: `delurio-core` (the graph, the model, every rule of `check`, its
 findings as data (`check_folders`) and a folder checked in parts, each graph folder alone (`units`), all of it reading
-an editor's unsaved buffers over the folder where it is given them (`sources`); `diff`, and the selection of `affected`, which takes the changed paths and the files of each side, so a program without a checkout can use it), `delurio-page` (the page), `delurio-replay` (`login` and `replay`) and `delurio` (the command line).
+an editor's unsaved buffers over the folder where it is given them (`sources`); `diff`, and the selection of `affected`, which takes the changed paths and the files of each side, so a program without a checkout can use it), `delurio-page` (the page), `delurio-extract` (`extract`), `delurio-replay` (`login` and `replay`) and `delurio` (the command line).
 
 ## Licence
 
