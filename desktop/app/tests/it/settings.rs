@@ -34,7 +34,9 @@ async fn shop(dir: &tempfile::TempDir, cx: &mut TestAppContext) -> Desk {
 
 /// The tree with the file's own path, which each run has another of, left out.
 fn tree<V: 'static>(desk: &mut Desk<V>, path: &Path) -> String {
-    desk.tree().replace(&path.display().to_string(), "desktop.toml")
+    // the tree writes a name as Rust writes a string, which doubles the `\\` of Windows
+    let written = format!("{:?}", path.display().to_string());
+    desk.tree().replace(written.trim_matches('"'), "desktop.toml")
 }
 
 #[gpui_kit::test]
@@ -51,11 +53,14 @@ async fn a_theme_is_chosen_by_keyboard_and_kept(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| choice(cx)), Choice::Dark, "{}", window.tree());
     assert_eq!(read(&path), "version = 1\ntheme = \"dark\"\n");
 
-    // the menu says the same thing, and is another way to it
-    desk.press("f10 end left down");
-    let marked = desk.tree_of("Menu");
-    assert!(marked.lines().any(|line| line.contains("Dark theme") && line.contains("toggled=\"True\"")), "{marked}");
-    desk.press("escape");
+    // the menu says the same thing; a Mac draws it in its own bar, which no test can open
+    #[cfg(not(target_os = "macos"))]
+    {
+        desk.press("f10 end left down");
+        let menu = desk.tree_of("Menu");
+        assert!(menu.lines().any(|line| line.contains("Dark theme") && line.contains("toggled=\"True\"")), "{menu}");
+        desk.press("escape");
+    }
 
     // the next run
     cx.update(|cx| settings::keep_in(path, cx));

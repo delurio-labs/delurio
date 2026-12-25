@@ -107,7 +107,8 @@ mod tests {
         let files = std::fs::read_dir(folder).expect("the code is there");
         let code = files.map(|file| {
             let path = file.expect("it can be listed").path();
-            let text = std::fs::read_to_string(&path).expect("it can be read");
+            // a checkout on Windows may end its lines otherwise
+            let text = std::fs::read_to_string(&path).expect("it can be read").replace("\r\n", "\n");
             let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default().to_owned();
             (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), code)
         });
