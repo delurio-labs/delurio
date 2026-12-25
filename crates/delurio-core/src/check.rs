@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::actors::check_actors;
 use crate::anchors::check_anchors;
 use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain, writing_actions};
+use crate::cite::hold::{Held, check_citations};
 use crate::claims::check_claims;
 use crate::domain::{DomainPart, MergedDomain, in_reading_order, merge_domain};
 use crate::domain_names::{EntityPlace, check_domain_names};
@@ -161,6 +162,9 @@ const RULES: &[Rule] = &[
     rule("source-missing", "A state of a captured flow names no code (SPEC.md §9)", E),
     rule("source-unresolved", "A source anchor names a file that is not there, or a line past its end (SPEC.md §9)", E),
     rule("citation-unresolved", "Words that cite the code name a file that is not there, or a line past its end (SPEC.md §9)", W),
+    rule("citation-unknown", "A citation names no graph, or no part of the graph it names (SPEC.md §16)", E),
+    rule("citation-ambiguous", "A citation names two graphs, or two parts of one (SPEC.md §16)", E),
+    rule("citation-line", "A citation names a line, which moves, and no part of the graph (SPEC.md §16)", E),
     rule("focus-not-shown", "A focus or a returnsFocus gives the focus to a node that is not shown there (SPEC.md §4)", E),
     rule("returns-focus-not-dialog", "A returnsFocus does not start at a dialog (SPEC.md §4)", E),
     rule("event-unhandled", "A node sends an event that a state showing it enabled does not handle (SPEC.md §4)", E),
@@ -1418,7 +1422,14 @@ fn obj<const K: usize>(entries: [(&str, Value); K]) -> Value {
     Value::Object(Object::from_iter(entries))
 }
 
-fn sarif(results: &[CheckResult], exit_code: i32, said: &[String]) -> Value {
+/// whether a finding is a citation in the application's code: its file is then under the base `APPROOT` (SPEC.md §16)
+fn is_in_code(r: &CheckResult) -> bool {
+    r.level == Level::Error && matches!(r.rule.as_str(), "citation-unknown" | "citation-ambiguous" | "citation-line")
+}
+
+fn sarif(report: &Report, exit_code: i32) -> Value {
+    let (results, said) = (&report.results, &report.said);
+    let app = report.app.as_deref().filter(|_| results.iter().any(is_in_code));
     let used: Vec<&Rule> = RULES.iter().filter(|r| results.iter().any(|x| x.rule == r.id)).collect();
     let rules = used
         .iter()
@@ -1447,8 +1458,12 @@ fn sarif(results: &[CheckResult], exit_code: i32, said: &[String]) -> Value {
             o.insert("ruleIndex", Value::Number(index));
             o.insert("level", r.level.as_str().into());
             o.insert("message", obj([("text", r.message.as_str().into())]));
+            let artifact = match app.filter(|_| is_in_code(r)) {
+                Some(_) => obj([("uri", r.graph.replace('\\', "/").into()), ("uriBaseId", "APPROOT".into())]),
+                None => obj([("uri", r.file.replace('\\', "/").into())]),
+            };
             let physical = obj([
-                ("artifactLocation", obj([("uri", r.file.replace('\\', "/").into())])),
+                ("artifactLocation", artifact),
                 ("region", obj([("startLine", r.line.into()), ("startColumn", r.column.into())])),
             ]);
             let logical = obj([("fullyQualifiedName", format!("{}/{}", r.graph, r.element).into())]);
@@ -1483,12 +1498,19 @@ fn sarif(results: &[CheckResult], exit_code: i32, said: &[String]) -> Value {
         ("informationUri", "https://delur.io".into()),
         ("rules", Value::Array(rules)),
     ]);
-    let run = obj([
+    let mut run = obj([
         ("tool", obj([("driver", driver)])),
         ("automationDetails", obj([("id", "delurio/check/".into())])),
         ("invocations", Value::Array(vec![Value::Object(invocation)])),
         ("results", Value::Array(results)),
     ]);
+    if let (Some(app), Value::Object(run)) = (app, &mut run) {
+        // the application's folder from the one the check ran in, which is whoever reads the file's to say
+        let from_here = format!("{}/", rel(app).replace('\\', "/"));
+        let ran_in = obj([("description", obj([("text", "the folder the check ran in".into())]))]);
+        let base = obj([("uri", from_here.into()), ("uriBaseId", "SRCROOT".into())]);
+        run.insert("originalUriBaseIds", obj([("APPROOT", base), ("SRCROOT", ran_in)]));
+    }
     obj([
         ("$schema", "https://json.schemastore.org/sarif-2.1.0.json".into()),
         ("version", "2.1.0".into()),
@@ -1575,8 +1597,10 @@ pub struct Report {
     pub needs_files: usize,
     pub needs: usize,
     pub gaps: usize,
-    /// what was not looked for without the application's code, said once rather than as a finding each (SPEC.md §10)
+    /// what was not looked for or not read, said once rather than as a finding each (SPEC.md §10, §16)
     pub said: Vec<String>,
+    /// the application's folder, absolute; None for --no-app
+    pub app: Option<String>,
 }
 
 impl Report {
@@ -1622,11 +1646,17 @@ pub fn mark_baseline(report: &mut Report, baseline: &str) -> std::result::Result
 
 /// what `delurio check --format sarif` prints for a report
 pub fn sarif_text(report: &Report, strict: bool) -> String {
-    format!("{}\n", js::stringify_pretty(&sarif(&report.results, report.exit_code(strict), &report.said), 2))
+    format!("{}\n", js::stringify_pretty(&sarif(report, report.exit_code(strict)), 2))
 }
 
 pub fn check_main(args: &[String]) -> i32 {
-    parsing_once(|| check_run(args))
+    parsing_once(|| check_run(args, true))
+}
+
+/// `check_main` for one part of a folder, as an editor runs it while someone types: citations are not held, as they
+/// name graphs the part does not read (SPEC.md §16)
+pub fn check_part_main(args: &[String]) -> i32 {
+    parsing_once(|| check_run(args, false))
 }
 
 /// what `delurio check <dirs>` finds, each graph and file once though one folder holds another: `app` is the
@@ -1634,10 +1664,15 @@ pub fn check_main(args: &[String]) -> i32 {
 /// buffers, under `sources::reading`) and parses each text once (`parsing_once`); it prints nothing, and no baseline
 /// marks its findings.
 pub fn check_folders(dirs: &[String], app: Option<&str>) -> Report {
-    parsing_once(|| found(dirs, app))
+    parsing_once(|| found(dirs, app, true))
 }
 
-fn found(dirs: &[String], app: Option<&str>) -> Report {
+/// `check_folders` for one part of a folder, whose citations are not held (`check_part_main`)
+pub(crate) fn check_part(dirs: &[String], app: Option<&str>) -> Report {
+    parsing_once(|| found(dirs, app, false))
+}
+
+fn found(dirs: &[String], app: Option<&str>, citations: bool) -> Report {
     // every folder given, each graph and file once though one folder holds another
     let roots: Vec<String> = dirs.iter().map(|d| resolve1(d)).collect();
     let dirs_of_graphs: IndexSet<String> = roots.iter().flat_map(|r| graph_dirs(r)).collect();
@@ -1731,10 +1766,20 @@ fn found(dirs: &[String], app: Option<&str>) -> Report {
         let at = At { line: p.line, column: p.column };
         results.push(result(p.rule, &p.file, at, p.message.clone(), &p.graph, p.element.clone()));
     }
+    // the citations of the graphs, in their own words and in the code the project's file lists (SPEC.md §16)
+    let cited = if citations { check_citations(&roots, &files, app.as_deref()) } else { Held::default() };
+    for p in &cited.problems {
+        let graph = if p.graph.is_empty() { rel(&p.file) } else { p.graph.clone() };
+        let mut r = result(p.rule, &p.file, p.at, p.message.clone(), &graph, p.element.clone());
+        if !p.in_code && p.rule != "config" {
+            r.level = Level::Warning;
+        }
+        results.push(r);
+    }
     in_check_order(&mut results);
 
     // what --no-app did not look for, said once rather than as a finding each (SPEC.md §10)
-    let mut said: Vec<String> = Vec::new();
+    let mut said: Vec<String> = cited.said;
     if app.is_none() {
         let of = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let mut what = vec![
@@ -1752,8 +1797,9 @@ fn found(dirs: &[String], app: Option<&str>) -> Report {
         }
         let last = what.pop().unwrap_or_default();
         said.push(format!(
-            "--no-app: {} and {last} name files of the application, which are not here, and were not looked for (SPEC.md §10)",
-            what.join(", ")
+            "--no-app: {} and {last} name files of the application, which are not here, and were not looked for (SPEC.md §10){}",
+            what.join(", "),
+            if cited.not_looked_for { "; nor were the citations in its code (check.citations, SPEC.md §16)" } else { "" }
         ));
     }
     Report {
@@ -1764,10 +1810,11 @@ fn found(dirs: &[String], app: Option<&str>) -> Report {
         needs: needs.needs,
         gaps: needs.gaps,
         said,
+        app,
     }
 }
 
-fn check_run(args: &[String]) -> i32 {
+fn check_run(args: &[String], citations: bool) -> i32 {
     let flag = |name: &str| -> Option<&str> {
         let i = args.iter().position(|a| a == name)?;
         args.get(i + 1).map(String::as_str)
@@ -1812,7 +1859,7 @@ fn check_run(args: &[String]) -> i32 {
     }
     let app = if no_app { None } else { Some(app_given.unwrap_or(".")) };
     let dirs: Vec<String> = dirs.into_iter().cloned().collect();
-    let mut report = check_folders(&dirs, app);
+    let mut report = if citations { check_folders(&dirs, app) } else { check_part(&dirs, app) };
 
     if let Some(baseline) = baseline
         && let Err(message) = mark_baseline(&mut report, baseline)

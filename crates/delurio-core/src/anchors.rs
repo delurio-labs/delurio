@@ -234,6 +234,31 @@ fn nav_app(file: &str, doc: &Object) -> Option<String> {
     read_yaml(&text).ok()?.get("source")?.get_str("app").map(str::to_string)
 }
 
+/// every text of a graph file that is words, with the keys that lead to it: none of a kind that holds no words of a
+/// graph's own, and none that is data
+pub(crate) fn words(kind: SchemaKind, doc: &Value) -> Vec<(Vec<String>, &str)> {
+    let mut out = Vec::new();
+    if !WORDED.contains(&kind) {
+        return out;
+    }
+    let skip: &[&str] = if kind == SchemaKind::Needs { &NOT_NEEDS_WORDS } else { &NOT_WORDS };
+    let mut stack: Vec<(&Value, Vec<String>)> = vec![(doc, Vec::new())];
+    // depth first, in the order the TypeScript recursion visits the values
+    while let Some((value, path)) = stack.pop() {
+        let below = |step: String| path.iter().cloned().chain([step]).collect::<Vec<String>>();
+        match value {
+            Value::String(s) => out.push((path, s.as_str())),
+            Value::Array(items) => stack.extend(items.iter().enumerate().rev().map(|(i, x)| (x, below(i.to_string())))),
+            Value::Object(o) => {
+                let kept = o.iter().rev().filter(|(k, _)| !skip.contains(&k.as_str()));
+                stack.extend(kept.map(|(k, x)| (x, below(k.clone()))));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// every anchor and every citation in words of the graph files given, against the application's files under `app`;
 /// with `app` None (--no-app), each is counted and none is looked for
 pub fn check_anchors(files: &[String], app: Option<&str>) -> AnchorsCheck {
@@ -301,57 +326,32 @@ pub fn check_anchors(files: &[String], app: Option<&str>) -> AnchorsCheck {
             }
         }
 
-        let skip: &[&str] = if kind == SchemaKind::Needs { &NOT_NEEDS_WORDS } else { &NOT_WORDS };
-        let mut stack: Vec<(&Value, Vec<String>)> = vec![(&doc, Vec::new())];
-        // depth first, in the order the TypeScript recursion visits the values
-        while let Some((value, path)) = stack.pop() {
-            match value {
-                Value::String(s) => {
-                    for m in citations(s) {
-                        let first = m.path.split('/').next().unwrap_or("");
-                        if first == "." || first == ".." {
-                            continue;
-                        }
-                        if code.as_ref().is_some_and(|c| c.kind(first) != Some(AppKind::Folder)) {
-                            continue; // not a path from the repository's root
-                        }
-                        cited += 1;
-                        let Some(c) = &code else { continue };
-                        let line = number_of(m.line).max(m.to.map_or(0.0, number_of));
-                        let Some(why) = c.unresolved(&format!("{}:{}", m.path, js::number_to_string(line))) else {
-                            continue;
-                        };
-                        let said = if why.subject == m.path {
-                            format!("and {} {}", why.subject, why.reason)
-                        } else {
-                            format!("which {}", why.reason)
-                        };
-                        problem(
-                            AnchorRule::CitationUnresolved,
-                            &path,
-                            format!("{} cites {}, {said} (SPEC.md §9)", path.join("."), m.cited),
-                            format!("{name}#{}/{}", pointer(&path), m.cited),
-                        );
-                    }
+        for (path, s) in words(kind, &doc) {
+            for m in citations(s) {
+                let first = m.path.split('/').next().unwrap_or("");
+                if first == "." || first == ".." {
+                    continue;
                 }
-                Value::Array(items) => {
-                    for (i, x) in items.iter().enumerate().rev() {
-                        let mut p = path.clone();
-                        p.push(i.to_string());
-                        stack.push((x, p));
-                    }
+                if code.as_ref().is_some_and(|c| c.kind(first) != Some(AppKind::Folder)) {
+                    continue; // not a path from the repository's root
                 }
-                Value::Object(o) => {
-                    for (k, x) in o.iter().rev() {
-                        if skip.contains(&k.as_str()) {
-                            continue;
-                        }
-                        let mut p = path.clone();
-                        p.push(k.clone());
-                        stack.push((x, p));
-                    }
-                }
-                _ => {}
+                cited += 1;
+                let Some(c) = &code else { continue };
+                let line = number_of(m.line).max(m.to.map_or(0.0, number_of));
+                let Some(why) = c.unresolved(&format!("{}:{}", m.path, js::number_to_string(line))) else {
+                    continue;
+                };
+                let said = if why.subject == m.path {
+                    format!("and {} {}", why.subject, why.reason)
+                } else {
+                    format!("which {}", why.reason)
+                };
+                problem(
+                    AnchorRule::CitationUnresolved,
+                    &path,
+                    format!("{} cites {}, {said} (SPEC.md §9)", path.join("."), m.cited),
+                    format!("{name}#{}/{}", pointer(&path), m.cited),
+                );
             }
         }
         out.anchors += anchors;

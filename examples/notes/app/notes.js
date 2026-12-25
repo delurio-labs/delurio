@@ -8,14 +8,14 @@ export class Refusal extends Error {
   }
 }
 
-// readNote: a note of someone else is no note at all, as a note that does not exist is
+// readNote: a note of someone else is no note at all, as a note that does not exist is (D:readNote.NOT_FOUND)
 export function readOwnNote(store, owner, id) {
   const note = store.get(id);
   if (note === undefined || note.owner !== owner) throw new Refusal('NOT_FOUND');
   return note;
 }
 
-// restoreNote: an archived note of the owner's is active again
+// restoreNote: an archived note of the owner's is active again (D:restoreNote)
 export function restoreNote(store, owner, id) {
   const note = readOwnNote(store, owner, id);
   if (note.archivedAt === null) throw new Refusal('NOT_ARCHIVED');

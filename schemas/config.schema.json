@@ -35,6 +35,13 @@
         "app": {
           "description": "As --app: the folder of the application's code, from this file's folder, where source anchors and evidence are looked for (SPEC.md §10); false as --no-app. Default: this file's folder.",
           "anyOf": [{ "type": "string", "minLength": 1 }, { "const": false }]
+        },
+        "citations": {
+          "description": "The files and folders, from this file's folder, whose citations of the graphs are held to them: F(<flow>), D:<name>, N:<name> (SPEC.md §16). Of a folder, the files git does not ignore. An entry that starts with `!` leaves its files out. Default: none, and no code is read for them.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^!?[^!]" },
+          "examples": [["apps", "libs", "!libs/graphs/citations.test.ts"]]
         }
       }
     },

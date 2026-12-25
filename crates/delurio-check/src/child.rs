@@ -193,7 +193,7 @@ pub fn spawn_release(
     limit: &Limit,
     done: impl FnOnce(Outcome, Duration) + Send + 'static,
 ) -> io::Result<Child> {
-    let Run::Check { folder } = &request.run else {
+    let (Run::Check { folder } | Run::Unit { folder }) = &request.run else {
         return Err(io::Error::other("a release checks a folder, not the files of no unit"));
     };
     let mut args = vec!["check".to_string()];
