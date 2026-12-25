@@ -14,11 +14,8 @@ use std::{
 };
 
 use delurio_core::{check::VERSION, release};
-use delurio_desktop::{
-    folders,
-    judges::{self, NotFetched},
-    language,
-};
+use delurio_desktop::{folders, judges, language, settings};
+use delurio_desktop_source::{NotFetched, Origin};
 use gpui_kit::{TestAppContext, accesskit::Action};
 
 use crate::support::{Desk, checker, main_key};
@@ -93,7 +90,7 @@ impl Releases {
     fn serve(cache: &Cache, cx: &mut TestAppContext) -> Self {
         let releases = Self::default();
         let (this, root) = (releases.clone(), cache.0.path().to_str().expect("a path in Unicode").to_owned());
-        let fetch = move |version: &str| {
+        let fetch = move |version: &str, _: &Origin| {
             this.asked.lock().expect("no test failed in it").push(version.to_owned());
             let has = this.has.lock().expect("no test failed in it").get(version).copied();
             has.unwrap_or(Err(NotFetched::Unreleased))?;
@@ -345,11 +342,9 @@ async fn a_release_that_comes_into_the_cache_judges_from_then_on(cx: &mut TestAp
     let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
     desk.open_path("flow.yaml").await;
     // this app's server does not judge it in its place
-    let absent = alert(
-        "0.28.0, which this repository pins, isn't here, and this app can't download it. No findings until it runs.",
-    );
+    let absent = alert("0.28.0, which this repository pins, couldn't be downloaded. No findings until it runs.");
     desk.when(said, |said| *said == absent);
-    assert_eq!(offered(&mut desk), [check_as_own()]);
+    assert_eq!(offered(&mut desk), ["Try again", &check_as_own()]);
     assert_eq!(desk.marks(), []);
     fs::rename(&away, &binary).expect("it is there");
     desk.come_back();
@@ -390,7 +385,6 @@ async fn a_release_that_cannot_be_had_says_why_and_what_can_be_done(cx: &mut Tes
         ("0.28.1", Some(NotFetched::Failed), "couldn't be downloaded.", true),
         ("0.28.2", Some(NotFetched::NotVerified), "didn't match its release, so it wasn't run.", true),
         ("0.28.3", Some(NotFetched::Offline), "can't be downloaded while you're offline.", true),
-        ("0.28.4", Some(NotFetched::Off), "downloading other versions is turned off in Settings.", false),
         ("0.28.5", None, "was never released.", false),
         ("0.10.0", None, "it is older than 0.11.0.", false),
     ];
@@ -430,6 +424,72 @@ async fn a_release_that_cannot_be_had_says_why_and_what_can_be_done(cx: &mut Tes
     assert!(said(&mut desk).0.is_some_and(|said| said.starts_with("Downloading 0.28.1")));
     wait(&mut desk, 1);
     desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
+}
+
+#[gpui_kit::test]
+async fn with_downloads_turned_off_nothing_is_asked_for_until_they_are_on(cx: &mut TestAppContext) {
+    let cache = Cache::of(&[], cx);
+    let kept_in = cache.0.path().join("desktop.toml");
+    fs::write(&kept_in, "downloads = \"off\"\n").expect("a file in it");
+    cx.update(|cx| settings::keep_in(kept_in, cx));
+    let releases = Releases::serve(&cache, cx);
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    let off = alert(
+        "0.28.0, which this repository pins, isn't here, and downloading other versions is turned off in Settings. No \
+         findings until it runs.",
+    );
+    desk.when(said, |said| *said == off);
+    assert_eq!(offered(&mut desk), [check_as_own()]);
+    wait(&mut desk, 60);
+    assert_eq!(releases.asked(), <[String; 0]>::default());
+
+    // turned on it is fetched, and off again it is waited for no more
+    let mut window = Desk::settings(&mut desk, cx);
+    window.click("downloads-on");
+    desk.when(said, |said| said.0.as_ref().is_some_and(|said| said.starts_with("Downloading 0.28.0")));
+    window.click("downloads-off");
+    desk.when(said, |said| *said == off);
+    wait(&mut desk, 60);
+    assert_eq!(releases.asked(), <[String; 0]>::default());
+    releases.give("0.28.0", Ok(()));
+    window.click("downloads-on");
+    wait(&mut desk, 1);
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
+    assert_eq!(releases.asked(), ["0.28.0"]);
+}
+
+/// The app's own fetcher, from a mirror that is a folder.
+#[gpui_kit::test]
+async fn a_release_of_the_mirror_the_settings_name_runs_only_when_it_matches(cx: &mut TestAppContext) {
+    let cache = Cache::of(&[], cx);
+    let root = cache.0.path().to_str().expect("a path in Unicode").to_owned();
+    let (mirror, kept_in) = (cache.0.path().join("mirror"), cache.0.path().join("desktop.toml"));
+    fs::write(&kept_in, format!("releases_mirror = {:?}\n", mirror.display().to_string())).expect("a file in it");
+    cx.update(|cx| settings::keep_in(kept_in, cx));
+    let fetcher = delurio_desktop_source::Releases::new(root);
+    cx.update(|cx| judges::fetch_with(move |version, from| fetcher.fetch(version, from), cx));
+
+    let (released, binary) = (mirror.join("v0.28.0"), include_str!("release.sh"));
+    let asset = release::asset("0.28.0").expect("the tests run where releases do");
+    fs::create_dir_all(&released).expect("a folder in it");
+    let sum = delurio_core::check::sha256_hex(binary.as_bytes());
+    fs::write(released.join(release::SUMS), format!("{sum}  {asset}\n")).expect("a file in it");
+    fs::write(released.join(&asset), format!("{binary}# and more\n")).expect("a file in it");
+
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    desk.when(said, |said| said.0.is_some());
+    wait(&mut desk, 1);
+    let refused = "The download of 0.28.0 didn't match its release, so it wasn't run. No findings until it runs.";
+    desk.when(said, |said| *said == alert(refused));
+    assert!(!Path::new(&cache.folder("0.28.0")).exists(), "nothing of it is kept");
+
+    fs::write(released.join(&asset), binary).expect("a file in it");
+    let button = desk.node("Button", "Try again");
+    desk.ask(Action::Click, button);
+    wait(&mut desk, 1);
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
 }
 
 #[gpui_kit::test]

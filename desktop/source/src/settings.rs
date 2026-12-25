@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use toml_edit::{Array, DocumentMut, Item, Value, value};
 
-use crate::save;
+use crate::{Origin, save};
 
 /// The language the app speaks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,6 +32,16 @@ pub enum Theme {
     Light,
     /// The dark one.
     Dark,
+}
+
+/// Whether the app downloads the versions of delurio that repositories pin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Downloads {
+    /// It does.
+    #[default]
+    On,
+    /// It opens no connection.
+    Off,
 }
 
 /// A setting that is one of several words.
@@ -59,6 +69,11 @@ impl Choice for Theme {
     const WORDS: &[(&str, Self)] = &[("system", Self::System), ("light", Self::Light), ("dark", Self::Dark)];
 }
 
+impl Choice for Downloads {
+    const KEY: &str = "downloads";
+    const WORDS: &[(&str, Self)] = &[("on", Self::On), ("off", Self::Off)];
+}
+
 /// What the person set. What they did not set is the default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -68,6 +83,10 @@ pub struct Settings {
     pub theme: Theme,
     /// The folders whose own copy of delurio may run, by their paths with no link in them.
     pub trusted: BTreeSet<String>,
+    /// Whether the versions that repositories pin are downloaded.
+    pub downloads: Downloads,
+    /// Where from. It is changed in the file alone.
+    pub releases: Origin,
 }
 
 /// What of the file was not taken, and why. All of it is still in the file.
@@ -89,6 +108,7 @@ pub enum Problem {
 const VERSION: i64 = 1;
 const VERSION_KEY: &str = "version";
 const TRUSTED_KEY: &str = "trusted_folders";
+const MIRROR_KEY: &str = "releases_mirror";
 
 /// The file that keeps them.
 #[derive(Clone, Debug)]
@@ -136,6 +156,7 @@ impl SettingsFile {
         }
         write(&mut document, before.language, now.language);
         write(&mut document, before.theme, now.theme);
+        write(&mut document, before.downloads, now.downloads);
         write_trusted(&mut document, &before.trusted, &now.trusted);
         save::put(&path, document.to_string().as_bytes())?;
         Ok(aside)
@@ -176,6 +197,8 @@ fn understand(document: &DocumentMut) -> (Settings, Vec<Problem>) {
             VERSION_KEY => item.as_integer() == Some(VERSION),
             Language::KEY => take(item, &mut settings.language),
             Theme::KEY => take(item, &mut settings.theme),
+            Downloads::KEY => take(item, &mut settings.downloads),
+            MIRROR_KEY => take_mirror(item, &mut settings.releases),
             TRUSTED_KEY => take_trusted(item, &mut settings.trusted),
             _ => {
                 problems.push(Problem::Unknown(key.to_owned()));
@@ -194,6 +217,14 @@ fn take<T: Choice>(item: &Item, setting: &mut T) -> bool {
     let choice = item.as_str().and_then(T::of);
     *setting = choice.unwrap_or(*setting);
     choice.is_some()
+}
+
+/// Takes the mirror. False when it is none.
+fn take_mirror(item: &Item, releases: &mut Origin) -> bool {
+    let mirror = item.as_str().and_then(Origin::mirror);
+    let is_taken = mirror.is_some();
+    *releases = mirror.unwrap_or_default();
+    is_taken
 }
 
 /// Takes the folders trusted. One that is no whole path has none of them trusted.
@@ -269,7 +300,13 @@ mod tests {
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    const TURKISH: Settings = Settings { language: Language::Turkish, theme: Theme::System, trusted: BTreeSet::new() };
+    const TURKISH: Settings = Settings {
+        language: Language::Turkish,
+        theme: Theme::System,
+        trusted: BTreeSet::new(),
+        downloads: Downloads::On,
+        releases: Origin::GitHub,
+    };
 
     fn file(text: &str) -> io::Result<(tempfile::TempDir, PathBuf)> {
         let dir = tempfile::tempdir()?;
@@ -304,6 +341,8 @@ mod tests {
             ("language = 5\ntheme = [\"dark\"]", Settings::default(), vec![broken("language"), broken("theme")]),
             ("trusted_folders = [\"/shop\", \"pay\"]", Settings::default(), vec![broken("trusted_folders")]),
             ("trusted_folders = \"/shop\"", Settings::default(), vec![broken("trusted_folders")]),
+            ("downloads = \"no\"", Settings::default(), vec![broken("downloads")]),
+            ("releases_mirror = \"http://mirror.example\"", Settings::default(), vec![broken("releases_mirror")]),
             ("version = \"one\"\ntheme = \"dark\"", dark(), vec![broken("version")]),
             ("theme = \"dark\"\n\nlanguage = ", Settings::default(), vec![Problem::NotToml(3)]),
             ("version = 2\ntheme = \"dark\"", Settings::default(), vec![Problem::Later]),
@@ -332,6 +371,20 @@ mod tests {
         file.save(&TURKISH, &Settings { theme: Theme::Dark, ..TURKISH })?;
         let now = fs::read_to_string(&path)?;
         assert!(now.contains("theme = \"dark\" # one day") && now.contains("Fira") && now.contains("# mine"), "{now}");
+        Ok(())
+    }
+
+    #[test]
+    fn downloads_are_turned_off_and_the_mirror_stays() -> Outcome {
+        let written = "releases_mirror = \"https://mirror.example/delurio\" # ours\n";
+        let (_dir, path) = file(written)?;
+        let (file, before, problems) = SettingsFile::open(path.clone());
+        assert_eq!(problems, []);
+        assert_eq!(before.releases, Origin::Web("https://mirror.example/delurio".to_owned()));
+        file.save(&before, &Settings { downloads: Downloads::Off, ..before.clone() })?;
+        let now = fs::read_to_string(&path)?;
+        assert!(now.contains(written) && now.contains("downloads = \"off\""), "{now}");
+        assert_eq!(SettingsFile::open(path).1, Settings { downloads: Downloads::Off, ..before });
         Ok(())
     }
 

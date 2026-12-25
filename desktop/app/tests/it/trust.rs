@@ -15,6 +15,9 @@ use crate::{
 
 const RUN: &str = "Run the folder's own copy…";
 
+/// The setting with which a release that is not here is not to be had.
+const OFF: &str = "downloads = \"off\"\n";
+
 /// An app that has no release and finds Node, a folder that pins one, and the settings' file.
 struct Shop {
     cache: Cache,
@@ -36,6 +39,7 @@ impl Shop {
         fs::write(bin.join("node"), "#!/bin/sh\nexec /bin/sh \"$@\"\n").expect("a file in it");
         fs::set_permissions(bin.join("node"), fs::Permissions::from_mode(0o755)).expect("it is ours");
         cx.update(|cx| judges::node_on(Some(bin.into()), cx));
+        fs::write(cache.0.path().join("desktop.toml"), OFF).expect("a file in it");
         cx.update(|cx| settings::keep_in(cache.0.path().join("desktop.toml"), cx));
         cache
     }
@@ -56,9 +60,9 @@ impl Shop {
         ran(&self.folder(), version).len()
     }
 
-    /// What the settings' file says.
+    /// What the settings' file says since the app has it.
     fn settings(&self) -> String {
-        fs::read_to_string(self.cache.0.path().join("desktop.toml")).unwrap_or_default()
+        fs::read_to_string(self.cache.0.path().join("desktop.toml")).expect("the file is there").replace(OFF, "")
     }
 
     /// Asks for the copy, as a screen reader does.
@@ -101,7 +105,8 @@ fn asks(desk: &mut Desk) -> bool {
 
 fn no_fetch(version: &str) -> (Option<String>, Option<String>) {
     alert(&format!(
-        "{version}, which this repository pins, isn't here, and this app can't download it. No findings until it runs."
+        "{version}, which this repository pins, isn't here, and downloading other versions is turned off in Settings. No \
+         findings until it runs."
     ))
 }
 
