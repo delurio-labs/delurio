@@ -2,7 +2,7 @@
 //! the parts its check runs in; a [`Place`] reads its files, saves them ([`File`]) and is watched for changes ([`Watch`]).
 //! [`Pins`] says which version of delurio each of its files is pinned to.
 //! What is edited and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says
-//! what it knows of a folder. The person's [`Settings`] are kept here too.
+//! what it knows of a folder. The person's [`Settings`] and the days they saved on ([`SaveDays`]) are kept here too.
 //! Nothing here draws, and opening a folder runs none of its code.
 
 mod file;
@@ -12,6 +12,7 @@ mod pins;
 mod recent;
 mod save;
 mod settings;
+mod usage;
 mod watch;
 
 use std::fmt;
@@ -29,6 +30,7 @@ pub use pins::{Pin, Pins};
 pub use recent::{Kind, Looked, Recents, RecentsFile, Row};
 pub use save::SaveError;
 pub use settings::{Language, Problem, Settings, SettingsFile, Theme};
+pub use usage::SaveDays;
 pub use watch::{Seen, Watch};
 
 /// Why a folder did not open.
