@@ -36,6 +36,7 @@ pub mod nodepath;
 pub mod openapi;
 pub mod openapi_export;
 pub mod pin;
+pub mod release;
 pub mod schemas;
 pub mod screen_only;
 pub mod sources;
