@@ -16,7 +16,8 @@ A pipe, a link that leads back up or a pin nested deep, in a folder that may be 
 - Only a file is read, and none over 16 MiB: a pipe, a device or a larger file under a graph's name is a file that cannot be read. A coverage report given to `delurio coverage` may still be a pipe.
 - A folder that a link leads to is not searched for graphs, by any command: two links that lead back up made a check that never ended. A file that a link leads to is read as before, and so is a folder given on the command line or in `delurio.yaml`.
 - A `delurio.yaml` that nests hundreds of levels deep no longer ends the process, and JSON nested deeper than 1,000 levels is refused, as YAML was.
-- What to do on an upgrade: nothing, unless graphs are reached only through a linked folder inside `graphs`; name that folder in `graphs` of `delurio.yaml` too, or they are no longer checked.
+- An expression nested deeper than 100 levels is refused as one that does not parse (SPEC.md §3): one with thousands of parentheses ended the process. A chain of `and` or `or` is a level for each.
+- What to do on an upgrade: nothing, unless graphs are reached only through a linked folder inside `graphs`; name that folder in `graphs` of `delurio.yaml` too, or they are no longer checked. A chain of close to 100 `or` over one name is written as a list, `state in [...]`.
 
 ## 0.29.0 (2026-12-25)
 

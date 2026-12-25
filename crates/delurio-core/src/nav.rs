@@ -1845,6 +1845,25 @@ mod tests {
     }
 
     #[test]
+    fn named_guards_each_as_deep_as_may_be_are_read_and_run() {
+        // each guard names the next at the bottom of its tree, as many as evaluation follows
+        let guards: String =
+            (0..9).map(|i| format!(r#""g{i}":"g{}{}","#, i + 1, " or isA".repeat(99))).collect::<String>()
+                + r#""g9":"isA","#;
+        let text = TINY.replacen(r#""guards":{"#, &format!(r#""guards":{{{guards}"#), 1);
+        // a build without optimization, as the tests are, takes several times what a release takes
+        let on_some_stack = std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+            let g = load(&text).expect("the graph loads").g;
+            assert!(holds(&g, &g.personas[0], Some("g2")).expect("holds"));
+            assert!(guard_codes(&g, "g0", 0).expect("codes").is_empty());
+        });
+        on_some_stack.unwrap().join().unwrap();
+        let deep = TINY.replacen("role == 'a'", &format!("{}role", "not ".repeat(100_000)), 1);
+        let said = load(&deep).map(|_| ()).unwrap_err().message;
+        assert_eq!(said, format!("guard isA: nested deeper than 100 levels in: {}...", "not ".repeat(15)));
+    }
+
+    #[test]
     fn load_errors_as_the_ts_loader_words_them() {
         let err = |from: &str, to: &str| load(&TINY.replacen(from, to, 1)).map(|_| ()).unwrap_err().message;
         assert_eq!(err(r#""kind":"placeholder""#, r#""kind":"soon""#), "page y: unknown kind soon");
