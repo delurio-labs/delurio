@@ -11,7 +11,7 @@ use std::{
 
 use delurio_desktop_source::{Edits, File, Place, ReadOnly, Watch};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityId, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window, WindowBounds,
     WindowOptions,
@@ -27,7 +27,6 @@ use lsp_types::{Location, Position, Range};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    answers,
     branch::Branch,
     closing::{self, Closing},
     commands::{
@@ -39,6 +38,7 @@ use crate::{
     folders,
     history::{Edit, History, Step},
     journal,
+    judges::{self, Judges},
     language::{Change, Found, Language, News},
     menu_bar::MenuBar,
     panels::{self, Chosen, Did, FilePanel, Side, SidePanel},
@@ -106,8 +106,9 @@ pub struct MainView {
     /// What the window last said of a file, until the next edit.
     said: Option<SharedString>,
     window: AnyWindowHandle,
-    /// What judges the folder; None in an app that judges nothing, or once it stopped.
-    language: Option<Entity<Language>>,
+    /// What the server said that is still shown.
+    said_by: Option<EntityId>,
+    pub(crate) judges: Judges,
     /// Says when the folder changes on disk, once [`disk::watch`] asked it to.
     watch: Option<Watch>,
     /// The folders outside this one that a link leads to, which are watched apart.
@@ -150,13 +151,6 @@ impl MainView {
         });
         // N:desktop/text opens with the keyboard on the files
         sides[0].read(cx).content().focus(window, cx);
-        let (language, not_judged) = match Language::start(folder, cx) {
-            Ok(language) => (language, None),
-            Err(error) => (None, Some(not_judged(&error.to_string()))),
-        };
-        if let Some(language) = &language {
-            cx.subscribe(language, |view, _, news, cx| view.hear(news, cx)).detach();
-        }
         for side in &sides {
             cx.subscribe_in(side, window, |view, _, Chosen(path, range), window, cx| {
                 view.go_to_range(path, *range, window, cx);
@@ -164,7 +158,7 @@ impl MainView {
             .detach();
         }
 
-        let view = Self {
+        let mut view = Self {
             folder: folder.clone(),
             name: name(folder, None),
             branch: Branch::default(),
@@ -179,9 +173,10 @@ impl MainView {
             outline: Outline::default(),
             editing: false,
             not_saved: None,
-            said: not_judged,
+            said: None,
+            said_by: None,
+            judges: Judges::default(),
             window: window.window_handle(),
-            language,
             watch: None,
             watched: BTreeSet::new(),
             looking: false,
@@ -192,10 +187,12 @@ impl MainView {
                 if window.is_window_active() {
                     view.look_at_disk(cx);
                     view.look_at_branch(cx);
+                    view.read_pins(cx);
                 }
             }),
         };
         view.list_found(cx);
+        view.read_pins(cx);
         view
     }
 
@@ -247,6 +244,8 @@ impl MainView {
             self.bring_forward(&file, window, cx);
         }
         self.mark_edited(window, cx);
+        // one of them may pin a version
+        self.read_pins(cx);
         self.say(journal::restored(at), cx);
         // another program may have written them since
         self.look_at_disk(cx);
@@ -275,6 +274,7 @@ impl MainView {
                 view.mark_edited(window, cx);
                 journal::follow(&view.folder, file, cx);
                 view.show_text_to_language(file, cx);
+                view.read_pins_of(file, cx);
                 let file = file.read(cx);
                 if file.is_in_question() && !file.is_edited(cx) {
                     // the edits it asked about are undone: the file on disk is the one to show
@@ -286,10 +286,11 @@ impl MainView {
                 let (path, now) = (file.read(cx).path().clone(), file.read(cx).editor().read(cx).text().clone());
                 view.history.forget(&path);
                 view.move_references(&Edit::between(path, before.clone(), now), cx);
+                view.read_pins_of(file, cx);
             }
             Did::Saved => {
                 view.show_text_to_language(file, cx);
-                if let Some(language) = &view.language {
+                if let Some(language) = view.judges.of(file.read(cx).path()) {
                     language.read(cx).saved(file.read(cx).path());
                 }
             }
@@ -303,12 +304,8 @@ impl MainView {
         })
         .detach();
         self.files.push(file.clone());
-        if let Some(language) = &self.language {
-            answers::give(&file, &language.clone(), cx.weak_entity(), cx);
-        }
-        self.show_text_to_language(&file, cx);
-        // the folder's check may have found something in it before
-        self.show_found(&file, cx);
+        // a check may have found something in it before
+        self.judge_file(&file, cx);
         self.no_file.set(false);
         self.docks.update(cx, |docks, cx| docks.add_panel(file.clone(), DockPlacement::Center, None, window, cx));
         if is_outside {
@@ -317,15 +314,15 @@ impl MainView {
         file
     }
 
-    /// Gives what judges the folder a file's text, when that is not what it has.
-    fn show_text_to_language(&self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
+    /// Gives what judges a file its text, when that is not what it has.
+    pub(crate) fn show_text_to_language(&self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
         // a file being closed is seen once more
-        if let Some(language) = &self.language
-            && self.files.contains(file)
-        {
-            let file = file.read(cx);
-            let (path, text) = (file.path().clone(), file.editor().read(cx).text().clone());
-            language.update(cx, |language, _| language.see(&path, &text));
+        if !self.files.contains(file) {
+            return;
+        }
+        let (path, text) = (file.read(cx).path().clone(), file.read(cx).editor().read(cx).text().clone());
+        if let Some(judge) = self.judges.of(&path).cloned() {
+            judge.update(cx, |judge, _| judge.see(&path, &text));
         }
     }
 
@@ -337,10 +334,10 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let Some(path) = self.language.as_ref().and_then(|language| language.read(cx).file_at(uri)) else {
+        let Some(path) = self.file_at(uri, cx) else {
             return self.say("That is given in a file outside this folder.", cx);
         };
-        self.go_to_range(&path.into(), range, window, cx);
+        self.go_to_range(&path, range, window, cx);
     }
 
     /// Goes to a place in a file of the folder.
@@ -367,21 +364,32 @@ impl MainView {
     }
 
     /// Shows what was found in a file.
-    fn show_found(&self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
-        if let Some(language) = &self.language {
-            let found = language.read(cx).found(file.read(cx).path()).to_vec();
-            file.update(cx, |file, cx| file.set_found(&found, cx));
-        }
+    pub(crate) fn show_found(&self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
+        let judge = self.judges.of(file.read(cx).path());
+        let found = judge.map_or_else(Vec::new, |judge| judge.read(cx).found(file.read(cx).path()).to_vec());
+        file.update(cx, |file, cx| file.set_found(&found, cx));
     }
 
-    /// Tells what judges the folder what became of its files on disk.
+    /// Tells what judges the folder's files what became of them on disk.
     pub(crate) fn tell_of_disk(&self, changes: &[(String, Change)], cx: &App) {
-        if let Some(language) = &self.language {
-            language.read(cx).changed_on_disk(changes);
+        self.judges.all().for_each(|judge| judge.read(cx).changed_on_disk(changes));
+    }
+
+    /// Has the panels show what the files' judges say, some of which are others now.
+    pub(crate) fn judged_anew(&mut self, cx: &mut Context<'_, Self>) {
+        self.list_found(cx);
+        self.outline.of = None;
+        self.read_outline(cx);
+    }
+
+    /// Takes back what a server said, which holds no more.
+    pub(crate) fn unsay(&mut self, language: &Entity<Language>) {
+        if self.said_by == Some(language.entity_id()) {
+            self.said = None;
         }
     }
 
-    fn hear(&mut self, news: &News, cx: &mut Context<'_, Self>) {
+    pub(crate) fn hear(&mut self, language: &Entity<Language>, news: &News, cx: &mut Context<'_, Self>) {
         match news {
             News::Found(path) => {
                 if let Some(file) = self.file(path, cx).cloned() {
@@ -389,12 +397,14 @@ impl MainView {
                 }
                 self.list_found(cx);
             }
-            News::Said(words) => self.say(words.clone(), cx),
+            News::Said(words) => {
+                self.say(words.clone(), cx);
+                self.said_by = Some(language.entity_id());
+            }
             News::Stopped => {
-                self.language = None;
-                self.list_found(cx);
-                self.read_outline(cx);
-                self.say(not_judged("the checker stopped"), cx);
+                let Some(stopped) = self.judges.stopped(language) else { return };
+                self.judged_anew(cx);
+                self.say(stopped, cx);
             }
         }
     }
@@ -438,9 +448,13 @@ impl MainView {
         let had_keyboard = file.focus_handle(cx).contains_focused(window, cx);
         self.files.remove(at);
         self.history.forget(file.read(cx).path());
-        if let Some(language) = &self.language {
-            let path = file.read(cx).path().clone();
-            language.update(cx, |language, _| language.close(&path));
+        let path = file.read(cx).path().clone();
+        if let Some(judge) = self.judges.of(&path).cloned() {
+            judge.update(cx, |judge, _| judge.close(&path));
+        }
+        if judges::is_pin_file(&path) {
+            // what was typed in it counts no more
+            self.read_pins(cx);
         }
         self.no_file.set(self.files.is_empty());
         self.docks.update(cx, |docks, cx| docks.remove_panel(file.clone(), window, cx));
@@ -480,10 +494,10 @@ impl MainView {
         self.look_at_branch(cx);
     }
 
-    /// Watches the folders outside this one that the open files are in.
-    fn watch_outside(&mut self, cx: &Context<'_, Self>) {
+    /// Watches the folders outside this one that the open files are in, or that its pin may be in.
+    pub(crate) fn watch_outside(&mut self, cx: &Context<'_, Self>) {
         let outside = self.files.iter().filter_map(|file| self.folder.folder_outside(file.read(cx).path()));
-        for folder in outside.collect::<Vec<_>>() {
+        for folder in outside.chain(self.judges.folders_above()).collect::<Vec<_>>() {
             self.watch_folder(folder);
         }
     }
@@ -588,6 +602,7 @@ impl MainView {
     /// Says something of a file, until the next edit.
     pub(crate) fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
         self.said = Some(text.into());
+        self.said_by = None;
         cx.notify();
     }
 
@@ -644,8 +659,9 @@ impl MainView {
         self.files.iter().find(|file| file.read(cx).path() == path)
     }
 
-    pub(crate) fn language(&self) -> Option<&Entity<Language>> {
-        self.language.as_ref()
+    /// What judges a file, by its path from the folder.
+    pub(crate) fn judge_of(&self, file: &str) -> Option<&Entity<Language>> {
+        self.judges.of(file)
     }
 
     /// The file in front, its text, and the caret's place as the language server counts it.
@@ -658,16 +674,15 @@ impl MainView {
 
     /// Lists what was found in the folder.
     fn list_found(&self, cx: &mut Context<'_, Self>) {
-        let Some(language) = &self.language else {
+        if self.judges.all().next().is_none() {
             return self.side(Side::Problems).update(cx, |panel, cx| {
                 panel.list(Vec::new(), panels::NOT_CHECKED, cx);
                 panel.set_note(None, cx);
             });
-        };
-        let (now, language) = (SystemTime::now(), language.read(cx));
-        let found = || language.all_found();
-        let rows = found().flat_map(|(file, found)| rows::of_found(file, found, now)).collect();
-        let note = found().flat_map(|(_, found)| found).find_map(Found::unpinned).map(|own| {
+        }
+        let (now, found) = (SystemTime::now(), self.judges.found(cx));
+        let rows = found.iter().flat_map(|(file, found)| rows::of_found(file, found, now)).collect();
+        let note = found.iter().flat_map(|(_, found)| *found).find_map(Found::unpinned).map(|own| {
             format!(
                 "This repository pins no version of delurio, so these findings are this app's {own}. Pin a version, so \
                  every editor, the CLI and the panel check with the same one."
@@ -688,7 +703,8 @@ impl MainView {
         }
         let panel = self.side(Side::Outline).clone();
         let front = self.front_file().map(|file| (file.read(cx).path(), file.read(cx).editor().read(cx).text()));
-        let (Some((path, text)), Some(language)) = (front, self.language.clone()) else {
+        let judge = front.and_then(|(path, _)| self.judges.of(path)).cloned();
+        let (Some((path, text)), Some(language)) = (front, judge) else {
             let empty = if front.is_none() { panels::NO_OUTLINE } else { panels::NOT_CHECKED };
             self.outline.of = None;
             return panel.update(cx, |panel, cx| panel.list(Vec::new(), empty, cx));
@@ -727,7 +743,7 @@ impl MainView {
     /// Lists where the name at the caret is used, and moves the keyboard there.
     fn find_references(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some((file, text, place)) = self.caret(cx) else { return };
-        let Some(language) = self.language.clone() else { return self.say(panels::NOT_CHECKED, cx) };
+        let Some(language) = self.judges.of(&file).cloned() else { return self.say(panels::NOT_CHECKED, cx) };
         let asked = language.update(cx, |language, _| {
             language.see(&file, &text);
             let of = json!({ "position": place, "context": { "includeDeclaration": true } });
@@ -772,7 +788,8 @@ impl MainView {
     }
 
     fn file_at(&self, uri: &str, cx: &App) -> Option<SharedString> {
-        Some(self.language.as_ref()?.read(cx).file_at(uri)?.into())
+        // each names the folder's files the same
+        Some(self.judges.all().next()?.read(cx).file_at(uri)?.into())
     }
 
     /// The places of a server's edit, file by file.
@@ -1122,11 +1139,6 @@ impl Render for MainView {
             .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()));
         tongue::within(tongue::OWN, main)
     }
-}
-
-/// Says that the folder's findings are not shown, and why.
-fn not_judged(why: &str) -> SharedString {
-    format!("This folder isn't checked: {why}. Open it again to check it.").into()
 }
 
 fn name(folder: &Place, branch: Option<&SharedString>) -> SharedString {

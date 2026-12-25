@@ -9,6 +9,7 @@ mod closing;
 mod disk;
 mod instance;
 mod journal;
+mod judges;
 mod keyboard;
 mod language;
 // a Mac draws the menus in its own bar, which no test can open

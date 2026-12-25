@@ -14,6 +14,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 delurio-check.workspace = true
+delurio-core.workspace = true
 delurio-desktop-source.workspace = true
 delurio-lsp.workspace = true
 futures.workspace = true
@@ -29,7 +30,6 @@ thiserror.workspace = true
 unicode-segmentation.workspace = true
 
 [dev-dependencies]
-delurio-core.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 insta.workspace = true
 proptest.workspace = true
