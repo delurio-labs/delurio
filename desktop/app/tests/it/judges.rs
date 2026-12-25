@@ -10,7 +10,7 @@ use std::{
     os::unix::fs::PermissionsExt as _,
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use delurio_core::{check::VERSION, release};
@@ -579,4 +579,38 @@ async fn a_real_release_judges_its_folder(cx: &mut TestAppContext) {
     println!("{marks:#?}");
     desk.press("backspace");
     desk.marks_when(|marks| !marks.iter().any(|(_, words)| words.starts_with("T0: ")));
+}
+
+/// How long a key takes to be on screen, and what is found of it, over 200 keys in a flow of real graphs.
+#[gpui_kit::test]
+#[ignore = "measures; needs a folder of graphs pinned to this version or to a release that is kept; run: \
+            DELURIO_CACHE=<cache> GRAPHS=<folder> FILE=<a flow of it> cargo test -p delurio-desktop --test it \
+            how_long_a_key_takes -- --ignored --nocapture"]
+async fn how_long_a_key_takes(cx: &mut TestAppContext) {
+    let asked = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not said"));
+    let (graphs, file) = (asked("GRAPHS"), asked("FILE"));
+    let root = release::cache_root().expect("DELURIO_CACHE names one");
+    cx.executor().allow_parking();
+    cx.update(delurio_desktop::init);
+    cx.update(|cx| language::check_with(checker(), cx));
+    cx.update(|cx| judges::releases_in(root, cx));
+    let mut desk = Desk::open_folder(Path::new(&graphs), cx).await;
+    desk.open_path(&file).await;
+    desk.when(|desk| desk.rows("Outline"), |rows| !rows.is_empty());
+    let is_found = |desk: &mut Desk| desk.marks().iter().any(|(_, words)| words.starts_with("T0: "));
+    let (mut drawn, mut found) = (Vec::new(), Vec::new());
+    for key in ["x", "backspace"].into_iter().cycle().take(200) {
+        let start = Instant::now();
+        desk.press_and_look(key);
+        drawn.push(start.elapsed());
+        while is_found(&mut desk) != (key == "x") {
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing came of {key}");
+            desk.draw();
+        }
+        found.push(start.elapsed());
+    }
+    for (what, times) in [("on screen", &mut drawn), ("judged", &mut found)] {
+        times.sort();
+        println!("{what}: median {:?}, p95 {:?}, most {:?}", times[100], times[190], times[199]);
+    }
 }
