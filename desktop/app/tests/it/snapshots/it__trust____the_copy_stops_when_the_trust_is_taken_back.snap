@@ -1,0 +1,9 @@
+---
+source: app/tests/it/trust.rs
+expression: listed
+---
+Group "Trusted folders"
+  Label "The copy of delurio installed in these folders may run on this computer. When you stop trusting a folder, its copy stops."
+  List "Trusted folders"
+    ListItem "/shop"
+      Button "Stop trusting /shop" on_action=["Click","Focus"]

@@ -34,6 +34,7 @@ pub mod settings_window;
 pub mod start;
 pub mod theme;
 mod tongue;
+mod trust;
 pub mod usage;
 pub mod window;
 pub mod words;

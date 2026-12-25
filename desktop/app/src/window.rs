@@ -384,6 +384,7 @@ impl MainView {
 
     /// Has the panels show what the files' judges say, some of which are others now.
     pub(crate) fn judged_anew(&mut self, cx: &mut Context<'_, Self>) {
+        self.find_copies(cx);
         self.list_found(cx);
         self.outline.of = None;
         self.read_outline(cx);
@@ -1207,7 +1208,7 @@ impl Render for MainView {
             .children(
                 self.files.iter().filter(|file| file.read(cx).is_in_question()).map(|file| disk::question(file, cx)),
             )
-            .children(pinned::unavailable(&standing, folder, &self.unavailable, cx))
+            .children(pinned::unavailable(&standing, folder, self.judges.own_copy(folder), &self.unavailable, cx))
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
             .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
             .children(pinned::status(&standing, cx));

@@ -2,6 +2,7 @@
 //! checks it, or why none does and what the person may do then. The words are the flow's catalog's, `Pin.*`.
 
 use delurio_core::check::VERSION;
+use delurio_desktop_source::OwnCopy;
 use gpui_kit::{
     Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _,
@@ -9,7 +10,7 @@ use gpui_kit::{
     div,
 };
 
-use crate::{window::MainView, words::words};
+use crate::{trust, window::MainView, words::words};
 
 /// Why a release could not be fetched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,8 @@ pub(crate) enum Why {
     NoFetch,
     /// It is there, and its server ended or did not start.
     Stopped,
+    /// The same of the folder's own copy, where the release cannot be fetched.
+    OwnCopyStopped,
 }
 
 impl Why {
@@ -44,7 +47,7 @@ impl Why {
         use NotFetched::{Failed, NotVerified, Off, Offline, Unreleased};
         match self {
             Self::Stopped | Self::NotFetched(Offline | Failed | NotVerified) => true,
-            Self::TooOld | Self::NoFetch | Self::NotFetched(Off | Unreleased) => false,
+            Self::TooOld | Self::NoFetch | Self::OwnCopyStopped | Self::NotFetched(Off | Unreleased) => false,
         }
     }
 
@@ -57,7 +60,7 @@ impl Why {
             Self::NotFetched(NotFetched::Off) => words!("Pin.fetchOff", version = version),
             Self::TooOld => words!("Pin.tooOld", version = version),
             Self::NoFetch => words!("Pin.noFetch", version = version),
-            Self::Stopped => words!("Pin.stopped", version = version),
+            Self::Stopped | Self::OwnCopyStopped => words!("Pin.stopped", version = version),
         }
     }
 }
@@ -76,6 +79,8 @@ pub(crate) enum Standing {
     BeforeLsp(String),
     /// This app's version judges it for now, though it pins this one.
     SessionOwn(String),
+    /// The folder's own copy of this version judges it.
+    OwnCopy(String),
 }
 
 impl Standing {
@@ -96,6 +101,7 @@ impl Standing {
             Self::Fetching(version) => words!("Pin.fetching", version = version),
             Self::BeforeLsp(version) => words!("Pin.beforeLsp", version = version),
             Self::SessionOwn(version) => words!("Pin.sessionOwn", own = VERSION, version = version),
+            Self::OwnCopy(version) => words!("Pin.folderCopy", version = version),
         })
     }
 }
@@ -104,6 +110,7 @@ impl Standing {
 pub(crate) fn unavailable(
     standing: &Standing,
     folder: &str,
+    copy: Option<&OwnCopy>,
     (frame, first): &(FocusHandle, FocusHandle),
     cx: &Context<'_, MainView>,
 ) -> Option<impl IntoElement + use<>> {
@@ -118,16 +125,26 @@ pub(crate) fn unavailable(
         }))
     };
     let try_again = why.may_pass().then(|| button("try-again", words!("Pin.tryAgain"), MainView::try_again));
+    let run_copy = copy.map(|copy| {
+        let (view, folder, copy) = (cx.entity(), folder.to_owned(), copy.clone());
+        Button::new("run-own-copy").label(words!("Pin.runOwnCopy")).on_click(move |_, window, cx| {
+            trust::run(&view, folder.clone(), copy.clone(), window, cx);
+        })
+    });
     let own = button("check-as-own", words!("Pin.checkAsOwn", own = VERSION), MainView::check_as_own);
     // the keyboard comes to the first of them
-    let (try_again, own) = match try_again {
-        Some(try_again) => (Some(try_again.track_focus(first)), own),
-        None => (None, own.track_focus(first)),
-    };
+    let mut buttons: Vec<_> = try_again.into_iter().chain(run_copy).chain([own]).collect();
+    let last = buttons.split_off(1);
+    let buttons = buttons.into_iter().map(|button| button.track_focus(first)).chain(last);
+    let missing = copy.is_none().then(|| {
+        let text = words!("Pin.ownCopyMissing", version = version);
+        let drawn = div().id("own-copy-missing").role(Role::Label).aria_label(text.clone());
+        drawn.text_color(cx.theme().muted_foreground).child(text)
+    });
     let bar = div().id("pin-unavailable").role(Role::Alert).track_focus(frame).aria_label(text.clone());
     let bar = bar.flex_none().flex().flex_wrap().items_center().gap_2().px_3().py_2().text_sm();
     let bar = bar.border_b_1().border_color(cx.theme().border);
-    Some(bar.child(div().flex_1().child(text)).children(try_again).child(own))
+    Some(bar.child(div().flex_1().child(text).children(missing)).children(buttons))
 }
 
 /// The status bar, when there is something to say in it.

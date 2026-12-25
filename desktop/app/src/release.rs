@@ -1,17 +1,16 @@
 //! The language server of a release a folder pins, when that is not this app's version: that release's own `delurio
-//! lsp`, in a process of its own (F(desktop.local.edit) `readingPin`). It is held to its memory, and its end, however it
+//! lsp`, or that of the folder's own copy, in a process of its own (F(desktop.local.edit) `readingPin`). It is held to its memory, and its end, however it
 //! comes, is told as the end of its news.
 
 use std::{
     io::{self, BufReader, BufWriter},
-    path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc::{Receiver, Sender, channel},
     thread,
     time::{Duration, Instant},
 };
 
-use delurio_check::child::hold_server;
+use delurio_check::child::{Release, hold_server};
 use futures::channel::mpsc::UnboundedSender;
 use lsp_server::Message;
 
@@ -22,15 +21,15 @@ const MEMORY_MB: u64 = 2048;
 /// How long a server that was told to end may take to.
 const END: Duration = Duration::from_secs(2);
 
-/// Starts the server of the release at `binary`. What it says goes to `tell`, which is closed when it ends. It ends
+/// Starts the server of a release. What it says goes to `tell`, which is closed when it ends. It ends
 /// once the sender this gives is dropped.
 ///
 /// # Errors
 ///
 /// The system's error when it does not start.
-pub(crate) fn serve(binary: &Path, tell: UnboundedSender<Message>) -> io::Result<Sender<Message>> {
-    let mut command = Command::new(binary);
-    command.arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped());
+pub(crate) fn serve(release: &Release, tell: UnboundedSender<Message>) -> io::Result<Sender<Message>> {
+    let mut command = Command::new(&release.binary);
+    command.args(&release.args).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped());
     hold_server(&mut command, MEMORY_MB);
     let mut server = command.spawn()?;
     let (stdin, stdout) = (server.stdin.take(), server.stdout.take());

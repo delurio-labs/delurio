@@ -29,7 +29,11 @@ use lsp_types::{DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{judges::Judge, places, release, words::words};
+use crate::{
+    judges::{self, Judge},
+    places, release,
+    words::words,
+};
 
 /// The server reads YAML on its thread, a level of the stack for each level of the file.
 const STACK: usize = 256 * 1024 * 1024;
@@ -130,11 +134,15 @@ impl Found {
     }
 }
 
-/// Which version found it, and why it is not the folder's pin: the server's `0.29.0, no pin`, or `0.29.0, not the pinned
-/// 0.28.0`.
+/// What is said of a version that is the folder's own copy, as the server says `no pin`.
+const OWN_COPY: &str = "the folder's own copy";
+
+/// Which version found it, and why it is not the folder's pin or not its release: the server's `0.29.0, no pin`, or
+/// `0.29.0, not the pinned 0.28.0`, and [`OWN_COPY`].
 fn said_from(from: &str) -> SharedString {
     let (version, why) = from.split_once(", ").unwrap_or((from, ""));
     match (why, why.strip_prefix("not the pinned ")) {
+        (OWN_COPY, _) => words!("Problems.fromOwnCopy", version = version),
         ("no pin", _) => words!("Problems.fromNoPin", version = version),
         (_, Some(pinned)) => words!("Problems.fromNotPinned", version = version, pinned = pinned),
         _ => words!("Problems.from", version = from),
@@ -170,6 +178,8 @@ struct Open {
 pub(crate) struct Language {
     /// The path of the window's folder, as the server writes one.
     root: String,
+    /// The version of the folder's own copy, where that is what judges: every finding says so.
+    own_copy: Option<String>,
     server: Box<dyn Fn(Message)>,
     asked: i32,
     waiting: HashMap<RequestId, oneshot::Sender<Result<Value, String>>>,
@@ -208,11 +218,21 @@ impl Language {
             Judge::SessionOwn(_) => Box::new(serve_here(program, Judging::ThisSession, tell)?),
             Judge::OnSave(release) => Box::new(serve_here(program, Judging::OnSave(release.clone()), tell)?),
             Judge::Release(kept) => {
-                let sender = release::serve(&kept.binary, tell)?;
+                let sender = release::serve(kept, tell)?;
                 Box::new(move |message| drop(sender.send(message)))
+            }
+            Judge::OwnCopy(copy) => {
+                let release = judges::release_of(copy);
+                if judges::has_server(copy.version()) {
+                    let sender = release::serve(&release, tell)?;
+                    Box::new(move |message| drop(sender.send(message)))
+                } else {
+                    Box::new(serve_here(program, Judging::OnSave(release), tell)?)
+                }
             }
             Judge::Absent(version) => return Err(io::Error::other(format!("{version} is not here"))),
         };
+        let own_copy = if let Judge::OwnCopy(copy) = judge { Some(copy.version().to_owned()) } else { None };
         let served = if served.is_empty() { root.clone() } else { format!("{root}/{served}") };
 
         Ok(Some(cx.new(|cx| {
@@ -227,6 +247,7 @@ impl Language {
             .detach();
             let mut language = Self {
                 root,
+                own_copy,
                 server: send,
                 asked: 0,
                 waiting: HashMap::new(),
@@ -312,6 +333,11 @@ impl Language {
                 let Ok(said) = serde_json::from_value::<PublishDiagnosticsParams>(said.params) else { return };
                 let Some(file) = self.file_at(said.uri.as_str()) else { return };
                 let mut found: Vec<_> = said.diagnostics.into_iter().map(Found::of).collect();
+                if let Some(version) = &self.own_copy {
+                    for found in &mut found {
+                        found.from = Some(format!("{version}, {OWN_COPY}"));
+                    }
+                }
                 found.sort_by_key(|found| (found.range.start, found.range.end));
                 self.found.insert(file.clone(), found);
                 self.follow_ages(cx);

@@ -21,4 +21,5 @@ mod settings;
 mod start;
 mod support;
 mod trees;
+mod trust;
 mod window;

@@ -334,7 +334,7 @@ fn release(root: &str, version: &str, says: &str) -> Release {
     );
     std::fs::write(&binary, script).unwrap();
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Release { version: version.to_string(), binary }
+    Release { version: version.to_string(), binary: "/bin/sh".into(), args: vec![binary.to_str().unwrap().to_string()] }
 }
 
 #[cfg(unix)]
