@@ -17,7 +17,13 @@ use lsp_types::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{language::Language, panels::FilePanel, places, window::MainView};
+use crate::{
+    fold::{Fit, Typed},
+    language::Language,
+    panels::FilePanel,
+    places,
+    window::MainView,
+};
 
 /// How many of the names offered come with their words. The rest are reached by typing more of theirs.
 const DESCRIBED: usize = 40;
@@ -176,13 +182,13 @@ fn fitting(items: Vec<CompletionItem>, text: &Rope, caret: usize) -> Vec<Complet
     for mut item in items {
         let Some(CompletionTextEdit::Edit(edit)) = &mut item.text_edit else { continue };
         let bytes = places::bytes_of(text, edit.range);
-        let typed = text.slice(bytes.start..caret.clamp(bytes.start, bytes.end)).to_string().to_lowercase();
+        let typed = text.slice(bytes.start..caret.clamp(bytes.start, bytes.end)).to_string();
         edit.range = places::for_editor(text, &bytes);
-        let name = item.label.to_lowercase();
-        if name.starts_with(&typed) {
-            first.push((item, name == typed));
-        } else if name.contains(&typed) {
-            then.push((item, false));
+        match Typed::new(&typed).fit(&item.label) {
+            Some(Fit::Whole) => first.push((item, true)),
+            Some(Fit::Start) => first.push((item, false)),
+            Some(Fit::Inside) => then.push((item, false)),
+            None => {}
         }
     }
     first.append(&mut then);

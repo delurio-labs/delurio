@@ -7,6 +7,7 @@ mod closing;
 pub mod commands;
 mod disk;
 mod docks;
+mod fold;
 pub mod folders;
 mod history;
 pub mod instance;
