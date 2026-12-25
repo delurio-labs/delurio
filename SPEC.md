@@ -824,6 +824,7 @@ Where a standard covers a part, delurio uses it rather than writing its own. Sur
 | JSON Schema 2020-12 | the fields of entities, bodies and results (§5); a schema of every kind of graph file, so that editors check and complete them (#1) | as it is, plus the keywords of §5 |
 | OpenAPI 3.1 | an action with a route is an operation (§5); a server function is not | a domain is held to the app's documents (3.0 or 3.1) and written out as one (§5) |
 | RFC 9457, problem details | the body of a refusal (§5) | as it is |
+| RFC 8785, JSON Canonicalization Scheme | the digest of a clause (§16; proposed 25 Dec 2026, not approved) | as it is |
 | SCXML (W3C, 2015) | what a flow means (§2) | a subset; export: #9 |
 | WAI-ARIA 1.2, Accessible Name and Description Computation 1.2 | roles, names and checked states in `ui.yaml` (§4) | as they are |
 | ARIA Authoring Practices Guide (W3C WAI) | where the focus goes when a dialog opens and closes (§4) | its dialog pattern, as it is |
@@ -980,6 +981,7 @@ their flags and their defaults, and nothing is pinned.
 | `check.strict` | `true` or `false`, as `--strict` | `false` |
 | `check.baseline` | a SARIF file, from the file's folder, as `--baseline` | `<folder>/delurio.baseline.sarif` where it exists |
 | `check.app` | a folder, from the file's folder, as `--app`; `false` as `--no-app` | the file's folder |
+| `check.citations` | the files and folders whose citations of the graphs are held (§16; proposed 25 Dec 2026, not approved) | no code is read for citations |
 | `page.kit`, `page.locale` | as `page --kit`, `page --locale` | as the flags' |
 
 A flag given to a command wins over the file's key for that run, and folders given to it win over `graphs`. A key the
@@ -1093,3 +1095,157 @@ Graph: unchanged — the handler only moved to its own function
 ```
 
 `--description <file>` gives the description, as text or as the event GitHub gives a workflow (`"$GITHUB_EVENT_PATH"`, whose pull request's body is read). A line inside an HTML comment is a template's and says nothing. The line answers for every graph of the change, and never for a pending entry. `delurio claims` exits 0 when nothing is left to answer, 2 when something is, and 1 when it cannot say, such as when the base is not a commit (a CI's checkout needs the history: `fetch-depth: 0`) or a graph does not load. Decided on 25 Dec 2026.
+
+## 16. Citations: naming a part of a graph from outside it
+
+*Proposed 25 Dec 2026, not approved: no release reads it.* Code, a test, a document or a pull request that does what a
+graph says names the part it rests on: a **citation**. It names the part and never a line, so a line added to a graph
+moves no citation. An anchor (§9) goes the other way, from a graph to the code.
+
+```ts
+// The Approve button is drawn only for one who may decide (F(review.approve) `mayDecide`), and the server
+// refuses the rest itself (D:approveRevision.NOT_ALLOWED).
+```
+
+### How a citation is written
+
+| Form | Cites | Example |
+|---|---|---|
+| `F(<flow>)` | a flow | `F(review.approve)` |
+| `` F(<flow>) `<name>` `` | a part of the flow: a state, an event, a guard or an assertion; else a context variable, an effect, a node of its screens or a need | `` F(review.approve) `mayDecide` `` |
+| `` F(<flow>) `<state>/<EVENT>` `` | what one state does on one event | `` F(account.close) `keeping/FAIL` `` |
+| `` F(<flow>) `<variable>/<value>` `` | one value of a context variable | `` F(videos.produce) `tutorial/writing` `` |
+| `D:<action>`, `D:<Entity>`, `D:<invariant>` | an action, an entity or an invariant of a domain | `D:acceptFinding`, `D:Finding`, `D:project-only-to-members` |
+| `D:<action>.<REFUSAL>`, `D:<action>.policy` | one refusal of the action; the policies whose `do` lists it | `D:connectRepo.LIST_EXPIRED`, `D:startAiJob.policy` |
+| `D:<Entity>.<field>`, `D:<Entity>.lifecycle` | a field of the entity; its lifecycle | `D:Finding.status`, `D:Finding.lifecycle` |
+| `N:<page>` | a page of a navigation graph, or its guard, fact, persona, set or goal of that name | `N:account`, `N:canManage` |
+| `N:frame:<frame>`, `N:<from>-><to>` | a frame; the entries from one page or frame to another | `N:frame:workspace`, `N:projectSettings->export` |
+| `` F(<flow>) `<section>` ``, `D:<section>`, `N:<section>` | a top-level key of the graph, whole | `` F(repo.publish) `assertions` ``, `D:policies`, `N:entries` |
+
+**Which graph.** A flow is named by its `id`, or by the end of it after a dot: `F(review.approve)` is
+`delurio.review.approve`. An `id` that is the name given wins; an end that two flows share names neither, and more of
+the `id` is written: `F(admin.client-sessions)`, not `F(client-sessions)`. `D:` and `N:` look in every domain and every
+navigation graph of the project. A name that two of them have says which, the graph named as a flow is, with a `/` after
+it: `N:desktop/settings` is the page `settings` of the navigation graph `delurio.desktop`. A citation may always say it.
+
+**Which part.** A flow's name is looked for in this order, and the first that has it is cited: its states, events, guards
+and assertions; its context variables; its effects; the nodes of its screens; its needs; its top-level keys. A flow
+often gives one name to a state and the page that draws it, to a variable and the effect that sets it, or to an
+assertion and the need it answers, and the bare name is then the flow's own part. The others are cited with the key they
+are written under, `nodes/`, `needs/`, `context/` or `effects/`: `` F(review.approve) `nodes/revisionPage` ``. Only a name
+that two of the first four have is ambiguous, and says which with `states/`, `events/`, `guards/` or `assertions/`:
+`` F(sign-in) `guards/lockedOut` ``. Under `D:` and `N:`, an action, an entity and an invariant are told apart by how they
+are spelled (§1, Text); a name that is still two things in one graph is ambiguous, and one of them is renamed.
+
+**In a text.** A citation starts where no letter, digit, `_`, `$`, `.` or `-` stands before it, so `CSRF_TOKEN:x` holds
+none. The name of a flow's part follows its flow after one space or one line break, in backticks; what else follows is
+the writer's own words. Each citation names one part: of `` F(a.b) `one`, `two` `` only `one` is read, so the second is
+written with its flow again. A name with a `*` in it, such as `` `FAIL.*` ``, is a pattern for the reader: its flow is
+held, and the name is not.
+
+### Asking for a clause: `delurio cite`
+
+A **clause** is a part of a graph that a citation names, but not a whole flow and not a section. `delurio cite` gives a
+clause's text as the graph has it now, so that whoever writes the code reads the rule itself and not their memory of it.
+
+```
+$ delurio cite 'F(review.approve) `mayDecide`'
+F(review.approve) `mayDecide`: a guard of delurio.review.approve
+graphs/panel/review.approve/flow.yaml:216
+text sha256:c2269453…b60fecac, as committed in a13c662d
+steps: revisionPage
+
+  mayDecide: "reviewer or (reader == 'author' and authorMay)"
+
+reading kept for session 3d718ec2
+```
+
+`delurio cite <citation>... [--graphs <folder>]... [--session <id>] [--json]`
+
+**What it takes.** One citation or more, each one argument. The backticks may be left out, as a shell runs what stands
+between them: `delurio cite "F(review.approve) mayDecide"`. The graphs are the folders `--graphs` names, or else the
+project's file's (§14), read from the working copy, unsaved edits of an editor not included.
+
+**What it gives**, for each citation, in the order asked:
+
+- the kind of the clause and the `id` of its graph;
+- its place, the file and the line where it starts now: for finding it, never for citing it;
+- its text: its own lines of the file, comments included, and for a node the messages its keys have in the catalog
+  `ui.yaml` names. `D:<action>.policy`, an event with no state and an entry may be written in several places; each is
+  given, with its place;
+- its version: the digest of the text (below), and the commit the checkout is at where that commit has the same text;
+  where it does not, `not committed`;
+- the steps it leads to: a state itself; for an event the states that handle it; for a guard, an effect or a variable the
+  states whose transitions use it, through another guard included; for a node the states that show it; for an assertion
+  the states it names; for a need the states and nodes of its evidence; for an action, its refusals and its policy the
+  states of every flow that invoke it. For anything else, or where none is found, `steps: none known`, and never a guess.
+
+A whole flow or a section is given as an index: its title and the names of its parts by kind, with no text, and no
+reading is kept.
+
+**The digest** is the SHA-256 of the clause as data: its graph's `id`, its kind, its name and its value, as JSON in the
+canonical form of RFC 8785 (JCS). So it changes when what the clause says changes, and not with a comment, a line moved,
+a quote or an indent, nor with another part of the file. `source` anchors are left out of the value, as code that moves
+changes no rule; a node's messages are part of it. A part the clause only names, as a state names its guards, is a clause
+of its own with its own digest.
+
+**The reading.** A citation written after a change looks the same as one the change was made on. So `cite` keeps that the
+clause was read: the session, the graph, the kind, the name, the digest, and the time. It keeps no text, no command and
+no file's content. The session is `--session`, or else `DELURIO_SESSION`, or else the variable by which an agent program
+that delurio knows names its session (README.md lists them). With no session, as when a person asks in a terminal, no
+reading is kept and nothing is missing. The record is in the person's own state folder on the machine, outside the
+repository and readable by their account alone; delurio sends none of it anywhere, and a reading is erased after 90 days.
+Its file is delurio's own and no part of this format. A reading shows that the clause was given to the session, not that
+the change was decided by it.
+
+A record that cannot be written stops nothing: the text is given, the last line says `reading not kept: <why>`, and the
+exit is the same.
+
+**`--json`** writes `delurio-cite/0`: `clauses`, one for each citation in order, each with `citation`, `graph`, `kind`,
+`name`, `places` (`file`, `line`, `endLine`, `text`), `messages`, `digest`, `commit` (or null), `steps` (each `flow` and
+`state`) and `read` (`kept`, and `why` where it is not); an index has `parts` in place of `digest`, `steps` and `read`.
+One that is not given has `error` and `nearest`. `kind` is `step`, `event`, `guard`, `assertion`, `node`, `need`,
+`variable`, `effect`, `action`, `refusal`, `policy`, `entity`, `field`, `lifecycle`, `invariant`, `page`, `frame`,
+`entry`, `fact`, `persona`, `set` or `goal`; an index's is `flow` or `section`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | every citation is given, whether or not its reading was kept |
+| 1 | it cannot run: no citation, no graphs, an unknown option, or a graph that a citation needs does not load. A graph that none needs is not loaded |
+| 2 | a citation names nothing, or two things: it is said on stderr, with the names nearest to it or the spellings that tell the two apart; the others are given |
+
+### What `check` holds
+
+`check` holds a citation to the graphs: that what it names is there, and is one thing. It does not say that the code does
+what the clause says; a replay, a test or a reviewer does.
+
+**In code, where the project asks.** `check.citations` in `delurio.yaml` (§14) lists the files and folders whose
+citations are held, from the file's folder; an entry that starts with `!` leaves its files out, such as a test that writes
+wrong citations on purpose. Without it no code is read, since `F(x)` and `D:` mean other things in other projects:
+
+```yaml
+check:
+  citations: [apps, libs, docs, "!libs/server/src/graph-citations.test.ts"]
+```
+
+Of a folder, the files git does not ignore are read, as text: strings and code are read as comments are. A file that is
+not UTF-8 or is over 2 MiB is not read, and `check` says in a note how many it left out. An entry that is not there is an
+error of the rule `config`. The graphs are all those of the project's file, whatever folders the run was given.
+
+| Rule | In code | Fails when |
+|---|---|---|
+| `citation-unknown` | error | the citation names no graph, or no part of the graph it names; the message gives the nearest names |
+| `citation-ambiguous` | error | the name is two graphs' or two parts'; the message gives the spelling of each |
+| `citation-line` | error | it cites a line: `D:933`, `N:23-40`, `F(repo.publish):96` |
+
+Each is given at the citation in its file, which in SARIF is under `APPROOT`, and fails `--strict`.
+
+**In a graph's own words** (a `description`, a `say`, a `note`, a `rule`, a need's `missing`) a citation is read always,
+with no setting, by the same three rules as warnings, which fail nothing, as a `path:line` there is (§9). A YAML comment
+is not read.
+
+Under `--no-app` (§10) the code is not here: its citations are not looked for, and the one line of `--no-app` says so. A
+check of one part of a folder, as an editor runs while someone types, does not read them either; the whole folder's does.
+
+`check` reads no record of readings: whether a session read a clause is no property of the graphs, and a CI has no
+record. `affected` (§9) is unchanged: a changed file that cites a graph does not touch it.
