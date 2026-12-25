@@ -1,5 +1,6 @@
 # A tag vX.Y.Z releases that version from one build per platform: the `delurio` binary and the Node addon of the npm
-# package. The binaries go to the GitHub release with their checksums. To npm, every platform package, the main
+# package. The binaries go to the GitHub release with their checksums and their attestation (which workflow built them,
+# at which tag), which the desktop editor checks before it runs one. To npm, every platform package, the main
 # package and the alias `delurio` (alias/) are staged with provenance (trusted publishing, no token): each goes live
 # only when a maintainer approves it on npmjs.com, with 2FA. As a container image (the static musl binary, amd64 and arm64) it goes to GHCR, signed with
 # cosign and attested.
@@ -114,22 +115,45 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
           path: built
           merge-multiple: true
-      - name: The binaries and their checksums on the tag's release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: The binaries' checksums
         run: |
           cd built
           sha256sum delurio-* > SHA256SUMS
           cat SHA256SUMS
+      # one attestation that names every binary of SHA256SUMS
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: built/SHA256SUMS
+      # the name and the identity are what the desktop editor asks for: crates/delurio-core/src/release.rs (ATTESTATION)
+      # and desktop/source/src/attestation.rs. A binary it would refuse is not released
+      - name: Each binary is attested as built here, at this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" built/attestation.sigstore.json
+          cd built
+          for binary in delurio-*; do
+            gh attestation verify "$binary" --bundle attestation.sigstore.json --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME"
+          done
+      - name: The binaries, their checksums and their attestation on the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd built
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes "delurio $GITHUB_REF_NAME: the binaries for each platform and their SHA-256 checksums. npm: @delurio/cli@${GITHUB_REF_NAME#v} (staged; live once approved). Image: ghcr.io/delurio-labs/delurio:$GITHUB_REF_NAME" \
-            delurio-* SHA256SUMS
+            --notes "delurio $GITHUB_REF_NAME: the binaries for each platform, their SHA-256 checksums and their attestation. npm: @delurio/cli@${GITHUB_REF_NAME#v} (staged; live once approved). Image: ghcr.io/delurio-labs/delurio:$GITHUB_REF_NAME" \
+            delurio-* SHA256SUMS attestation.sigstore.json
 
   npm:
     needs: build
