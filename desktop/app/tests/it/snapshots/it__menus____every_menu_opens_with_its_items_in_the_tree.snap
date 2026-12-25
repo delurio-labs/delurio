@@ -3,6 +3,7 @@ source: app/tests/it/menus.rs
 expression: "desk.tree_of(\"MenuBar\")"
 ---
 MenuBar "Menu bar"
-  MenuItem "File" on_action=["Click","Focus"] expanded=true position_in_set=0 size_of_set=3
-  MenuItem "Edit" on_action=["Click","Focus"] expanded=false position_in_set=1 size_of_set=3
-  MenuItem "View" on_action=["Click","Focus"] expanded=false position_in_set=2 size_of_set=3
+  MenuItem "File" on_action=["Click","Focus"] expanded=true position_in_set=0 size_of_set=4
+  MenuItem "Edit" on_action=["Click","Focus"] expanded=false position_in_set=1 size_of_set=4
+  MenuItem "View" on_action=["Click","Focus"] expanded=false position_in_set=2 size_of_set=4
+  MenuItem "Help" on_action=["Click","Focus"] expanded=false position_in_set=3 size_of_set=4

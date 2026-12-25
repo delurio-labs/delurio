@@ -79,6 +79,8 @@ pub struct StartView {
     menu_bar: Entity<MenuBar>,
     step: Step,
     notice: Option<Notice>,
+    /// What a command that opens nothing came to.
+    told: Option<SharedString>,
     /// The folders opened before.
     rows: Vec<Row>,
     /// The repositories whose folders are folded away.
@@ -131,6 +133,7 @@ impl StartView {
             menu_bar: cx.new(|cx| MenuBar::new(commands::start_menus, cx)),
             step: Step::Waiting,
             notice,
+            told: None,
             rows: Vec::new(),
             folded: BTreeSet::new(),
             current: None,
@@ -160,6 +163,12 @@ impl StartView {
     /// Says that a folder did not open.
     pub(crate) fn say(&mut self, notice: Notice, cx: &mut Context<'_, Self>) {
         self.notice = Some(notice);
+        cx.notify();
+    }
+
+    /// Says what a command came to.
+    pub(crate) fn tell(&mut self, text: SharedString, cx: &mut Context<'_, Self>) {
+        self.told = Some(text);
         cx.notify();
     }
 
@@ -198,7 +207,7 @@ impl StartView {
         }
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         self.step = Step::Reading(name.into());
-        self.notice = None;
+        (self.notice, self.told) = (None, None);
         cx.notify();
         cx.spawn_in(window, async move |view, cx| {
             let asked = path.clone();
@@ -499,7 +508,7 @@ impl Render for StartView {
             text.text_sm().text_color(cx.theme().muted_foreground)
         };
         // what is wrong with the settings file is said for as long as it is
-        let status = settings::said(cx);
+        let status = settings::said(cx).into_iter().chain(self.told.clone()).collect::<Vec<_>>();
         let status = (!status.is_empty()).then(|| SharedString::from(status.join(" ")));
         let reading = match &self.step {
             Step::Reading(name) => Some(LiveRegion::new("reading", words!("Start.reading", folder = name))),

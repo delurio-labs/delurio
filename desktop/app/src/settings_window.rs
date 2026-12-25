@@ -53,11 +53,9 @@ pub(crate) fn show(cx: &mut App) {
         let opened = window::open_window(words!("Nav.settings"), size(px(520.), px(560.)), cx, |window, cx| {
             cx.new(|cx| SettingsView::new(window, cx))
         });
-        cx.spawn(async move |cx| {
-            // with no window there is nowhere to say so
-            if let Ok((window, _)) = opened.await {
-                cx.update(|cx| cx.set_global(Shown(Some(window))));
-            }
+        cx.spawn(async move |cx| match opened.await {
+            Ok((window, _)) => cx.update(|cx| cx.set_global(Shown(Some(window)))),
+            Err(error) => log::error!("the settings' window did not open: {error:#}"),
         })
         .detach();
     });

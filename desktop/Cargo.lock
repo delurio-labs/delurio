@@ -1448,6 +1448,7 @@ dependencies = [
  "insta",
  "interprocess",
  "jiff 1.1.1",
+ "log",
  "lsp-server",
  "lsp-types",
  "proptest",
