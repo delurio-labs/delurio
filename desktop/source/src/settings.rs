@@ -1,11 +1,12 @@
 //! What the person set in the app, kept in one TOML file they can read and write themselves. A change writes the keys it
 //! changes and leaves all else as it stands: their comments, and keys that this app does not know.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use toml_edit::{DocumentMut, Item, value};
+use toml_edit::{Array, DocumentMut, Item, Value, value};
 
 use crate::save;
 
@@ -59,12 +60,14 @@ impl Choice for Theme {
 }
 
 /// What the person set. What they did not set is the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
     /// The language the app speaks.
     pub language: Language,
     /// The theme it is drawn in.
     pub theme: Theme,
+    /// The folders whose own copy of delurio may run, by their paths with no link in them.
+    pub trusted: BTreeSet<String>,
 }
 
 /// What of the file was not taken, and why. All of it is still in the file.
@@ -85,6 +88,7 @@ pub enum Problem {
 /// The form of the file, which its `version` says.
 const VERSION: i64 = 1;
 const VERSION_KEY: &str = "version";
+const TRUSTED_KEY: &str = "trusted_folders";
 
 /// The file that keeps them.
 #[derive(Clone, Debug)]
@@ -116,7 +120,7 @@ impl SettingsFile {
     ///
     /// The system's error when the file cannot be read or written, and [`Unsupported`](io::ErrorKind::Unsupported) when
     /// a later version of the app wrote it. It is then as it was.
-    pub fn save(&self, before: Settings, now: Settings) -> io::Result<Option<PathBuf>> {
+    pub fn save(&self, before: &Settings, now: &Settings) -> io::Result<Option<PathBuf>> {
         // a link, as those who keep their settings in a repository have, stays one
         let is_link = fs::symlink_metadata(&self.path).is_ok_and(|file| file.is_symlink());
         let path = if is_link { fs::canonicalize(&self.path)? } else { self.path.clone() };
@@ -132,6 +136,7 @@ impl SettingsFile {
         }
         write(&mut document, before.language, now.language);
         write(&mut document, before.theme, now.theme);
+        write_trusted(&mut document, &before.trusted, &now.trusted);
         save::put(&path, document.to_string().as_bytes())?;
         Ok(aside)
     }
@@ -171,6 +176,7 @@ fn understand(document: &DocumentMut) -> (Settings, Vec<Problem>) {
             VERSION_KEY => item.as_integer() == Some(VERSION),
             Language::KEY => take(item, &mut settings.language),
             Theme::KEY => take(item, &mut settings.theme),
+            TRUSTED_KEY => take_trusted(item, &mut settings.trusted),
             _ => {
                 problems.push(Problem::Unknown(key.to_owned()));
                 continue;
@@ -188,6 +194,31 @@ fn take<T: Choice>(item: &Item, setting: &mut T) -> bool {
     let choice = item.as_str().and_then(T::of);
     *setting = choice.unwrap_or(*setting);
     choice.is_some()
+}
+
+/// Takes the folders trusted. One that is no whole path has none of them trusted.
+fn take_trusted(item: &Item, trusted: &mut BTreeSet<String>) -> bool {
+    let folder = |value: &Value| value.as_str().filter(|path| Path::new(path).is_absolute()).map(str::to_owned);
+    let folders = item.as_array().and_then(|folders| folders.iter().map(folder).collect());
+    let is_taken = folders.is_some();
+    *trusted = folders.unwrap_or_default();
+    is_taken
+}
+
+/// Adds and takes out what changed alone: a folder taken out of the file by hand meanwhile does not come back.
+fn write_trusted(document: &mut DocumentMut, before: &BTreeSet<String>, now: &BTreeSet<String>) {
+    if before == now {
+        return;
+    }
+    let Some(folders) = document.get_mut(TRUSTED_KEY).and_then(Item::as_array_mut) else {
+        return put(document, TRUSTED_KEY, now.iter().collect::<Array>().into());
+    };
+    folders.retain(|folder| folder.as_str().is_none_or(|path| now.contains(path) || !before.contains(path)));
+    for new in now.difference(before) {
+        if !folders.iter().any(|folder| folder.as_str() == Some(new)) {
+            folders.push(new);
+        }
+    }
 }
 
 fn write<T: Choice>(document: &mut DocumentMut, before: T, now: T) {
@@ -238,7 +269,7 @@ mod tests {
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-    const TURKISH: Settings = Settings { language: Language::Turkish, theme: Theme::System };
+    const TURKISH: Settings = Settings { language: Language::Turkish, theme: Theme::System, trusted: BTreeSet::new() };
 
     fn file(text: &str) -> io::Result<(tempfile::TempDir, PathBuf)> {
         let dir = tempfile::tempdir()?;
@@ -252,10 +283,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("delurio/desktop.toml");
         let (file, settings, problems) = SettingsFile::open(path.clone());
-        assert_eq!((settings, problems), (Settings::default(), vec![]));
+        assert_eq!((&settings, problems), (&Settings::default(), vec![]));
         assert!(!path.exists(), "nothing is written before the person changes something");
 
-        assert_eq!(file.save(settings, TURKISH)?, None);
+        assert_eq!(file.save(&settings, &TURKISH)?, None);
         assert_eq!(fs::read_to_string(&path)?, "version = 1\nlanguage = \"tr\"\n");
         assert_eq!(SettingsFile::open(path).1, TURKISH);
         Ok(())
@@ -265,13 +296,15 @@ mod tests {
     fn what_cannot_be_taken_has_its_default_and_is_said() -> Outcome {
         let (unknown, broken) =
             (|key: &str| Problem::Unknown(key.to_owned()), |key: &str| Problem::Broken(key.to_owned()));
-        let dark = Settings { theme: Theme::Dark, ..Settings::default() };
+        let dark = || Settings { theme: Theme::Dark, ..Settings::default() };
         for (text, settings, problems) in [
             ("language = \"tr\"", TURKISH, vec![]),
-            ("version = 1\ntheme = \"dark\"\nfont = 3\n[keys]\na = 1", dark, vec![unknown("font"), unknown("keys")]),
-            ("language = \"xx\"\ntheme = \"dark\"", dark, vec![broken("language")]),
+            ("version = 1\ntheme = \"dark\"\nfont = 3\n[keys]\na = 1", dark(), vec![unknown("font"), unknown("keys")]),
+            ("language = \"xx\"\ntheme = \"dark\"", dark(), vec![broken("language")]),
             ("language = 5\ntheme = [\"dark\"]", Settings::default(), vec![broken("language"), broken("theme")]),
-            ("version = \"one\"\ntheme = \"dark\"", dark, vec![broken("version")]),
+            ("trusted_folders = [\"/shop\", \"pay\"]", Settings::default(), vec![broken("trusted_folders")]),
+            ("trusted_folders = \"/shop\"", Settings::default(), vec![broken("trusted_folders")]),
+            ("version = \"one\"\ntheme = \"dark\"", dark(), vec![broken("version")]),
             ("theme = \"dark\"\n\nlanguage = ", Settings::default(), vec![Problem::NotToml(3)]),
             ("version = 2\ntheme = \"dark\"", Settings::default(), vec![Problem::Later]),
         ] {
@@ -290,15 +323,40 @@ mod tests {
         let (_dir, path) = file(written)?;
         let (file, settings, _) = SettingsFile::open(path.clone());
 
-        file.save(settings, TURKISH)?;
+        file.save(&settings, &TURKISH)?;
         let now = fs::read_to_string(&path)?;
         assert_eq!(now, written.replace("[keys]", "language = \"tr\"\n[keys]"), "the broken value stays too");
 
         // written meanwhile in another program
         fs::write(&path, now.replace("Iosevka", "Fira"))?;
-        file.save(TURKISH, Settings { theme: Theme::Dark, ..TURKISH })?;
+        file.save(&TURKISH, &Settings { theme: Theme::Dark, ..TURKISH })?;
         let now = fs::read_to_string(&path)?;
         assert!(now.contains("theme = \"dark\" # one day") && now.contains("Fira") && now.contains("# mine"), "{now}");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_is_trusted_and_that_is_taken_back() -> Outcome {
+        let written = "trusted_folders = [\n  \"/pay\", # ours\n]\n";
+        let (_dir, path) = file(written)?;
+        let (file, before, problems) = SettingsFile::open(path.clone());
+        assert_eq!(problems, []);
+        let mut both = before.clone();
+        both.trusted.insert("/shop".to_owned());
+        file.save(&before, &both)?;
+        assert_eq!(SettingsFile::open(path.clone()).1, both);
+        assert!(fs::read_to_string(&path)?.contains("# ours"));
+
+        // one that was taken out by hand meanwhile stays out
+        fs::write(&path, "trusted_folders = [\"/shop\"]\n")?;
+        let mut more = both.clone();
+        more.trusted.insert("/new".to_owned());
+        file.save(&both, &more)?;
+        let trusted = |path: &Path| SettingsFile::open(path.to_owned()).1.trusted.into_iter().collect::<Vec<_>>();
+        assert_eq!(trusted(&path), ["/new", "/shop"]);
+        file.save(&more, &before)?;
+        assert_eq!(trusted(&path), <[String; 0]>::default());
         Ok(())
     }
 
@@ -306,14 +364,14 @@ mod tests {
     fn a_file_that_is_no_toml_is_kept_beside_the_new_one() -> Outcome {
         let (_dir, path) = file("theme = \n")?;
         let (file, settings, _) = SettingsFile::open(path.clone());
-        let first = file.save(settings, TURKISH)?.ok_or("it is kept")?;
+        let first = file.save(&settings, &TURKISH)?.ok_or("it is kept")?;
         assert_eq!(first, path.with_extension("toml.broken"), "named as the person named the file");
         assert_eq!(fs::read_to_string(&first)?, "theme = \n");
         assert_eq!(SettingsFile::open(path.clone()).1, TURKISH);
 
         fs::write(&path, [b'a', 0xff])?;
         assert_eq!(SettingsFile::open(path.clone()).2, [Problem::NotToml(1)]);
-        let second = file.save(settings, TURKISH)?.ok_or("it is kept")?;
+        let second = file.save(&settings, &TURKISH)?.ok_or("it is kept")?;
         assert_ne!(first, second);
         assert_eq!(fs::read(second)?, [b'a', 0xff]);
         Ok(())
@@ -323,7 +381,7 @@ mod tests {
     fn a_later_versions_file_is_not_written() -> Outcome {
         let text = "version = 2\nlanguage = \"tr\"\n";
         let (_dir, path) = file(text)?;
-        let refused = SettingsFile::open(path.clone()).0.save(Settings::default(), TURKISH);
+        let refused = SettingsFile::open(path.clone()).0.save(&Settings::default(), &TURKISH);
         assert_eq!(refused.map_err(|error| error.kind()), Err(io::ErrorKind::Unsupported));
         assert_eq!(fs::read_to_string(path)?, text);
         Ok(())
@@ -336,7 +394,7 @@ mod tests {
         let link = dir.path().join("link.toml");
         std::os::unix::fs::symlink(&path, &link)?;
         let (file, settings, _) = SettingsFile::open(link.clone());
-        file.save(settings, Settings { language: Language::Turkish, ..settings })?;
+        file.save(&settings, &Settings { language: Language::Turkish, ..settings.clone() })?;
         assert!(fs::symlink_metadata(&link)?.is_symlink());
         assert!(fs::read_to_string(path)?.contains("language = \"tr\""));
         Ok(())

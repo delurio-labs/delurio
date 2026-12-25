@@ -1,5 +1,7 @@
 //! N:desktop/settings: a small window with the settings, each applied as it is chosen.
 
+use std::{collections::BTreeSet, path::Path};
+
 use delurio_desktop_source::{Language, Settings, Theme};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, FocusHandle, FontWeight, Global, InteractiveElement as _,
@@ -8,6 +10,7 @@ use gpui_kit::{
     base::TestSupportExt as _,
     component::{
         ActiveTheme as _,
+        button::Button,
         live_region::LiveRegion,
         radio::{Radio, RadioGroup},
     },
@@ -17,6 +20,7 @@ use gpui_kit::{
 use crate::{
     commands::{self, CloseWindow},
     settings::{self, Known},
+    start::shown,
     theme, tongue, window,
     words::words,
 };
@@ -107,6 +111,50 @@ fn setting<T: Copy + PartialEq + 'static>(
         )
 }
 
+/// The folders whose own copy of delurio may run, each with a button that takes that back.
+fn trusted(folders: &BTreeSet<String>, title: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
+    let name = words!("Settings.trusted");
+    let about = if folders.is_empty() { words!("Settings.trustedNone") } else { words!("Settings.trustedAbout") };
+    let muted = cx.theme().muted_foreground;
+    let rows = folders.iter().enumerate().map(|(at, folder)| {
+        let (path, folder, title) = (shown(Path::new(folder)), folder.clone(), title.clone());
+        let stop = Button::new(("stop-trusting", at))
+            .label(words!("Settings.stopTrusting"))
+            .accessibility_label(words!("Settings.stopTrustingOf", folder = path))
+            .on_click(move |_, window, cx| {
+                settings::change(|settings| _ = settings.trusted.remove(&folder), cx);
+                // this button is gone
+                title.focus(window, cx);
+            });
+        let row = div().id(("trusted", at)).role(Role::ListItem).aria_label(path.clone()).test_support();
+        row.flex().items_center().gap_3().child(div().flex_1().min_w_0().child(path)).child(stop)
+    });
+    let rows: Vec<_> = rows.collect();
+    div()
+        .id("trusted-folders")
+        .role(Role::Group)
+        .aria_label(name.clone())
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
+        .child(
+            div()
+                .id("trusted-about")
+                .role(Role::Label)
+                .aria_label(about.clone())
+                .test_support()
+                .text_sm()
+                .text_color(muted)
+                .child(about),
+        )
+        .children((!rows.is_empty()).then(|| {
+            let list = div().id("trusted-list").role(Role::List).aria_label(name).test_support();
+            list.flex().flex_col().gap_2().children(rows)
+        }))
+}
+
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let (now, title) = (settings::now(cx), words!("Nav.settings"));
@@ -161,6 +209,7 @@ impl Render for SettingsView {
             .child(setting("theme", words!("Settings.theme"), now.theme, themes, |settings, theme| {
                 settings.theme = theme;
             }))
+            .child(trusted(&now.trusted, &self.title, cx))
             .children(kept)
             .children((!wrong.is_empty()).then(|| {
                 LiveRegion::new("wrong", SharedString::from(wrong.join(" "))).text_sm().text_color(cx.theme().danger)

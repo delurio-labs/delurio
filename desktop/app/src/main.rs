@@ -72,6 +72,7 @@ fn run() -> anyhow::Result<()> {
         if let Some(cache) = release::cache_root() {
             judges::releases_in(cache, cx);
         }
+        judges::node_on(std::env::var_os("PATH"), cx);
         // with none, quitting asks about edits that are not saved
         if let Some(place) = journal::place()
             && let Err(error) = journal::keep_in(place, cx)

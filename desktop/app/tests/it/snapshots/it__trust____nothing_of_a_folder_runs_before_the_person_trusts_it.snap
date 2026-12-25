@@ -1,0 +1,9 @@
+---
+source: app/tests/it/trust.rs
+expression: "shop.desk.tree_of(\"AlertDialog\")"
+---
+AlertDialog "Run this folder's own copy of delurio?" on_action=["Focus"] description="0.28.0 can't be had from delurio's releases, and this folder has its own copy installed. That copy is code from the folder, run with Node on this computer, as the folder's packages are. Run it only if you trust where this folder came from. You can take the trust back in Settings."
+  Heading "Run this folder's own copy of delurio?" level=2
+  Label "0.28.0 can't be had from delurio's releases, and this folder has its own copy installed. That copy is code from the folder, run with Node on this computer, as the folder's packages are. Run it only if you trust where this folder came from. You can take the trust back in Settings."
+  Button "Don't run it" on_action=["Click","Focus"] <- keyboard
+  Button "Trust and run" on_action=["Click","Focus"]

@@ -188,7 +188,7 @@ fn ask(closing: Closing, view: &Entity<MainView>, window: &mut Window, cx: &mut 
 }
 
 /// Text for the accessibility tree alone, where what is drawn is not in it.
-fn unseen(id: &'static str, role: Role, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(crate) fn unseen(id: &'static str, role: Role, text: impl Into<SharedString>) -> Stateful<Div> {
     div().id(id).role(role).aria_label(text).absolute().size_0()
 }
 

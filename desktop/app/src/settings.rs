@@ -59,31 +59,37 @@ pub fn keep_in(path: PathBuf, cx: &mut App) {
         // no key by its name: the person may have put anything there
         log::warn!("parts of the settings file that cannot be used: {}", problems.len());
     }
+    let theme = settings.theme;
     cx.update_global::<Known, _>(|known, _| {
         *known = Known { settings, file: Some(file), problems, system: known.system, ..Known::default() };
     });
-    theme::choose(settings.theme, cx);
+    theme::choose(theme, cx);
     speak(cx);
 }
 
 /// The settings in use.
 #[must_use]
 pub fn now(cx: &App) -> Settings {
-    cx.global::<Known>().settings
+    cx.global::<Known>().settings.clone()
+}
+
+/// Whether the person trusts a folder to run its own copy of delurio.
+pub(crate) fn trusts(folder: &str, cx: &App) -> bool {
+    cx.global::<Known>().settings.trusted.contains(folder)
 }
 
 /// Changes the settings, everywhere at once and in the file.
 pub(crate) fn change(change: impl FnOnce(&mut Settings), cx: &mut App) {
     let before = now(cx);
-    let mut settings = before;
+    let mut settings = before.clone();
     change(&mut settings);
     if settings == before {
         return;
     }
     cx.update_global::<Known, _>(|known, _| {
-        known.settings = settings;
+        known.settings = settings.clone();
         let Some(file) = &known.file else { return };
-        match file.save(before, settings) {
+        match file.save(&before, &settings) {
             Ok(aside) => {
                 known.outcome = aside.map(Outcome::SetAside);
                 // a value that was broken may be the one that changed
@@ -99,6 +105,11 @@ pub(crate) fn change(change: impl FnOnce(&mut Settings), cx: &mut App) {
     });
     if settings.theme != before.theme {
         theme::choose(settings.theme, cx);
+    }
+    if settings.trusted != before.trusted {
+        for (_, view) in folders::all(cx) {
+            view.update(cx, super::window::MainView::follow_trust);
+        }
     }
     speak(cx);
 }

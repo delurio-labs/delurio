@@ -2,9 +2,10 @@
 //! folder with a pin of its own has a server of its own, since a server reads one pin: this app's where that names this
 //! app's version, or none, and else the pinned release's own, fetched when the cache has it not. A release from before
 //! `delurio lsp` checks on save. This app's server judges nothing that is pinned to another version, unless the person
-//! asks for it for this session.
+//! asks for it for this session. Nor does the folder's own copy, which is the folder's code: it runs only when the person
+//! asks for it and trusts the folder.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, sync::Arc, time::Duration};
 
 use delurio_check::child::Release;
 use delurio_core::{
@@ -12,7 +13,7 @@ use delurio_core::{
     config,
     release::{self, FETCHED_SINCE, LSP_SINCE},
 };
-use delurio_desktop_source::{Pin, Pins};
+use delurio_desktop_source::{OwnCopy, Pin, Pins};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
     language::{Found, Language},
     panels::FilePanel,
     pinned::{Standing, Why},
+    settings,
     window::MainView,
     words::words,
 };
@@ -34,6 +36,19 @@ impl Global for Releases {}
 /// Has every window opened from now on run the releases kept in this cache, for the folders that pin them.
 pub fn releases_in(cache: String, cx: &mut App) {
     cx.set_global(Releases(cache));
+}
+
+/// The path that Node is looked for on.
+struct NodeOn(OsString);
+
+impl Global for NodeOn {}
+
+/// Has every window opened from now on look for Node on this path, to run a folder's own copy of delurio. Without it,
+/// no folder has a copy that can be run.
+pub fn node_on(path: Option<OsString>, cx: &mut App) {
+    if let Some(path) = path {
+        cx.set_global(NodeOn(path));
+    }
 }
 
 /// Fetches a release into the cache ([`releases_in`]), verified, or says why it cannot be had.
@@ -68,24 +83,50 @@ pub(crate) enum Judge {
     OnSave(Release),
     /// This app's own server in place of this version, for this session.
     SessionOwn(String),
+    /// The folder's own copy of its pinned version, which the person trusts the folder to run.
+    OwnCopy(OwnCopy),
     /// The release of this version, which is not here.
     Absent(String),
 }
 
 impl Judge {
-    fn of(pin: &Pin, own_for_now: Option<&String>, cx: &App) -> Self {
+    fn of(pin: &Pin, chosen: Option<&Chosen>, cx: &App) -> Self {
         let Pin::Version(version) = pin else { return Self::App };
         if version == VERSION {
             return Self::App;
         }
-        if own_for_now == Some(version) {
-            return Self::SessionOwn(version.clone());
+        match chosen {
+            Some(Chosen::SessionOwn(of)) if of == version => return Self::SessionOwn(version.clone()),
+            Some(Chosen::OwnCopy(copy)) if copy.version() == version && settings::trusts(copy.folder(), cx) => {
+                return Self::OwnCopy(copy.clone());
+            }
+            _ => {}
         }
-        let kept = cx.try_global::<Releases>().and_then(|cache| release::kept(&cache.0, version));
-        let Some(binary) = kept else { return Self::Absent(version.clone()) };
-        let release = Release { version: version.clone(), binary: binary.into() };
-        if is_before(version, LSP_SINCE) { Self::OnSave(release) } else { Self::Release(release) }
+        let Some(binary) = kept(version, cx) else { return Self::Absent(version.clone()) };
+        let release = Release { version: version.clone(), binary: binary.into(), args: Vec::new() };
+        if has_server(version) { Self::Release(release) } else { Self::OnSave(release) }
     }
+}
+
+/// What the person has judge a folder whose pinned release does not, while the window is open and that is the pin.
+enum Chosen {
+    /// This app's own version, for this one.
+    SessionOwn(String),
+    OwnCopy(OwnCopy),
+}
+
+fn kept(version: &str, cx: &App) -> Option<String> {
+    release::kept(&cx.try_global::<Releases>()?.0, version)
+}
+
+/// Whether this version has a language server. An older one checks on save.
+pub(crate) fn has_server(version: &str) -> bool {
+    !is_before(version, LSP_SINCE)
+}
+
+/// A folder's own copy, as a release is run.
+pub(crate) fn release_of(copy: &OwnCopy) -> Release {
+    Release { version: copy.version().to_owned(), binary: copy.node().to_owned(), args: vec![copy.script().to_owned()] }
 }
 
 fn is_before(version: &str, since: (u64, u64, u64)) -> bool {
@@ -99,6 +140,8 @@ struct Server {
     language: Option<Entity<Language>>,
     /// Why a release that is not here does not come; none while it is on its way.
     why: Option<Why>,
+    /// The folder's own copy of the version, looked for while nothing judges. It runs only once it is asked for.
+    copy: Option<OwnCopy>,
     /// Has the release come. It ends with this.
     _fetch: Option<Task<()>>,
 }
@@ -110,8 +153,8 @@ pub(crate) struct Judges {
     pins: Option<Pins>,
     /// By the folder whose pin asks for it, as [`Pins`] names one.
     servers: BTreeMap<String, Server>,
-    /// The versions the person has this app's own stand for, by the folder that pins them.
-    own_for_now: BTreeMap<String, String>,
+    /// What the person chose, by the folder that pins the version.
+    chosen: BTreeMap<String, Chosen>,
     /// The last pin of each folder that could be read: one being typed cannot, for a while.
     known: BTreeMap<String, Pin>,
     reading: bool,
@@ -136,6 +179,11 @@ impl Judges {
             Judge::App if runs && *pin == Pin::None => Standing::Unpinned,
             Judge::Release(release) if runs => Standing::Other(release.version.clone()),
             Judge::Release(release) => Standing::Unavailable(release.version.clone(), Why::Stopped),
+            Judge::OwnCopy(copy) if runs => Standing::OwnCopy(copy.version().to_owned()),
+            Judge::OwnCopy(copy) => {
+                let why = if server.why.is_none() { Why::Stopped } else { Why::OwnCopyStopped };
+                Standing::Unavailable(copy.version().to_owned(), why)
+            }
             Judge::OnSave(release) if runs => Standing::BeforeLsp(release.version.clone()),
             Judge::SessionOwn(version) if runs => Standing::SessionOwn(version.clone()),
             Judge::Absent(version) => match server.why {
@@ -145,6 +193,17 @@ impl Judges {
             Judge::App | Judge::OnSave(_) | Judge::SessionOwn(_) => Standing::Quiet,
         };
         (folder, standing)
+    }
+
+    /// The folder's own copy of its pinned version, by the folder that pins it, when nothing judges in its place.
+    pub(crate) fn own_copy(&self, folder: &str) -> Option<&OwnCopy> {
+        let server = self.servers.get(folder)?;
+        server.copy.as_ref().filter(|_| server.language.is_none())
+    }
+
+    /// Whether this is that copy.
+    pub(crate) fn offers(&self, folder: &str, copy: &OwnCopy) -> bool {
+        self.own_copy(folder) == Some(copy)
     }
 
     /// The folders above the window's own that its pin may be in.
@@ -173,7 +232,7 @@ impl Judges {
         let mut servers = self.servers.iter_mut();
         let (folder, server) = servers.find(|(_, server)| server.language.as_ref() == Some(language))?;
         server.language = None;
-        let is_release = matches!(server.judge, Judge::Release(_));
+        let is_release = matches!(server.judge, Judge::Release(_) | Judge::OwnCopy(_));
         (!is_release).then(|| not_judged(folder, &words!("Problems.checkerStopped")))
     }
 
@@ -274,12 +333,13 @@ impl MainView {
 
     fn follow_pins(&mut self, pins: Pins, cx: &mut Context<'_, Self>) {
         let is_same = |(folder, server): (&String, &Server)| {
-            let own_for_now = self.judges.own_for_now.get(folder);
-            pins.at(folder).is_some_and(|pin| Judge::of(pin, own_for_now, cx) == server.judge)
+            let chosen = self.judges.chosen.get(folder);
+            pins.at(folder).is_some_and(|pin| Judge::of(pin, chosen, cx) == server.judge)
         };
         // a release may have come into the cache since
         if self.judges.pins.as_ref() == Some(&pins) && self.judges.servers.iter().all(is_same) {
-            return;
+            // and the folder's packages may have been installed
+            return self.find_copies(cx);
         }
         // a server whose pin is another, or gone, ends as it is dropped, and what it said goes with it
         let (stay, end): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut self.judges.servers)
@@ -307,6 +367,28 @@ impl MainView {
         self.judged_anew(cx);
     }
 
+    /// Looks for the folders' own copies of what they pin, where nothing judges.
+    pub(crate) fn find_copies(&mut self, cx: &mut Context<'_, Self>) {
+        let path = cx.try_global::<NodeOn>().map(|NodeOn(path)| path.clone());
+        let window_folder = self.folder().path().to_owned();
+        for (folder, server) in &mut self.judges.servers {
+            let version = match &server.judge {
+                Judge::Release(release) => &release.version,
+                Judge::OwnCopy(copy) => copy.version(),
+                Judge::Absent(version) => version,
+                Judge::App | Judge::OnSave(_) | Judge::SessionOwn(_) => continue,
+            };
+            if server.language.is_some() {
+                continue;
+            }
+            let copy = path.as_deref().and_then(|path| OwnCopy::find(&window_folder.join(folder), version, Some(path)));
+            if server.copy != copy {
+                server.copy = copy;
+                cx.notify();
+            }
+        }
+    }
+
     /// Has a file judged by the version its pin names, and by no other.
     pub(crate) fn judge_file(&mut self, file: &Entity<FilePanel>, cx: &mut Context<'_, Self>) {
         let path = file.read(cx).path().clone();
@@ -330,11 +412,12 @@ impl MainView {
         if self.judges.servers.contains_key(folder) {
             return;
         }
-        let judge = Judge::of(pin, self.judges.own_for_now.get(folder), cx);
+        let judge = Judge::of(pin, self.judges.chosen.get(folder), cx);
         if let Judge::Absent(version) = &judge {
             let (why, fetch) = Self::fetch(folder, version, cx);
-            self.judges.servers.insert(folder.to_owned(), Server { judge, language: None, why, _fetch: fetch });
-            return;
+            let server = Server { judge, language: None, why, copy: None, _fetch: fetch };
+            self.judges.servers.insert(folder.to_owned(), server);
+            return self.find_copies(cx);
         }
         let language = match Language::start(self.folder(), folder, &judge, cx) {
             Ok(Some(language)) => {
@@ -343,19 +426,21 @@ impl MainView {
             }
             Ok(None) => return,
             // the standing of one with no server says that it does not run
-            Err(_) if matches!(judge, Judge::Release(_)) => None,
+            Err(_) if matches!(judge, Judge::Release(_) | Judge::OwnCopy(_)) => None,
             Err(error) => {
                 self.say(not_judged(folder, &error.to_string()), cx);
                 None
             }
         };
-        self.judges.servers.insert(folder.to_owned(), Server { judge, language, why: None, _fetch: None });
+        let why = if let Judge::OwnCopy(copy) = &judge { never_fetched(copy.version(), cx) } else { None };
+        self.judges.servers.insert(folder.to_owned(), Server { judge, language, why, copy: None, _fetch: None });
+        self.find_copies(cx);
     }
 
     /// Has a release come for the folder that pins it, or says why none will.
     fn fetch(folder: &str, version: &str, cx: &Context<'_, Self>) -> (Option<Why>, Option<Task<()>>) {
-        if is_before(version, FETCHED_SINCE) {
-            return (Some(Why::TooOld), None);
+        if let Some(why) = never_fetched(version, cx) {
+            return (Some(why), None);
         }
         let Some(Fetch(fetch)) = cx.try_global::<Fetch>() else { return (Some(Why::NoFetch), None) };
         let (fetch, folder, version) = (fetch.clone(), folder.to_owned(), version.to_owned());
@@ -383,7 +468,7 @@ impl MainView {
         if !matches!(&server.judge, Judge::Absent(absent) if absent == version) {
             return;
         }
-        let is_kept = cx.try_global::<Releases>().is_some_and(|cache| release::kept(&cache.0, version).is_some());
+        let is_kept = kept(version, cx).is_some();
         let why = match came {
             Ok(()) if is_kept => return self.judge_again(folder, cx),
             Ok(()) => NotFetched::Failed,
@@ -407,6 +492,8 @@ impl MainView {
 
     /// F(desktop.local.edit) `TRY_AGAIN`: the fetch, or the release that stopped.
     pub(crate) fn try_again(&mut self, folder: &str, cx: &mut Context<'_, Self>) {
+        // of a copy that stopped, the release is had again; the copy has a button of its own
+        self.judges.chosen.remove(folder);
         self.judge_again(folder, cx);
     }
 
@@ -415,10 +502,41 @@ impl MainView {
     pub(crate) fn check_as_own(&mut self, folder: &str, cx: &mut Context<'_, Self>) {
         let pin = self.judges.pins.as_ref().and_then(|pins| pins.at(folder));
         if let Some(Pin::Version(version)) = pin.cloned() {
-            self.judges.own_for_now.insert(folder.to_owned(), version);
+            self.judges.chosen.insert(folder.to_owned(), Chosen::SessionOwn(version));
         }
         self.judge_again(folder, cx);
     }
+
+    /// F(desktop.local.edit) `RUN_OWN_COPY`: has the folder's own copy judge it, for as long as the window is open and
+    /// that is the pin. The person trusts the folder the copy is from ([`crate::trust`]), or nothing runs.
+    pub(crate) fn run_own_copy(&mut self, folder: &str, copy: &OwnCopy, cx: &mut Context<'_, Self>) {
+        if !self.judges.offers(folder, copy) || !settings::trusts(copy.folder(), cx) {
+            return;
+        }
+        self.judges.chosen.insert(folder.to_owned(), Chosen::OwnCopy(copy.clone()));
+        self.judge_again(folder, cx);
+    }
+
+    /// Stops the copies whose folder the person trusts no more.
+    pub(crate) fn follow_trust(&mut self, cx: &mut Context<'_, Self>) {
+        let is_out = |chosen: &Chosen| matches!(chosen, Chosen::OwnCopy(copy) if !settings::trusts(copy.folder(), cx));
+        let chosen = self.judges.chosen.iter();
+        let out: Vec<_> = chosen.filter(|(_, chosen)| is_out(chosen)).map(|(folder, _)| folder.clone()).collect();
+        for folder in out {
+            self.judges.chosen.remove(&folder);
+            if self.judges.servers.get(&folder).is_some_and(|server| matches!(server.judge, Judge::OwnCopy(_))) {
+                self.judge_again(&folder, cx);
+            }
+        }
+    }
+}
+
+/// Why this app can never fetch a release, when it cannot.
+fn never_fetched(version: &str, cx: &App) -> Option<Why> {
+    if is_before(version, FETCHED_SINCE) {
+        return Some(Why::TooOld);
+    }
+    (!cx.has_global::<Fetch>()).then_some(Why::NoFetch)
 }
 
 /// Whether a file, by its path, is one that pins a version.

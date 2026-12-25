@@ -102,6 +102,8 @@ impl Program {
 pub struct Release {
     pub version: String,
     pub binary: PathBuf,
+    /// the arguments before its own: none for its binary; its script where Node runs its npm package
+    pub args: Vec<String>,
 }
 
 /// how a check child ended
@@ -196,7 +198,8 @@ pub fn spawn_release(
     let (Run::Check { folder } | Run::Unit { folder }) = &request.run else {
         return Err(io::Error::other("a release checks a folder, not the files of no unit"));
     };
-    let mut args = vec!["check".to_string()];
+    let mut args = release.args.clone();
+    args.push("check".to_string());
     args.extend(request.check_args(folder));
     // one that reads the pin on the disk would fetch and run another where an unsaved edit pins this one
     if numbers(&release.version).is_some_and(|n| n >= READS_FILE_SINCE) {

@@ -38,6 +38,8 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 - [ ] In a file, the lines, words and letters are read as the caret goes through them, below the last line on screen too.
 - [ ] A finding is said when the caret comes to its line.
 - [ ] The question on closing is read with its first button.
+- [ ] In a folder that pins 0.10.0 and has `@delurio/cli@0.10.0` installed, "Run the folder's own copy…" asks first: the
+      question is read whole, with "Don't run it" as its first button. Settings lists the folder once it is trusted.
 - [ ] `restore/flow.yaml` is said to be read-only.
 - [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
 

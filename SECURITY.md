@@ -32,11 +32,18 @@ program, change a file outside it, or leave the computer. Where that does not ho
 
 ### What it runs
 
-- **A folder runs no code of its own.** Running a folder's own copy of delurio will take the person's trust, asked for
-  by name. That question is not built yet, so today no folder's copy runs at all.
+- **A folder runs no code of its own unless you trust it.** When the release a folder pins cannot be had, you can ask
+  for the copy of delurio installed in the folder's `node_modules`. That copy is code from the folder, run with the first
+  `node` on your `PATH`, and nothing confines it: it can do what you can. So the app asks first, and "Don't run it" is
+  the answer the keyboard starts on.
+  - The trust is for the folder whose `node_modules` it is, by its path. That is the pinned folder or one above it, up
+    to its repository's root. It covers what that folder holds later too, after a pull, say.
+  - It is kept in the settings. A trusted folder's copy still runs only when you ask for it, each time you open the folder.
+  - When you take the trust back in Settings, the copy is told to end, and is killed after two seconds. A program that
+    the copy started and left behind is not found.
 - **A check is this app itself,** started again as a process of its own.
 - **A folder that pins another version is judged by that release,** from your cache (`~/.cache/delurio`, or where
-  `DELURIO_CACHE` or `XDG_CACHE_HOME` says) and from nowhere else. A pin is a version number and can name no file.
+  `DELURIO_CACHE` or `XDG_CACHE_HOME` says) and, but for the copy above, from nowhere else. A pin is a version number and can name no file.
   The app downloads nothing. It runs what the `delurio` command put in the cache, and that command keeps a release only
   when it matches the `SHA256SUMS` published with it. The checksum is not checked again before each run, and the
   release carries no signature that is checked, so whoever can write to your cache can choose what runs.

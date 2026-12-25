@@ -323,11 +323,17 @@ fn set(command: &mut Command, settings: impl Iterator<Item = (String, &'static s
 
 /// The first `git` on the path that is not in the folder: one there would be the folder's own code.
 fn find(path: Option<&OsStr>, folder: &Place) -> Option<PathBuf> {
-    let name = if cfg!(windows) { "git.exe" } else { "git" };
-    env::split_paths(path?).filter(|place| place.is_absolute()).map(|place| place.join(name)).find(|git| {
+    on_path("git", path).find(|git| {
         let is_outside = |path: &Path| !path.starts_with(&folder.real) && !path.starts_with(folder.path());
-        is_program(git) && std::fs::canonicalize(git).is_ok_and(|real| is_outside(&real)) && is_outside(git)
+        std::fs::canonicalize(git).is_ok_and(|real| is_outside(&real)) && is_outside(git)
     })
+}
+
+/// The programs of this name on the path, the first first. A place that hangs on the working directory is left out.
+pub(crate) fn on_path(name: &str, path: Option<&OsStr>) -> impl Iterator<Item = PathBuf> {
+    let name = format!("{name}{}", env::consts::EXE_SUFFIX);
+    let places = path.into_iter().flat_map(env::split_paths).filter(|place| place.is_absolute());
+    places.map(move |place| place.join(&name)).filter(|program| is_program(program))
 }
 
 #[cfg(unix)]

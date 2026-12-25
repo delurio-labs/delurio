@@ -24,10 +24,10 @@ use gpui_kit::{TestAppContext, accesskit::Action};
 use crate::support::{Desk, checker, main_key};
 
 /// A cache that keeps these releases.
-struct Cache(tempfile::TempDir);
+pub struct Cache(pub tempfile::TempDir);
 
 impl Cache {
-    fn of(versions: &[&str], cx: &mut TestAppContext) -> Self {
+    pub fn of(versions: &[&str], cx: &mut TestAppContext) -> Self {
         let cache = Self(tempfile::tempdir().expect("a folder"));
         for version in versions {
             keep(&cache.folder(version));
@@ -42,7 +42,7 @@ impl Cache {
     }
 
     /// Opens a folder `shop` that holds these files, in an app that has this cache and is told of what changes on disk.
-    async fn open(&self, files: &[(&str, &str)], cx: &mut TestAppContext) -> Desk {
+    pub async fn open(&self, files: &[(&str, &str)], cx: &mut TestAppContext) -> Desk {
         let shop = self.0.path().join("shop");
         for (path, text) in files {
             let file = shop.join(path);
@@ -57,13 +57,13 @@ impl Cache {
     }
 
     /// The processes that ran a release, by their ids, from the first.
-    fn ran(&self, version: &str) -> Vec<String> {
+    pub fn ran(&self, version: &str) -> Vec<String> {
         let ran = fs::read_to_string(Path::new(&self.folder(version)).join("ran")).unwrap_or_default();
         ran.lines().map(str::to_owned).collect()
     }
 
     /// Those of them that run still.
-    fn running(&self, version: &str) -> Vec<String> {
+    pub fn running(&self, version: &str) -> Vec<String> {
         let runs = |id: &String| {
             let asked =
                 std::process::Command::new("kill").args(["-0", id]).stderr(std::process::Stdio::null()).status();
@@ -121,7 +121,7 @@ fn wait(desk: &mut Desk, seconds: u64) {
 }
 
 /// What the status bar says of the pin, and what the bar over the files does.
-fn said(desk: &mut Desk) -> (Option<String>, Option<String>) {
+pub fn said(desk: &mut Desk) -> (Option<String>, Option<String>) {
     let tree = desk.tree();
     let of = |role: &str, words: &[&str]| {
         let mut names = tree.lines().filter_map(|line| line.trim_start().strip_prefix(role)?.strip_prefix(" \""));
@@ -131,16 +131,16 @@ fn said(desk: &mut Desk) -> (Option<String>, Option<String>) {
     (status.map(str::to_owned), of("Alert", &["No findings until"]).map(str::to_owned))
 }
 
-fn status(words: &str) -> (Option<String>, Option<String>) {
+pub fn status(words: &str) -> (Option<String>, Option<String>) {
     (Some(words.to_owned()), None)
 }
 
-fn alert(words: &str) -> (Option<String>, Option<String>) {
+pub fn alert(words: &str) -> (Option<String>, Option<String>) {
     (None, Some(words.to_owned()))
 }
 
 /// The buttons of the bar that says why nothing is found.
-fn offered(desk: &mut Desk) -> Vec<String> {
+pub fn offered(desk: &mut Desk) -> Vec<String> {
     let tree = desk.tree();
     let mut lines = tree.lines().skip_while(|line| !line.trim_start().starts_with("Alert "));
     let depth = |line: &str| line.len() - line.trim_start().len();
@@ -150,16 +150,16 @@ fn offered(desk: &mut Desk) -> Vec<String> {
     buttons.map(|line| line.split('"').next().unwrap_or_default().to_owned()).collect()
 }
 
-fn check_as_own() -> String {
+pub fn check_as_own() -> String {
     format!("Check with this app's {VERSION} for now")
 }
 
-fn pin(version: &str) -> String {
+pub fn pin(version: &str) -> String {
     format!("delurio: {version}\ngraphs: [.]\n")
 }
 
 /// A flow this app's own server finds something in as it is opened.
-const FLOW: &str = "schema: delurio-graph/0\nkind: flaw\n";
+pub const FLOW: &str = "schema: delurio-graph/0\nkind: flaw\n";
 
 fn judged_by(version: &str, folder: &str) -> Vec<(String, String)> {
     vec![("schema".to_owned(), format!("T0: judged by {version} in {folder} (who)"))]
