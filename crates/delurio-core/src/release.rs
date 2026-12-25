@@ -5,6 +5,12 @@ use std::path::Path;
 
 use crate::nodepath::{join2, resolve1};
 
+/// the first release with a binary of its own to fetch: those before it are on npm alone
+pub const FETCHED_SINCE: (u64, u64, u64) = (0, 11, 0);
+
+/// the first release that reads the project's file; an older one is given its settings as flags
+pub const READS_FILE_SINCE: (u64, u64, u64) = (0, 27, 0);
+
 /// the first release with a language server, `delurio lsp`
 pub const LSP_SINCE: (u64, u64, u64) = (0, 28, 0);
 

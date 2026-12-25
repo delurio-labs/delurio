@@ -3,17 +3,18 @@
 // types, T1 on a pause, T2 on save), each saying its tier, and a T2 finding older than the text saying its age and
 // moving with its token; a folder with no pin served and every finding saying so; a folder pinned to another version
 // served nothing but one message and one finding on the pin's line, then served once the pin is edited to this
-// version, with the unsaved text kept; the answers; and a check that runs out of its memory said in one finding while
+// version, with the unsaved text kept; the same folder served for a session, every finding naming both versions, and
+// judged by a pinned release that has no server, on save alone; the answers; and a check that runs out of its memory said in one finding while
 // the server serves on.
 
 use std::collections::VecDeque;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use delurio_check::child::Program;
+use delurio_check::child::{Program, Release};
 use delurio_core::check::VERSION;
-use delurio_lsp::serve;
 use delurio_lsp::uri::uri_of;
+use delurio_lsp::{Judging, serve_as};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value, json};
 
@@ -76,9 +77,19 @@ impl Client {
 
     /// `start`, of an editor that says it takes these of delurio's own additions
     fn start_as(root: &str, options: Value, program: Program, experimental: Value) -> (Client, Value) {
+        Client::start_judging(root, options, program, experimental, Judging::Pinned)
+    }
+
+    fn start_judging(
+        root: &str,
+        options: Value,
+        program: Program,
+        experimental: Value,
+        judging: Judging,
+    ) -> (Client, Value) {
         let (server, client) = Connection::memory();
-        let handle =
-            std::thread::Builder::new().stack_size(256 * 1024 * 1024).spawn(move || serve(&server, program)).unwrap();
+        let stack = std::thread::Builder::new().stack_size(256 * 1024 * 1024);
+        let handle = stack.spawn(move || serve_as(&server, program, judging)).unwrap();
         let mut c = Client { conn: client, server: Some(handle), next: 0, kept: VecDeque::new() };
         let init = c.request(
             "initialize",
@@ -285,6 +296,97 @@ fn a_folder_pinned_to_another_version_gets_only_the_version_to_start_until_the_p
     let served = c.diagnostics(&uri_of(&flow), |d| !d.is_empty());
     assert!(served.iter().any(|d| d["message"].as_str().unwrap().contains("\"yeni日本\"")), "{served:#?}");
     assert!(served.iter().all(|d| d["source"] == "delurio T0"));
+    assert_eq!(c.shutdown(), 0);
+}
+
+/// whether it is a notification of this method
+fn said(message: &Message, method: &str) -> bool {
+    matches!(message, Message::Notification(n) if n.method == method)
+}
+
+#[test]
+fn a_folder_pinned_to_another_version_is_served_for_a_session_and_every_finding_says_so() {
+    let root = folder("session", &[("delurio.yaml", "delurio: 0.27.0\ngraphs: [.]\n"), ("deneme/flow.yaml", FLOW)]);
+    let flow = format!("{root}/deneme/flow.yaml");
+    let uri = uri_of(&flow);
+    let (mut c, _) = Client::start_judging(&root, json!({}), this_binary(), json!({}), Judging::ThisSession);
+    c.open(&flow, FLOW);
+    let t0 = c.diagnostics(&uri, |d| !d.is_empty());
+    assert!(t0.iter().all(|d| d["source"] == format!("delurio {VERSION}, not the pinned 0.27.0 T0")), "{t0:#?}");
+    c.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri } }));
+    let t2 = c.diagnostics(&uri, |d| codes(d).contains(&"state-unreachable"));
+    let source = &with_code(&t2, "state-unreachable")["source"];
+    assert_eq!(source, &format!("delurio {VERSION}, not the pinned 0.27.0 T2"));
+    assert!(!c.drain().iter().any(|m| said(m, "window/showMessage")), "nothing is refused");
+    assert_eq!(c.shutdown(), 0);
+}
+
+/// A release's binary: a script that writes down what it is asked, then runs this one's check in its place, whose
+/// SARIF says the release's version as `says`.
+#[cfg(unix)]
+fn release(root: &str, version: &str, says: &str) -> Release {
+    use std::os::unix::fs::PermissionsExt;
+    let binary = std::path::Path::new(root).join("release.sh");
+    let this = env!("CARGO_BIN_EXE_delurio");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> \"$0.asked\"\n\"{this}\" \"$@\" --no-switch 2>/dev/null \
+         | sed 's/\"version\": \"{VERSION}\"/\"version\": \"{says}\"/'\n"
+    );
+    std::fs::write(&binary, script).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Release { version: version.to_string(), binary }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_with_no_server_judges_on_save_alone() {
+    for (version, last) in [("0.26.1", ""), ("0.27.0", " --no-switch")] {
+        let files = [
+            ("delurio.yaml", &*format!("delurio: {version}\ngraphs: [.]\ncheck: {{ strict: true }}\n")),
+            ("deneme/flow.yaml", FLOW),
+        ];
+        let root = folder("on-save", &files);
+        let flow = format!("{root}/deneme/flow.yaml");
+        let uri = uri_of(&flow);
+        let judging = Judging::OnSave(release(&root, version, version));
+        let options = json!({ "check.pauseMs": 0 });
+        let (mut c, _) = Client::start_judging(&root, options, this_binary(), json!({}), judging);
+        c.open(&flow, FLOW);
+        c.change(&flow, 2, at_end_of_line(2, 0), "# ğ\n");
+        // the answers are there, and no finding of this version's
+        let asked = json!({ "textDocument": { "uri": uri } });
+        let outline = c.request("textDocument/documentSymbol", asked.clone()).response_result.unwrap();
+        assert!(!outline.as_array().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(300));
+        let sent = c.drain();
+        assert!(!sent.iter().any(|m| said(m, "textDocument/publishDiagnostics")), "{sent:#?}");
+
+        // a save has the release check the saved files
+        std::fs::write(&flow, FLOW.replacen("kind: flow\n", "kind: flow\n# ğ\n", 1)).unwrap();
+        c.notify("textDocument/didSave", asked);
+        let t2 = c.diagnostics(&uri, |d| !d.is_empty());
+        assert!(t2.iter().all(|d| d["source"] == "delurio T2"), "{t2:#?}");
+        assert!(codes(&t2).contains(&"schema"), "its schema findings come from it too: {t2:#?}");
+        assert_eq!(with_code(&t2, "state-unreachable")["range"]["start"]["line"], json!(11));
+        let asked = std::fs::read_to_string(format!("{root}/release.sh.asked")).unwrap();
+        assert_eq!(asked, format!("check {root} --format sarif --strict --app {root}{last}\n"));
+        assert_eq!(c.shutdown(), 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_binary_that_is_not_the_pinned_release_gives_no_finding_of_its_own() {
+    let root = folder("not-it", &[("delurio.yaml", "delurio: 0.27.0\ngraphs: [.]\n"), ("deneme/flow.yaml", FLOW)]);
+    let flow = format!("{root}/deneme/flow.yaml");
+    let uri = uri_of(&flow);
+    let judging = Judging::OnSave(release(&root, "0.27.0", "0.26.0"));
+    let (mut c, _) = Client::start_judging(&root, json!({}), this_binary(), json!({}), judging);
+    c.open(&flow, FLOW);
+    c.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri } }));
+    let found = c.diagnostics(&uri, |d| !d.is_empty());
+    assert_eq!(codes(&found), ["CHECK_FAILED"]);
+    assert_eq!(found[0]["message"], "what is kept as the pinned release says it is 0.26.0");
     assert_eq!(c.shutdown(), 0);
 }
 
