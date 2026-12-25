@@ -1,5 +1,6 @@
 //! Fetches a release of delurio into the user's cache, where every folder that pins it shares it. What came is kept, and
-//! so can run, only once it matches the release's `SHA256SUMS`. This is the one part of the app that opens a connection.
+//! so can run, only once it matches the release's `SHA256SUMS` and, after the last release with none, is attested as
+//! delurio's own. This is the one part of the app that opens a connection.
 #![expect(clippy::disallowed_types, reason = "the one part of the app that opens a connection: see clippy.toml")]
 
 use std::collections::HashMap;
@@ -12,17 +13,22 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use delurio_core::config;
-use delurio_core::release::{self, EXE, RELEASES, SUMS};
+use delurio_core::release::{self, ATTESTATION, EXE, RELEASES, SUMS};
 use sha2::{Digest as _, Sha256};
 use ureq::Agent;
 use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig};
+
+use crate::attestation::{self, NotAttested};
 
 /// The largest binary taken. A release's is about 13 MB.
 const LARGEST: u64 = 256 * 1024 * 1024;
 
 /// The largest list of checksums taken. A release's is under 1 KB.
 const LARGEST_SUMS: u64 = 64 * 1024;
+
+/// The largest attestation taken. A release's is about 11 KB.
+const LARGEST_ATTESTATION: u64 = 1024 * 1024;
 
 /// How long a server may take to be reached, to answer, and to go on with what it sends.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -39,6 +45,8 @@ pub enum NotFetched {
     Failed,
     /// What came is not what was released.
     NotVerified,
+    /// Nothing shows that what came is delurio's own release: its attestation is missing, or is not of it.
+    NotAttested,
     /// There is no such release.
     Unreleased,
 }
@@ -98,6 +106,10 @@ enum Problem {
     TooLarge,
     #[error("its binary is not the one its checksum is of")]
     NotVerified,
+    #[error("it has no attestation")]
+    NoAttestation,
+    #[error("its binary is not attested as this release: {0}")]
+    NotAttested(#[from] NotAttested),
 }
 
 impl Problem {
@@ -106,6 +118,7 @@ impl Problem {
         let is_offline = match self {
             Self::Unreleased => return NotFetched::Unreleased,
             Self::NotVerified => return NotFetched::NotVerified,
+            Self::NoAttestation | Self::NotAttested(_) => return NotFetched::NotAttested,
             Self::Web(ureq::Error::Io(error)) => {
                 matches!(error.kind(), NetworkDown | NetworkUnreachable | HostUnreachable) || origin.is_out_of_reach()
             }
@@ -128,6 +141,8 @@ pub struct Releases {
     agent: Agent,
     /// Where this app's own releases are.
     github: String,
+    /// Whether the release of a version must have an attestation.
+    is_attested: fn(&str) -> bool,
     under_way: Mutex<HashMap<(String, Origin), Came>>,
 }
 
@@ -155,7 +170,7 @@ impl Releases {
             .user_agent(concat!("delurio-desktop/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        Self { cache, agent, github, under_way: Mutex::default() }
+        Self { cache, agent, github, is_attested: release::is_attested, under_way: Mutex::default() }
     }
 
     /// Has the release of this version in the cache, and waits until it is. Asked for by several at once it is fetched
@@ -193,13 +208,12 @@ impl Releases {
             return Ok(());
         }
         let asset = release::asset(version).ok_or(Problem::NoBinary)?;
-        let mut sums = Vec::new();
-        copy(self.open(version, SUMS, origin)?, LARGEST_SUMS, |some| {
-            sums.extend_from_slice(some);
-            Ok(())
-        })?;
-        let sums = String::from_utf8_lossy(&sums);
+        let sums = self.read(version, SUMS, origin, LARGEST_SUMS)?;
         let released = release::checksum_in(&sums, &asset).ok_or(Problem::NoBinary)?;
+        // a later release without one is refused, or to leave it out would be a way round it
+        let attestation = (self.is_attested)(version)
+            .then(|| self.read(version, ATTESTATION, origin, LARGEST_ATTESTATION))
+            .transpose()?;
 
         // not in the release's own folder before it is verified, and no program before then
         let folder = PathBuf::from(release::release_dir(&self.cache, version));
@@ -211,8 +225,12 @@ impl Releases {
             digest.update(some);
             new.write_all(some)
         })?;
-        if hex(&digest.finalize()) != released {
+        let digest = digest.finalize();
+        if hex(&digest) != released {
             return Err(Problem::NotVerified);
+        }
+        if let Some(attestation) = attestation {
+            attestation::verify(digest.into(), version, &attestation)?;
         }
         #[cfg(unix)]
         {
@@ -229,10 +247,25 @@ impl Releases {
         }
     }
 
+    /// The text of a small asset.
+    fn read(&self, version: &str, asset: &str, origin: &Origin, most: u64) -> Result<String, Problem> {
+        let mut text = Vec::new();
+        copy(self.open(version, asset, origin)?, most, |some| {
+            text.extend_from_slice(some);
+            Ok(())
+        })?;
+        Ok(String::from_utf8_lossy(&text).into_owned())
+    }
+
     fn open(&self, version: &str, asset: &str, origin: &Origin) -> Result<Box<dyn Read>, Problem> {
         let base = match origin {
             Origin::Folder(folder) => {
-                return Ok(Box::new(fs::File::open(folder.join(format!("v{version}")).join(asset))?));
+                return match fs::File::open(folder.join(format!("v{version}")).join(asset)) {
+                    Err(error) if asset == ATTESTATION && error.kind() == io::ErrorKind::NotFound => {
+                        Err(Problem::NoAttestation)
+                    }
+                    file => Ok(Box::new(file?)),
+                };
             }
             Origin::Web(address) => address,
             Origin::GitHub => &self.github,
@@ -242,6 +275,7 @@ impl Releases {
             200 => Ok(Box::new(answer.into_body().into_reader())),
             // every release has its checksums; that a mirror has none says nothing of the release
             404 if *origin == Origin::GitHub && asset == SUMS => Err(Problem::Unreleased),
+            404 if asset == ATTESTATION => Err(Problem::NoAttestation),
             status => Err(Problem::Status(status)),
         }
     }
@@ -305,6 +339,30 @@ mod tests {
         vec![page(SUMS, "200 OK", &sums_of(binary)), page(&asset(), "200 OK", binary)]
     }
 
+    /// Whether a page is what this address asks for: one of 0.28.0, unless it names another version's folder.
+    fn is_page(address: &str, name: &str) -> bool {
+        address.ends_with(&if name.contains('/') { format!("/{name}") } else { format!("/v0.28.0/{name}") })
+    }
+
+    /// The index of the 0.29.0 image: the one small file that delurio's `release.yml` attested at a tag, and with that
+    /// attestation, as GitHub gave it (`gh api repos/delurio-labs/delurio/attestations/sha256:<digest>`). It stands for
+    /// a binary, which is attested the same way.
+    const ATTESTED: &[u8] = include_bytes!("../tests/attested/v0.29.0-image.json");
+    const ITS_ATTESTATION: &str = include_str!("../tests/attested/v0.29.0-image.sigstore.json");
+
+    /// A release whose checksums are right, with this attestation, or none.
+    fn attested_release(version: &str, binary: &[u8], attestation: Option<&str>) -> Pages {
+        let asset = release::asset(version).expect("the tests run where releases do");
+        let sums = format!("{}  {asset}\n", hex(&Sha256::digest(binary)));
+        let mut pages = vec![
+            page(&format!("v{version}/{SUMS}"), "200 OK", sums.as_bytes()),
+            page(&format!("v{version}/{asset}"), "200 OK", binary),
+        ];
+        let name = format!("v{version}/{ATTESTATION}");
+        pages.extend(attestation.map(|attestation| page(&name, "200 OK", attestation.as_bytes())));
+        pages
+    }
+
     /// A server of releases on this computer, which counts what it is asked for, and an empty cache.
     struct Server {
         releases: Releases,
@@ -325,7 +383,7 @@ mod tests {
                 // all of what is asked is read before the answer, or closing may cut that short
                 while lines.next().transpose()?.is_some_and(|line| !line.is_empty()) {}
                 let address = first.split(' ').nth(1).unwrap_or_default().to_owned();
-                let page = pages.iter().find(|(name, _)| address.ends_with(&format!("/v0.28.0/{name}")));
+                let page = pages.iter().find(|(name, _)| is_page(&address, name));
                 let gone = self::page("", "404 Not Found", b"no").1;
                 told.lock().expect("no test failed in it").push(address);
                 stream.write_all(page.map_or(&gone, |(_, answer)| answer))?;
@@ -333,7 +391,9 @@ mod tests {
             io::Result::Ok(())
         });
         let cache = tempfile::tempdir()?;
-        let releases = Releases::from(at, false, cache.path().to_string_lossy().into_owned());
+        let mut releases = Releases::from(at, false, cache.path().to_string_lossy().into_owned());
+        // of those the tests serve, the two with a real attestation in tests/attested
+        releases.is_attested = |version| ["0.29.0", "0.29.1"].contains(&version);
         Ok(Server { releases, cache, asked })
     }
 
@@ -402,6 +462,69 @@ mod tests {
             assert_eq!(server.fetch(), Err(reason), "{what}");
             assert!(server.asked() > asked, "{what}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_attested_as_delurio_s_own_is_kept() -> io::Result<()> {
+        let server = server(attested_release("0.29.0", ATTESTED, Some(ITS_ATTESTATION)))?;
+        assert_eq!(server.releases.fetch("0.29.0", &Origin::GitHub), Ok(()));
+        let kept = release::kept(&server.releases.cache, "0.29.0").expect("it is kept");
+        assert_eq!((fs::read(kept)?, server.asked()), (ATTESTED.to_vec(), 3));
+        Ok(())
+    }
+
+    #[test]
+    fn a_binary_with_a_right_sum_and_no_right_attestation_is_not_kept() -> io::Result<()> {
+        use sigstore_verify::types::{Bundle, PayloadBytes, SignatureContent};
+        // each of these still has the certificate that names delurio's workflow at the tag
+        let changed = |change: &dyn Fn(&mut Bundle)| {
+            let mut bundle = Bundle::from_json(ITS_ATTESTATION).expect("GitHub gave it");
+            change(&mut bundle);
+            bundle.to_json().expect("it is one still")
+        };
+        assert_eq!(attestation::verify(Sha256::digest(ATTESTED).into(), "0.29.0", &changed(&|_| ())).ok(), Some(()));
+        let (its, another) = (hex(&Sha256::digest(ATTESTED)), hex(&Sha256::digest(BINARY)));
+        let forged = changed(&|bundle| {
+            let SignatureContent::DsseEnvelope(envelope) = &mut bundle.content else { panic!("it says something") };
+            let says = String::from_utf8(envelope.payload.as_bytes().to_vec()).expect("it is JSON");
+            assert!(says.contains(&its));
+            envelope.payload = PayloadBytes::from_bytes(says.replace(&its, &another).as_bytes());
+        });
+        let unlogged = changed(&|bundle| bundle.verification_material.tlog_entries.clear());
+        for (what, version, binary, attestation, why) in [
+            ("none", "0.29.0", ATTESTED, None, ""),
+            ("no attestation at all", "0.29.0", ATTESTED, Some("{}"), "cannot be read"),
+            ("that of another binary", "0.29.0", BINARY, Some(ITS_ATTESTATION), "does not match"),
+            ("that of another version", "0.29.1", ATTESTED, Some(ITS_ATTESTATION), "identity mismatch"),
+            ("one changed to name this binary", "0.29.0", BINARY, Some(&forged), "signature invalid"),
+            ("one in no public log", "0.29.0", ATTESTED, Some(&unlogged), "inclusion proof"),
+        ] {
+            let server = server(attested_release(version, binary, attestation))?;
+            let fetched = server.releases.fetch(version, &Origin::GitHub);
+            assert_eq!(fetched, Err(NotFetched::NotAttested), "{what}");
+            if let Some(attestation) = attestation {
+                let refused = attestation::verify(Sha256::digest(binary).into(), version, attestation);
+                let refused = refused.expect_err("it is not kept").to_string();
+                assert!(refused.contains(why), "{what}: {refused}");
+            }
+            assert_eq!(server.files(), <[PathBuf; 0]>::default(), "{what}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_folder_without_the_attestation_is_no_way_round_it() -> io::Result<()> {
+        let (mirror, cache) = (tempfile::tempdir()?, tempfile::tempdir()?);
+        let releases = Releases::new(cache.path().to_string_lossy().into_owned());
+        let from = Origin::Folder(mirror.path().to_owned());
+        let asset = release::asset("0.30.0").expect("the tests run where releases do");
+        let folder = mirror.path().join("v0.30.0");
+        fs::create_dir(&folder)?;
+        fs::write(folder.join(SUMS), format!("{}  {asset}\n", hex(&Sha256::digest(BINARY))))?;
+        fs::write(folder.join(asset), BINARY)?;
+        assert_eq!(releases.fetch("0.30.0", &from), Err(NotFetched::NotAttested));
+        assert_eq!(files_in(cache.path()), <[PathBuf; 0]>::default());
         Ok(())
     }
 

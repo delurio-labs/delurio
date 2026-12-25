@@ -32,7 +32,14 @@ npm, with no install script) and needs Node 26 or later. A project needs no devD
 
 Each of them can be checked against the release that built it:
 
-- a binary: `sha256sum --check --ignore-missing SHA256SUMS`, with the release's `SHA256SUMS` beside it;
+- a binary: `sha256sum --check --ignore-missing SHA256SUMS`, with the release's `SHA256SUMS` beside it. After 0.29.0
+  a release also says which workflow built it, at which tag:
+
+  ```sh
+  gh attestation verify <binary> --repo delurio-labs/delurio \
+    --cert-identity https://github.com/delurio-labs/delurio/.github/workflows/release.yml@refs/tags/v<version>
+  ```
+
 - the npm packages carry npm provenance from the release workflow: `npm audit signatures` in the project that
   installed them;
 - the image is signed with cosign by the repository's workflows:

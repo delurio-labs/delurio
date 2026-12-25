@@ -44,12 +44,21 @@ program, change a file outside it, or leave the computer. Where that does not ho
 - **A check is this app itself,** started again as a process of its own.
 - **A folder that pins another version is judged by that release,** from your cache (`~/.cache/delurio`, or where
   `DELURIO_CACHE` or `XDG_CACHE_HOME` says) and, but for the copy above, from nowhere else. A pin is a version number and can name no file.
-  What is not in the cache is downloaded into it, by the app as by the `delurio` command, and is kept only when it
-  matches the `SHA256SUMS` published with it.
-  - What came is no program, and is not in the release's place in the cache, before it matches.
-  - The checksum comes from the same place as the binary, and the release carries no signature that is checked. So
-    whoever can change what is released, or what a mirror holds, can choose what runs.
-  - The checksum is not checked again before each run, so whoever can write to your cache can choose what runs too.
+  What is not in the cache is downloaded into it, by the app as by the `delurio` command. The app keeps it only when it
+  matches the `SHA256SUMS` published with it and, for a release after 0.29.0, when its attestation says that this
+  repository's `release.yml` built it at the tag of that version.
+  - What came is no program, and is not in the release's place in the cache, before both hold.
+  - The attestation is a Sigstore bundle, published with the release. The app checks its certificate, its signature and
+    its entry in the public log, with no connection, against the certificates and keys of Sigstore that the app was
+    built with. When Sigstore replaces those, an older app refuses the releases attested with the new ones.
+  - A release after 0.29.0 with no attestation is refused, on GitHub as on a mirror. So a mirror that holds the
+    binaries has to hold `attestation.sigstore.json` too, and cannot choose what runs.
+  - The attestation says where a release was built, not that it is good: whoever can push a version's tag to this
+    repository can have one attested.
+  - Up to 0.29.0 the releases have no attestation, and the window says so. The checksum comes from the same place as the
+    binary, so for these whoever can change what is released, or what a mirror holds, can choose what runs.
+  - The `delurio` command shares the cache and checks the checksum alone. What it put there runs in the app too.
+  - Nothing is checked again before each run, so whoever can write to your cache can choose what runs too.
 - **git is asked about the folder, and git's configured commands are never run.** File system monitors, filters,
   external diffs, text converters, hooks and fetches are turned off each time git is asked, whatever the repository's
   configuration says. The `git` that runs is the first one on your `PATH` that is not in the folder.
@@ -67,8 +76,8 @@ program, change a file outside it, or leave the computer. Where that does not ho
   to write, that is refused, and a save looks at the file again.
 - **It opens a connection for one thing: to download the release a folder pins,** when that is another version than the
   app's and not in the cache. Opening the folder is enough for that. It asks GitHub, over HTTPS, for the release's
-  checksums and its binary, and GitHub learns your address and that version, and nothing of the folder. While GitHub
-  cannot be reached it is asked again every 30 seconds.
+  checksums, its attestation and its binary, and GitHub learns your address and that version, and nothing of the
+  folder. While GitHub cannot be reached it is asked again every 30 seconds.
   - Settings turn it off, and then the app opens no connection. A download under way then ends first.
   - `releases_mirror` in the settings' file names a mirror instead, an `https://` address or a folder by its whole path.
     The `delurio` command's `DELURIO_RELEASES` is not read.

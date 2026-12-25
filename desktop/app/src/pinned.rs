@@ -1,7 +1,7 @@
 //! What the window says of the pin that the file in front is held to (F(desktop.local.edit) `judge`): the version that
 //! checks it, or why none does and what the person may do then. The words are the flow's catalog's, `Pin.*`.
 
-use delurio_core::check::VERSION;
+use delurio_core::{check::VERSION, release};
 use delurio_desktop_source::{NotFetched, OwnCopy};
 use gpui_kit::{
     Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
@@ -29,9 +29,9 @@ pub(crate) enum Why {
 impl Why {
     /// Whether to try again may help.
     fn may_pass(self) -> bool {
-        use NotFetched::{Failed, NotVerified, Offline, Unreleased};
+        use NotFetched::{Failed, NotAttested, NotVerified, Offline, Unreleased};
         match self {
-            Self::Stopped | Self::NotFetched(Offline | Failed | NotVerified) => true,
+            Self::Stopped | Self::NotFetched(Offline | Failed | NotVerified | NotAttested) => true,
             Self::TooOld | Self::Off | Self::OwnCopyStopped | Self::NotFetched(Unreleased) => false,
         }
     }
@@ -41,6 +41,7 @@ impl Why {
             Self::NotFetched(NotFetched::Offline) => words!("Pin.offline", version = version),
             Self::NotFetched(NotFetched::Failed) => words!("Pin.fetchFailed", version = version),
             Self::NotFetched(NotFetched::NotVerified) => words!("Pin.notVerified", version = version),
+            Self::NotFetched(NotFetched::NotAttested) => words!("Pin.notAttested", version = version),
             Self::NotFetched(NotFetched::Unreleased) => words!("Pin.unreleased", version = version),
             Self::TooOld => words!("Pin.tooOld", version = version),
             Self::Off => words!("Pin.fetchOff", version = version),
@@ -81,13 +82,23 @@ impl Standing {
         Some(match self {
             Self::Quiet | Self::Unavailable(..) => return None,
             Self::Unpinned => words!("Pin.none", own = VERSION),
-            Self::Other(version) => words!("Pin.other", version = version),
+            Self::Other(version) if release::is_attested(version) => words!("Pin.other", version = version),
+            Self::Other(version) => format!("{}. {}", words!("Pin.other", version = version), checksum_alone()).into(),
             Self::Fetching(version) => words!("Pin.fetching", version = version),
-            Self::BeforeLsp(version) => words!("Pin.beforeLsp", version = version),
+            // the last with no server had no attestation either
+            Self::BeforeLsp(version) => {
+                format!("{} {}", words!("Pin.beforeLsp", version = version), checksum_alone()).into()
+            }
             Self::SessionOwn(version) => words!("Pin.sessionOwn", own = VERSION, version = version),
             Self::OwnCopy(version) => words!("Pin.folderCopy", version = version),
         })
     }
+}
+
+/// How a release from before the attestations was verified, once it came.
+fn checksum_alone() -> SharedString {
+    let (major, minor, patch) = release::LAST_UNATTESTED;
+    words!("Pin.checksumAlone", last = format!("{major}.{minor}.{patch}"))
 }
 
 /// The bar that says why nothing is found, and what can be done. It takes no focus.
@@ -147,6 +158,11 @@ mod tests {
             (Why::NotFetched(NotFetched::Offline), "can't be downloaded while you're offline", true),
             (Why::NotFetched(NotFetched::Failed), "couldn't be downloaded", true),
             (Why::NotFetched(NotFetched::NotVerified), "didn't match its release, so it wasn't run", true),
+            (
+                Why::NotFetched(NotFetched::NotAttested),
+                "isn't attested as delurio's own release, so it wasn't run",
+                true,
+            ),
             (Why::NotFetched(NotFetched::Unreleased), "was never released", false),
             (Why::Off, "is turned off in Settings", false),
             (Why::TooOld, "it is older than 0.11.0", false),

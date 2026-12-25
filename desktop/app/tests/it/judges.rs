@@ -132,6 +132,13 @@ pub fn status(words: &str) -> (Option<String>, Option<String>) {
     (Some(words.to_owned()), None)
 }
 
+/// What it says of a release from before the attestations that judges the file.
+fn checked_with(version: &str) -> (Option<String>, Option<String>) {
+    status(&format!("Checked with {version}, the version this repository pins. {CHECKSUM_ALONE}"))
+}
+
+const CHECKSUM_ALONE: &str = "Only its checksum was checked: releases up to 0.29.0 carry no attestation.";
+
 pub fn alert(words: &str) -> (Option<String>, Option<String>) {
     (None, Some(words.to_owned()))
 }
@@ -174,7 +181,7 @@ async fn a_folder_pinned_to_a_release_that_is_kept_is_judged_by_it(cx: &mut Test
     desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
     assert_eq!(desk.rows("Problems"), ["T0: judged by 0.28.0 in shop (who, flow.yaml 1:1)"]);
     assert!(!desk.tree().contains("isn't checked"), "nothing went wrong: {}", desk.tree());
-    assert_eq!(said(&mut desk), status("Checked with 0.28.0, the version this repository pins"));
+    assert_eq!(said(&mut desk), checked_with("0.28.0"));
     assert_eq!(cache.ran("0.28.0").len(), 1);
     if cfg!(target_os = "linux") {
         let held = fs::read_to_string(Path::new(&cache.folder("0.28.0")).join("held")).expect("it said so");
@@ -215,9 +222,9 @@ async fn folders_that_pin_different_versions_are_each_judged_by_their_own(cx: &m
     desk.marks_when(|marks| marks == judged_by("0.28.0", "eski"));
     desk.open_path("yeni/pay/flow.yaml").await;
     desk.marks_when(|marks| marks == judged_by("0.28.1", "yeni"));
-    assert_eq!(said(&mut desk), status("Checked with 0.28.1, the version this repository pins"));
+    assert_eq!(said(&mut desk), checked_with("0.28.1"));
     desk.open_path("eski/delurio.yaml").await;
-    assert_eq!(said(&mut desk), status("Checked with 0.28.0, the version this repository pins"));
+    assert_eq!(said(&mut desk), checked_with("0.28.0"));
     desk.when(Desk::marked, |marks| !marks.is_empty());
     assert_eq!((cache.ran("0.28.0").len(), cache.ran("0.28.1").len()), (1, 1));
 
@@ -349,7 +356,7 @@ async fn a_release_that_comes_into_the_cache_judges_from_then_on(cx: &mut TestAp
     fs::rename(&away, &binary).expect("it is there");
     desk.come_back();
     desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
-    assert_eq!(said(&mut desk), status("Checked with 0.28.0, the version this repository pins"));
+    assert_eq!(said(&mut desk), checked_with("0.28.0"));
 }
 
 #[gpui_kit::test]
@@ -371,7 +378,7 @@ async fn a_pinned_release_is_fetched_while_the_text_is_edited(cx: &mut TestAppCo
 
     wait(&mut desk, 1);
     desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
-    assert_eq!(said(&mut desk), status("Checked with 0.28.1, the version this repository pins"));
+    assert_eq!(said(&mut desk), checked_with("0.28.1"));
     assert_eq!(releases.asked(), ["0.28.1"]);
     // no pin changed
     assert!(!desk.tree().contains("Status \"Pin "), "{}", desk.tree());
@@ -384,6 +391,7 @@ async fn a_release_that_cannot_be_had_says_why_and_what_can_be_done(cx: &mut Tes
     let why = [
         ("0.28.1", Some(NotFetched::Failed), "couldn't be downloaded.", true),
         ("0.28.2", Some(NotFetched::NotVerified), "didn't match its release, so it wasn't run.", true),
+        ("0.28.4", Some(NotFetched::NotAttested), "isn't attested as delurio's own release, so it wasn't run.", true),
         ("0.28.3", Some(NotFetched::Offline), "can't be downloaded while you're offline.", true),
         ("0.28.5", None, "was never released.", false),
         ("0.10.0", None, "it is older than 0.11.0.", false),
@@ -531,7 +539,7 @@ async fn a_pin_being_typed_fetches_only_what_it_comes_to(cx: &mut TestAppContext
     desk.press("backspace 1 2");
     desk.when(said, |said| said.0.as_ref().is_some_and(|said| said.starts_with("Downloading 0.28.12")));
     wait(&mut desk, 1);
-    desk.when(said, |said| *said == status("Checked with 0.28.12, the version this repository pins"));
+    desk.when(said, |said| *said == checked_with("0.28.12"));
     assert_eq!(releases.asked(), ["0.28.12"]);
 }
 
@@ -542,7 +550,7 @@ async fn a_release_from_before_the_language_server_checks_on_save(cx: &mut TestA
     desk.open_path("flow.yaml").await;
     let before = "0.27.0, which this repository pins, came before delurio's language server: it checks the folder when \
                   you save, and nothing as you type.";
-    desk.when(said, |said| *said == status(before));
+    desk.when(said, |said| *said == status(&format!("{before} {CHECKSUM_ALONE}")));
     desk.press("end x");
     assert_eq!((desk.marks(), cache.ran("0.27.0")), (vec![], vec![]));
     let problems = desk.tree_of("ListBox \"Problems\"");

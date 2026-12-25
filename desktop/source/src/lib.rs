@@ -5,6 +5,7 @@
 //! what it knows of a folder. The person's [`Settings`] and the days they saved on ([`SaveDays`]) are kept here too.
 //! [`Releases`] fetches a version that is pinned. Nothing here draws, and opening a folder runs none of its code.
 
+mod attestation;
 mod file;
 pub mod git;
 mod journal;
