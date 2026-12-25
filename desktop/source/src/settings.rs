@@ -118,7 +118,8 @@ impl SettingsFile {
     /// a later version of the app wrote it. It is then as it was.
     pub fn save(&self, before: Settings, now: Settings) -> io::Result<Option<PathBuf>> {
         // a link, as those who keep their settings in a repository have, stays one
-        let path = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        let is_link = fs::symlink_metadata(&self.path).is_ok_and(|file| file.is_symlink());
+        let path = if is_link { fs::canonicalize(&self.path)? } else { self.path.clone() };
         save::create_private(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
         let (mut document, aside) = match read(&path) {
             Ok(document) if is_later(&document) => return Err(io::ErrorKind::Unsupported.into()),
@@ -306,6 +307,7 @@ mod tests {
         let (_dir, path) = file("theme = \n")?;
         let (file, settings, _) = SettingsFile::open(path.clone());
         let first = file.save(settings, TURKISH)?.ok_or("it is kept")?;
+        assert_eq!(first, path.with_extension("toml.broken"), "named as the person named the file");
         assert_eq!(fs::read_to_string(&first)?, "theme = \n");
         assert_eq!(SettingsFile::open(path.clone()).1, TURKISH);
 
