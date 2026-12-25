@@ -1,0 +1,57 @@
+# Checks by hand
+
+What the headless tests cannot see: a real keyboard, an input method and a screen reader. About 30 minutes, on a Linux
+laptop, before a release of the desktop editor. Write the result under the release's pull request: the commit, the
+desktop (GNOME, Hyprland), and each line that did not hold.
+
+## Before
+
+```sh
+desktop/install-local
+cp -r examples/notes ~/notes-check      # a folder to edit
+chmod a-w ~/notes-check/restore/flow.yaml
+```
+
+It needs rustup and GPUI's libraries: `desktop/ci/linux-libraries.sh` on Debian and Ubuntu; on Arch `pkgconf fontconfig
+wayland libxcb libxkbcommon libxkbcommon-x11`.
+
+## The launcher
+
+- [ ] "delurio" is in the desktop's launcher with its icon, and starts from there.
+- [ ] The start window's Open folder shows the system's chooser, and `~/notes-check` opens.
+- [ ] The running window has the same icon in the dock or the task switcher.
+
+## By keyboard alone (put the mouse away)
+
+- [ ] F6 and Shift+F6 go through every part of the window, and one can always see where the keyboard is.
+- [ ] F10 opens the menu bar; the arrows reach every item of every menu, and Escape goes back.
+- [ ] With a name spoilt in a file, Ctrl+Shift+M lists the problem, and Enter opens its place.
+- [ ] F12, Shift+F12, F2 and Ctrl+I work on the name at the caret, and Ctrl+Space offers names.
+- [ ] Ctrl+S saves, Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+Tab changes the file, Ctrl+W closes it.
+- [ ] Closing with an edit that is not saved asks, and each answer can be given by keyboard.
+- [ ] `restore/flow.yaml` takes no letter, no paste and no cut, and says why.
+- [ ] Ctrl+comma opens the settings; the language and the theme change there.
+
+## With a screen reader (Orca, on GNOME: on Hyprland it is not told of keys)
+
+- [ ] The start window, each part of a folder's window and each menu item say their name and role.
+- [ ] In a file, the lines, words and letters are read as the caret goes through them, below the last line on screen too.
+- [ ] A finding is said when the caret comes to its line.
+- [ ] The question on closing is read with its first button.
+- [ ] `restore/flow.yaml` is said to be read-only.
+- [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
+
+## Input
+
+- [ ] Turkish layout: `ğ ü ş ı ö ç İ I i` go into a title as they are typed, and Ctrl+Z takes them back.
+- [ ] Ctrl+S and Ctrl+Z are where they are on the Turkish layout, F and Q.
+- [ ] Japanese (fcitx5 or ibus with Mozc): the word being composed shows at the caret, the candidates beside it, Enter
+      takes the word and adds no line, and Escape leaves nothing behind.
+- [ ] After a Japanese word, Ctrl+Z takes back the word and not half of it.
+- [ ] A file with both, saved and opened again, has the same text.
+
+## After
+
+- [ ] `desktop/install-local --uninstall` beside the running app refuses; after Ctrl+Q it removes it.
+- [ ] The launcher no longer has it, and of its files only `~/.config/delurio/desktop.toml` and
+      `~/.local/state/delurio/journal` are left.

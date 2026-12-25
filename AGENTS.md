@@ -22,7 +22,8 @@ format; [README.md](README.md) is what the commands do.
   (RLIMIT_DATA, `oom_score_adj`) and coalesced. The child is the binary's hidden `delurio __check`.
 - `desktop/`: the desktop editor, a Cargo workspace of its own (below): `app` draws the window and its views, `source`
   opens a folder of graphs, reads, saves and watches its files, keeps the journal of unsaved edits and asks git about
-  the folder. Its workflow is `.github/workflows/desktop.yml`.
+  the folder, `licences` writes the page of its crates' licences. `desktop/install-local` builds and installs it for one
+  user, and `desktop/checks-by-hand.md` is what no test sees. Its workflow is `.github/workflows/desktop.yml`.
 - `editors/vscode`: a dev extension that starts the pinned `delurio lsp` in VS Code (its README.md); never published.
 - `editors/zed`: the same for Zed (its README.md): a Cargo workspace of its own, built to WebAssembly, which chooses the
   delurio and the schemas with `editors/vscode`'s `server.js` and `schemas.js`; never published.
