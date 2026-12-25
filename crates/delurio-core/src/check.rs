@@ -39,8 +39,8 @@ use crate::then::then_problems;
 use crate::tutorial_check::{PROSE_PLACEHOLDER, check_tutorial, prose_gaps};
 use crate::ui_check::{EVENT_UNHANDLED, check_events_walk, check_modal_focus_walk, check_ui};
 use crate::ui_rules::{
-    DESTRUCTIVE_NEEDS_CONFIRM, check_destructive, check_dialog_names, check_focus_return, check_label_in_name,
-    check_named_rules, check_never_shown,
+    DESTRUCTIVE_NEEDS_CONFIRM, check_control_names, check_destructive, check_dialog_names, check_focus_return,
+    check_label_in_name, check_named_rules, check_never_shown,
 };
 use crate::walks::{Chain, walk_problems};
 use crate::wireframe::render_screens;
@@ -165,6 +165,7 @@ const RULES: &[Rule] = &[
     rule("returns-focus-not-dialog", "A returnsFocus does not start at a dialog (SPEC.md §4)", E),
     rule("event-unhandled", "A node sends an event that a state showing it enabled does not handle (SPEC.md §4)", E),
     rule("dialog-labelled", "A dialog has no name, or is named by a node that is no text it shows (SPEC.md §4)", E),
+    rule("accessible-name-missing", "An action or a field has neither a text nor a name (SPEC.md §4)", E),
     rule("focus-return", "A modal dialog closes into a state where nothing says what has the focus (SPEC.md §4)", E),
     rule("destructive-needs-confirm", "The step of a destructive action runs with no confirmation pressed on the way (SPEC.md §4)", E),
     rule("node-never-shown", "No situation the flow reaches shows a node that does not say why (neverShown), or one shows a node that says so (SPEC.md §4)", E),
@@ -896,6 +897,7 @@ fn check_flow_parts_walked(
         let text = read_text(&ui).unwrap_or_default();
         let mut problems = check_ui(&g, &mut warn);
         problems.extend(check_dialog_names(&g));
+        problems.extend(check_control_names(&g));
         problems.extend(check_focus_return(&g, &problems));
         problems.extend(check_never_shown(&g, &model, &ex, &folded));
         problems.extend(check_named_rules(&g));
