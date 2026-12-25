@@ -824,7 +824,7 @@ Where a standard covers a part, delurio uses it rather than writing its own. Sur
 | JSON Schema 2020-12 | the fields of entities, bodies and results (§5); a schema of every kind of graph file, so that editors check and complete them (#1) | as it is, plus the keywords of §5 |
 | OpenAPI 3.1 | an action with a route is an operation (§5); a server function is not | a domain is held to the app's documents (3.0 or 3.1) and written out as one (§5) |
 | RFC 9457, problem details | the body of a refusal (§5) | as it is |
-| RFC 8785, JSON Canonicalization Scheme | the digest of a clause (§16; proposed 25 Dec 2026, not approved) | as it is |
+| RFC 8785, JSON Canonicalization Scheme | the digest of a clause (§16; approved 25 Dec 2026, d-1225-120) | as it is |
 | SCXML (W3C, 2015) | what a flow means (§2) | a subset; export: #9 |
 | WAI-ARIA 1.2, Accessible Name and Description Computation 1.2 | roles, names and checked states in `ui.yaml` (§4) | as they are |
 | ARIA Authoring Practices Guide (W3C WAI) | where the focus goes when a dialog opens and closes (§4) | its dialog pattern, as it is |
@@ -981,7 +981,7 @@ their flags and their defaults, and nothing is pinned.
 | `check.strict` | `true` or `false`, as `--strict` | `false` |
 | `check.baseline` | a SARIF file, from the file's folder, as `--baseline` | `<folder>/delurio.baseline.sarif` where it exists |
 | `check.app` | a folder, from the file's folder, as `--app`; `false` as `--no-app` | the file's folder |
-| `check.citations` | the files and folders whose citations of the graphs are held (§16; proposed 25 Dec 2026, not approved) | no code is read for citations |
+| `check.citations` | the files and folders whose citations of the graphs are held (§16; approved 25 Dec 2026, d-1225-120) | no code is read for citations |
 | `page.kit`, `page.locale` | as `page --kit`, `page --locale` | as the flags' |
 
 A flag given to a command wins over the file's key for that run, and folders given to it win over `graphs`. A key the
@@ -1098,7 +1098,7 @@ Graph: unchanged — the handler only moved to its own function
 
 ## 16. Citations: naming a part of a graph from outside it
 
-*Proposed 25 Dec 2026, not approved: no release reads it.* Code, a test, a document or a pull request that does what a
+*Proposed 25 Dec 2026 and approved the same day (d-1225-120, "onayla"); no release reads it yet.* Code, a test, a document or a pull request that does what a
 graph says names the part it rests on: a **citation**. It names the part and never a line, so a line added to a graph
 moves no citation. An anchor (§9) goes the other way, from a graph to the code.
 
