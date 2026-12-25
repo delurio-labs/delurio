@@ -10,6 +10,7 @@ pub mod anchors;
 pub mod changes;
 pub mod check;
 pub mod claims;
+pub mod claims_change;
 pub mod compare;
 pub mod config;
 pub mod coverage;

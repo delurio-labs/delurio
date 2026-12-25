@@ -454,12 +454,19 @@ fn the_graph_files_of_a_flow_touch_it_and_generated_files_and_words_for_people_t
         put(f, "graphs/shop/pay/viz/flow.mmd", "flowchart LR\n");
         put(f, "graphs/README.md", "# The graphs, again\n");
         put(f, "graphs/shop/refund/anchors.lock.yaml", "schema: delurio-graph/0\n");
+        put(f, "graphs/claims.yaml", "schema: delurio-graph/0\nkind: claims\nid: shop\n");
     });
+    assert_eq!(a.all, None);
     assert_eq!(ids(&a), ["shop.browse"]);
     assert_eq!(why(&a, "shop.browse"), ["graph: its own file flow.yaml is changed"]);
     assert_eq!(
         a.unmapped,
-        ["graphs/README.md", "graphs/shop/pay/viz/flow.mmd", "graphs/shop/refund/anchors.lock.yaml"]
+        [
+            "graphs/README.md",
+            "graphs/claims.yaml",
+            "graphs/shop/pay/viz/flow.mmd",
+            "graphs/shop/refund/anchors.lock.yaml"
+        ]
     );
 }
 
