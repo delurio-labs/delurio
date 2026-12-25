@@ -9,6 +9,9 @@ format; [README.md](README.md) is what the commands do.
   with an editor's unsaved buffers over it), and checks a folder whole or in parts (`units`: each graph folder alone,
   and the files of none together).
 - `crates/delurio-page`: a graph's page (the ELK layout in QuickJS, the watcher).
+- `crates/delurio-extract`: `delurio extract`, a domain's part from Drizzle tables and Zod schemas. The one crate that runs
+  a project's code, in a Node child with no environment, network or writes (`src/node.rs`); `src/reader.mjs` reports
+  what the modules declare, and names, types and YAML are Rust's.
 - `crates/delurio`: the `delurio` binary. `crates/delurio-node`: the npm package's addon.
 - `crates/delurio-lang` (new with the desktop editor): the language engine behind `delurio lsp`; it does no I/O of its
   own and reads what it is given through `sources`.

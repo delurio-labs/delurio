@@ -273,7 +273,7 @@ fn unquote(json: &str) -> String {
     }
 }
 
-/// a JSON Schema read as the check compares it; `root` is the document its `$ref`s are read in (none in a graph)
+/// a JSON Schema read as the check compares it; `root` is the document its `$ref`s are read in (the domain itself, for the graph's)
 pub fn shape_of(v: &Value, root: Option<&Value>) -> Shape {
     shape_in(v, root, &mut Vec::new())
 }
@@ -587,7 +587,7 @@ impl Held<'_> {
         let names = named.keys().cloned().collect::<Vec<_>>().join(", ");
         let empty = Object::new();
         let actions = doc.get("actions").and_then(Value::as_object).unwrap_or(&empty);
-        let entities = doc.get("entities").and_then(Value::as_object).unwrap_or(&empty);
+        let graph = Value::Object(doc.clone());
         // the operations each action has: (document, operation index)
         let mut bound: BTreeSet<(usize, usize)> = BTreeSet::new();
         for (name, a) in actions.iter() {
@@ -663,7 +663,7 @@ impl Held<'_> {
             for &(di, oi) in &found {
                 let (dname, d) = &documents[di];
                 let o = &d.operations[oi];
-                self.hold_action(name, a, entities, dname, d, o, out);
+                self.hold_action(name, a, &graph, dname, d, o, out);
             }
         }
         // the other way: every operation of the documents is the route of an action
@@ -688,13 +688,15 @@ impl Held<'_> {
         &self,
         name: &str,
         a: &Value,
-        entities: &Object,
+        graph: &Value,
         dname: &str,
         d: &Document,
         o: &Operation,
         out: &mut Vec<OpenapiProblem>,
     ) {
         let root = Some(&d.root);
+        // a `$ref` of the graph's names a schema of the domain (`#/schemas/<name>`)
+        let own_root = Some(graph);
         let route_at = ["actions", name, "route"];
         let element = |key: &str| format!("actions/{name}/{key}");
         let in_doc = format!("{} of the document {dname}", o.said());
@@ -722,14 +724,14 @@ impl Held<'_> {
             match o.op.get("requestBody").map(|b| deref(&d.root, b)) {
                 Some(rb) => {
                     if let Some(s) = media_schema(rb, &[]) {
-                        compare(&shape_of(body, None), &shape_of(s, root), "body", &mut diffs);
+                        compare(&shape_of(body, own_root), &shape_of(s, root), "body", &mut diffs);
                     }
                 }
                 None => diffs.push("body: the operation takes no request body".to_string()),
             }
         }
         if let Some(query) = a.get("query").filter(|q| q.is_object()) {
-            compare(&shape_of(query, None), &self.query_of(d, o), "query", &mut diffs);
+            compare(&shape_of(query, own_root), &self.query_of(d, o), "query", &mut diffs);
         }
         let result = a.get("result").filter(|r| r.is_object());
         let responses = o.op.get_object("responses");
@@ -740,7 +742,7 @@ impl Held<'_> {
                     let resp = deref(&d.root, resp);
                     let schema = media_schema(resp, &[]).map(|s| shape_of(s, root));
                     if let Some(entity) = r.get_str("returns") {
-                        if let (Some(e), Some(schema)) = (entities.get(entity), &schema) {
+                        if let (Some(e), Some(schema)) = (graph.get("entities").and_then(|e| e.get(entity)), &schema) {
                             self.hold_entity(name, entity, e, schema, &in_doc, &mut diffs, out);
                         }
                     } else {
@@ -748,7 +750,7 @@ impl Held<'_> {
                         for k in ["returns", "redirect", "status"] {
                             own.remove(k);
                         }
-                        let g = shape_of(&Value::Object(own), None);
+                        let g = shape_of(&Value::Object(own), own_root);
                         if g != Shape::default() {
                             match &schema {
                                 Some(s) => compare(&g, s, "result", &mut diffs),

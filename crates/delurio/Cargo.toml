@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 delurio-check = { path = "../delurio-check" }
 delurio-core = { path = "../delurio-core" }
+delurio-extract = { path = "../delurio-extract" }
 delurio-lsp = { path = "../delurio-lsp" }
 delurio-page = { path = "../delurio-page" }
 delurio-replay = { path = "../delurio-replay" }

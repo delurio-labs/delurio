@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unpkg.com/@delurio/cli@0.30.0/schemas/domain-extract.schema.json",
+  "title": "delurio domain extraction (domain.extract.yaml)",
+  "description": "What `delurio extract` reads a domain's generated part from (SPEC.md §5, Generated from the code): the modules that declare the Drizzle tables and the Zod schemas, and the names and types they are given in the graph. It sits beside the domain's files. No other command runs what it names.",
+  "type": "object",
+  "required": ["schema", "kind", "id"],
+  "anyOf": [{ "required": ["drizzle"] }, { "required": ["zod"] }],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "$ref": "#/$defs/formatVersion" },
+    "kind": { "description": "The kind of file: what a domain is extracted from.", "const": "domain-extract" },
+    "id": { "$ref": "#/$defs/graphId", "description": "The id of the domain the generated files are a part of.", "examples": ["shop"] },
+    "drizzle": {
+      "type": "object",
+      "description": "The tables, written to entities.generated.yaml: each exported Postgres table is an entity.",
+      "required": ["modules"],
+      "additionalProperties": false,
+      "properties": {
+        "modules": { "$ref": "#/$defs/modules" },
+        "casing": { "description": "The `casing` the project gives Drizzle, where its columns are declared with no name of their own.", "enum": ["snake_case", "camelCase"] },
+        "strip": { "$ref": "#/$defs/prefixes", "description": "Prefixes left out of a table's name and of a column's as a ref is named: with `oauth_`, `oauth_clients` is Client, and the ref of `oauth_client_id` is client." },
+        "singular": { "type": "boolean", "default": true, "description": "Whether an entity is named in the singular (`users` is User). `true` when left out." },
+        "names": { "$ref": "#/$defs/renames", "description": "The entities the rules name wrongly: a table's name in the database, and the entity's.", "examples": [{ "user_media": "UserMedia" }] },
+        "refs": { "$ref": "#/$defs/renames", "description": "The refs the rules name wrongly: `<table>.<column>`, the columns of a key of several joined with `+`, and the ref's name.", "examples": [{ "orders.placed_by": "buyer" }] },
+        "except": { "$ref": "#/$defs/names", "description": "Tables left out, by their name in the database." },
+        "types": {
+          "type": "object",
+          "description": "The JSON Schema of a column type that delurio does not know (a `customType`, an extension's), or knows otherwise, by its SQL name without its parameters.",
+          "minProperties": 1,
+          "additionalProperties": { "type": "object" },
+          "examples": [{ "citext": { "type": "string" } }]
+        }
+      }
+    },
+    "zod": {
+      "type": "object",
+      "description": "The Zod schemas, written to schemas.generated.yaml: each exported schema, as what it takes in (its input side).",
+      "required": ["modules"],
+      "additionalProperties": false,
+      "properties": {
+        "modules": { "$ref": "#/$defs/modules" },
+        "names": { "$ref": "#/$defs/renames", "description": "The schemas the rule names wrongly: the export's name, and the schema's. The rule leaves out a last `Schema` and writes the first letter large: `signUpSchema` is SignUp." },
+        "except": { "$ref": "#/$defs/names", "description": "Schemas left out, by their export's name." }
+      }
+    }
+  },
+  "$defs": {
+    "formatVersion": { "description": "The format and its version. Every graph file starts with it.", "const": "delurio-graph/0" },
+    "graphId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "modules": {
+      "type": "array",
+      "description": "The modules to import, each a path from the application's repository root, as a source anchor's is. `*` stands for any part of a name and `**` for any folders; a test (`*.test.ts`, `*.spec.ts`) and a declaration (`*.d.ts`) are left out of what they find.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "examples": [["src/db/schema/*.ts"]]
+    },
+    "prefixes": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "names": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "renames": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" } }
+  }
+}

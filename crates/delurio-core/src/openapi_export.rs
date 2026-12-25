@@ -43,6 +43,10 @@ fn schema(v: &Value) -> Value {
     let Value::Object(o) = v else { return v.clone() };
     let mut out = Object::new();
     for (k, x) in o.iter() {
+        // where the value is stored is nobody's who calls the API
+        if k == "column" {
+            continue;
+        }
         if OWN.contains(&k.as_str()) {
             out.insert(format!("x-delurio-{k}"), x.clone());
         } else if ONE.contains(&k.as_str()) {
@@ -63,6 +67,38 @@ fn schema(v: &Value) -> Value {
         out.insert("writeOnly", Value::Bool(true));
     }
     Value::Object(out)
+}
+
+/// a schema of the domain (`schemas.<name>`) that a `$ref` names, and what it is called in `components.schemas`: its own
+/// name, or `<name>Schema` where an entity has that one
+fn taken<'a>(r: &'a str, entities: &Object) -> Option<(String, String, &'a str)> {
+    let named = r.strip_prefix("#/schemas/")?;
+    let (first, rest) = named.find('/').map_or((named, ""), |at| named.split_at(at));
+    let name = first.replace("~1", "/").replace("~0", "~");
+    let called = if entities.contains_key(&name) { format!("{name}Schema") } else { name.clone() };
+    Some((name, called, rest))
+}
+
+/// every `$ref` to a schema of the domain, made one to `components.schemas`; `used` gets the names they take
+fn pointed(v: &mut Value, entities: &Object, used: &mut Vec<String>) {
+    match v {
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                if k == "$ref"
+                    && let Some((name, called, rest)) = x.as_str().and_then(|r| taken(r, entities))
+                {
+                    *x = s(&format!("#/components/schemas/{called}{rest}"));
+                    if !used.contains(&name) {
+                        used.push(name);
+                    }
+                } else {
+                    pointed(x, entities, used);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| pointed(x, entities, used)),
+        _ => {}
+    }
 }
 
 /// an entity as the JSON Schema it is: `{ type: object, properties: <fields>, required: <required> }`
@@ -123,6 +159,7 @@ pub fn export(doc: &Object, id: &str) -> Value {
     let empty = Object::new();
     let entities = doc.get("entities").and_then(Value::as_object).unwrap_or(&empty);
     let actions = doc.get("actions").and_then(Value::as_object).unwrap_or(&empty);
+    let named = doc.get("schemas").and_then(Value::as_object).unwrap_or(&empty);
     let mut info = Object::new();
     info.insert("title", doc.get("title").cloned().unwrap_or_else(|| s(id)));
     if let Some(summary) = doc.get("summary") {
@@ -153,8 +190,13 @@ pub fn export(doc: &Object, id: &str) -> Value {
                 ("schema", obj([("type", s("string"))])),
             ]));
         }
-        if let Some(Value::Object(props)) = a.get("query").and_then(|q| q.get("properties")) {
-            let required = a.get("query").and_then(|q| q.get_array("required")).cloned().unwrap_or_default();
+        // the parameters of a query that takes a schema of the domain are that schema's
+        let query = a.get("query").map(|q| match q.get_str("$ref").and_then(|r| taken(r, &empty)) {
+            Some((name, _, "")) => named.get(&name).unwrap_or(q),
+            _ => q,
+        });
+        if let Some(Value::Object(props)) = query.and_then(|q| q.get("properties")) {
+            let required = query.and_then(|q| q.get_array("required")).cloned().unwrap_or_default();
             for (p, x) in props.iter() {
                 let req = required.iter().any(|r| r.as_str() == Some(p));
                 params.push(obj([
@@ -255,15 +297,37 @@ pub fn export(doc: &Object, id: &str) -> Value {
     }
 
     let mut components = Object::new();
+    let mut schemas = Object::new();
     if !entities.is_empty() {
-        let mut schemas = Object::new();
         for (name, e) in entities.iter() {
             if e.get("planned").is_some() {
                 continue;
             }
             schemas.insert(name.clone(), entity_schema(e));
         }
-        components.insert("schemas", Value::Object(schemas));
+    }
+    // the domain's own schemas that something above takes, and those they take
+    let (mut all, mut used) = (Value::Object(schemas), Vec::new());
+    let mut operations = Value::Object(paths);
+    pointed(&mut all, entities, &mut used);
+    pointed(&mut operations, entities, &mut used);
+    let mut at = 0;
+    while let Some(name) = used.get(at).cloned() {
+        at += 1;
+        let Some(own) = named.get(&name) else { continue };
+        let mut own = schema(own);
+        if let Value::Object(o) = &mut own {
+            // where the code declares it (§9)
+            o.remove("source");
+        }
+        pointed(&mut own, entities, &mut used);
+        let called = if entities.contains_key(&name) { format!("{name}Schema") } else { name };
+        if let Value::Object(schemas) = &mut all {
+            schemas.insert(called, own);
+        }
+    }
+    if all.as_object().is_some_and(|o| !o.is_empty()) || !entities.is_empty() {
+        components.insert("schemas", all);
     }
     if !schemes.is_empty() {
         let mut each = Object::new();
@@ -278,7 +342,7 @@ pub fn export(doc: &Object, id: &str) -> Value {
     let mut root = Object::new();
     root.insert("openapi", s("3.1.0"));
     root.insert("info", Value::Object(info));
-    root.insert("paths", Value::Object(paths));
+    root.insert("paths", operations);
     if !components.is_empty() {
         root.insert("components", Value::Object(components));
     }
@@ -390,6 +454,38 @@ pub fn openapi_main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_schemas_something_takes_are_components() {
+        let doc = read_yaml(
+            r##"
+entities:
+  Note: { fields: { id: { type: string, column: { name: id, type: text } }, tag: { $ref: "#/schemas/Tag" } } }
+schemas:
+  Note: { type: object, properties: { by: { $ref: "#/schemas/By/$defs/Id" } }, source: api/note.ts }
+  By: { $defs: { Id: { type: string } } }
+  Tag: { type: string }
+  Page: { type: object, required: [at], properties: { at: { type: integer } } }
+  Unused: { type: string }
+actions:
+  make: { route: POST /notes, body: { $ref: "#/schemas/Note" }, result: { returns: Note } }
+  list: { route: GET /notes, query: { $ref: "#/schemas/Page" } }
+"##,
+        )
+        .unwrap();
+        let out = export(doc.as_object().unwrap(), "x");
+        let schemas = out.get("components").and_then(|c| c.get("schemas")).unwrap();
+        assert_eq!(
+            js::stringify(schemas),
+            r##"{"Note":{"type":"object","properties":{"id":{"type":"string"},"tag":{"$ref":"#/components/schemas/Tag"}}},"Tag":{"type":"string"},"NoteSchema":{"type":"object","properties":{"by":{"$ref":"#/components/schemas/By/$defs/Id"}}},"By":{"$defs":{"Id":{"type":"string"}}}}"##
+        );
+        let said = js::stringify(out.get("paths").unwrap());
+        assert!(said.contains(r##""schema":{"$ref":"#/components/schemas/NoteSchema"}"##), "{said}");
+        assert!(
+            said.contains(r#""parameters":[{"name":"at","in":"query","required":true,"schema":{"type":"integer"}}]"#),
+            "{said}"
+        );
+    }
 
     #[test]
     fn a_needs_in_words_is_made_a_scheme_name() {

@@ -438,6 +438,7 @@ fn summary_line(area: &str, items: &[&Change]) -> String {
     if area == "domain" {
         let one = |section: &str| match section {
             "entities" => Some("entity"),
+            "schemas" => Some("schema"),
             "actions" => Some("action"),
             "policies" => Some("policy"),
             "invariants" => Some("invariant"),

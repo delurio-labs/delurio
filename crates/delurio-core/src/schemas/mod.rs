@@ -36,6 +36,7 @@ pub enum SchemaKind {
     Needs,
     Gaps,
     Binding,
+    DomainExtract,
 }
 
 impl SchemaKind {
@@ -49,6 +50,7 @@ impl SchemaKind {
             SchemaKind::Needs => "needs",
             SchemaKind::Gaps => "gaps",
             SchemaKind::Binding => "binding",
+            SchemaKind::DomainExtract => "domain-extract",
         }
     }
     fn index(self) -> usize {
@@ -75,7 +77,7 @@ pub struct SchemaFinding {
 
 /// The format a graph file names in `schema:`; a file that names another is left to the format check.
 pub const FORMAT: &str = "delurio-graph/0";
-pub const KINDS: [SchemaKind; 8] = [
+pub const KINDS: [SchemaKind; 9] = [
     SchemaKind::Flow,
     SchemaKind::Ui,
     SchemaKind::Domain,
@@ -84,10 +86,11 @@ pub const KINDS: [SchemaKind; 8] = [
     SchemaKind::Needs,
     SchemaKind::Gaps,
     SchemaKind::Binding,
+    SchemaKind::DomainExtract,
 ];
 
 // schemas/<kind>.schema.json, in the order of KINDS
-const TEXTS: [&str; 8] = [
+const TEXTS: [&str; 9] = [
     include_str!("../../../../schemas/flow.schema.json"),
     include_str!("../../../../schemas/ui.schema.json"),
     include_str!("../../../../schemas/domain.schema.json"),
@@ -96,6 +99,7 @@ const TEXTS: [&str; 8] = [
     include_str!("../../../../schemas/needs.schema.json"),
     include_str!("../../../../schemas/gaps.schema.json"),
     include_str!("../../../../schemas/binding.schema.json"),
+    include_str!("../../../../schemas/domain-extract.schema.json"),
 ];
 
 static ROOTS: LazyLock<Vec<Value>> = LazyLock::new(|| {
@@ -114,6 +118,9 @@ static VALIDATORS: LazyLock<Vec<Validator>> = LazyLock::new(|| {
         .map(|(r, k)| Validator::new(r).unwrap_or_else(|e| panic!("{}.schema.json: {e}", k.as_str())))
         .collect()
 });
+
+/// what a domain's generated part is read from (SPEC.md §5, Generated from the code), beside the domain's files
+pub const EXTRACT_FILE: &str = "domain.extract.yaml";
 
 /// whether a file's name says it is a binding (SPEC.md §7): a flow's own `binding.yaml`, a variant of it beside it,
 /// `binding.<variant>.yaml` (`binding.noSessions.yaml`), or a shared one, `<name>.binding.yaml`
@@ -135,6 +142,7 @@ pub fn schema_kind_of(file: &str) -> Option<SchemaKind> {
         "needs.yaml" => return Some(SchemaKind::Needs),
         "nav.yaml" | "nav.extracted.yaml" => return Some(SchemaKind::Nav),
         "needs.gaps.yaml" => return Some(SchemaKind::Gaps),
+        EXTRACT_FILE => return Some(SchemaKind::DomainExtract),
         _ if is_binding_name(&name) => return Some(SchemaKind::Binding),
         _ => {}
     }
@@ -776,7 +784,7 @@ pub fn validate_config(text: &str) -> Vec<(At, String, String)> {
 
 /// The schemas a release writes into a project's `.delurio/schemas/` for its editor (SPEC.md §14): every file of
 /// schemas/, by its name
-pub const EDITOR_SCHEMAS: [(&str, &str); 10] = [
+pub const EDITOR_SCHEMAS: [(&str, &str); 11] = [
     ("graph.schema.json", include_str!("../../../../schemas/graph.schema.json")),
     ("flow.schema.json", TEXTS[0]),
     ("ui.schema.json", TEXTS[1]),
@@ -786,6 +794,7 @@ pub const EDITOR_SCHEMAS: [(&str, &str); 10] = [
     ("needs.schema.json", TEXTS[5]),
     ("gaps.schema.json", TEXTS[6]),
     ("binding.schema.json", TEXTS[7]),
+    ("domain-extract.schema.json", TEXTS[8]),
     ("config.schema.json", include_str!("../../../../schemas/config.schema.json")),
 ];
 

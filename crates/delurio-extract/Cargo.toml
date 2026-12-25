@@ -1,0 +1,13 @@
+[package]
+name = "delurio-extract"
+description = "`delurio extract`: the part of a delurio-graph/0 domain a project's code declares, read from its Drizzle tables and Zod schemas in a Node process of its own, and the check that the committed files are what the code gives"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+delurio-core = { path = "../delurio-core" }
+regex = "1.13.1"
+similar = "3.3.0"

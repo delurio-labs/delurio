@@ -55,6 +55,8 @@
     "@delurio/cli-win32-x64-msvc": "0.29.0"
   },
   "devDependencies": {
-    "@napi-rs/cli": "3.10.12"
+    "@napi-rs/cli": "3.10.12",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
   }
 }

@@ -164,6 +164,8 @@ impl FileKind {
             Some(SchemaKind::Needs) => Some(FileKind::Needs),
             Some(SchemaKind::Binding) => Some(FileKind::Binding),
             Some(SchemaKind::Gaps) => Some(FileKind::Gaps),
+            // names of the code, none of a graph's
+            Some(SchemaKind::DomainExtract) => None,
             None => (nodepath::basename(path) == "tutorial.yaml").then_some(FileKind::Tutorial),
         }
     }
@@ -491,6 +493,7 @@ pub(crate) fn value_says(kind: FileKind, path: &[Step]) -> Option<Says> {
             } else if (last.is("references")
                 && (under(path, &[P::K("entities")]).is_some() || under(path, &[P::K("actions")]).is_some()))
                 || at(path, &[P::K("actions"), P::Any, P::K("result"), P::K("returns")])
+                || at(path, &[P::K("entities"), P::Any, P::K("refs"), P::Any, P::K("target")])
             {
                 alone(Kind::Entity, Space::Domain)
             } else if at(path, &[P::K("policies"), P::Item, P::K("do"), P::Item]) {
