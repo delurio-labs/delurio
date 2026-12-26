@@ -69,7 +69,8 @@ program, change a file outside it, or leave the computer. Where that does not ho
   where it says.
 - **What a folder holds should not hang the app or end it.** Only a file is read, never a pipe or a device, and none
   over 16 MiB. A folder that a link leads to is not searched for graphs, since links can lead round in circles; a file
-  that a link leads to is read. YAML and JSON nested deeper than 1,000 levels are refused.
+  that a link leads to is read. YAML and JSON nested deeper than 1,000 levels are refused,
+  and an expression nested deeper than 100.
 - It writes a file of the folder when you save it. One that a link leads to outside the folder opens read-only.
 - **A read-only file is protected in the document itself,** not only in how it is drawn. A screen reader, or any program
   that uses the accessibility tree, can ask to set a text. For a file that is generated, outside the folder or not yours

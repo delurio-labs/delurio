@@ -2906,6 +2906,44 @@ mod tests {
     }
 
     #[test]
+    fn named_guards_each_as_deep_as_may_be_are_read_and_run() {
+        // each guard names the next at the bottom of its tree, as many as evaluation follows
+        let chain = |of: &dyn Fn(&str) -> String| {
+            let guards: Vec<String> = (0..9)
+                .map(|i| format!(r#""g{i}":"{}""#, of(&if i < 8 { format!("g{}", i + 1) } else { "x".to_string() })))
+                .collect();
+            format!(
+                r#"{{"id":"d","initial":"a","context":{{"x":{{"values":[true,false],"initial":true}}}},"effects":{{}},
+                "guards":{{{}}},"states":{{"a":{{"on":{{"GO":{{"target":"b","guard":"g0"}}}}}},"b":{{"type":"final"}}}}}}"#,
+                guards.join(",")
+            )
+        };
+        let ors = chain(&|inner| format!("{inner}{}", " or x".repeat(99)));
+        let comparisons = chain(&|inner| format!("{}{inner}{}", "(".repeat(99), " == true)".repeat(99)));
+        // a build without optimization, as the tests are, takes several times what a release takes
+        let on_some_stack = std::thread::Builder::new().stack_size(24 * 1024 * 1024).spawn(move || {
+            for json in [ors, comparisons] {
+                let m = model(&json);
+                assert!(m.pure("g0"));
+                assert_eq!(m.in_state("g0", "a").unwrap(), None);
+                assert_eq!(explore(&m, None, None).unwrap().configs().count(), 2);
+            }
+        });
+        on_some_stack.unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn a_guard_nested_too_deep_fails_where_it_is() {
+        let deep = "(".repeat(100_000);
+        let (message, place) = failure(&format!(
+            r#"{{"id":"d","initial":"a","context":{{}},"guards":{{"g":"{deep}"}},"effects":{{}},
+            "states":{{"a":{{"on":{{"GO":{{"target":"b","guard":"g"}}}}}},"b":{{"type":"final"}}}}}}"#
+        ));
+        assert_eq!(message, format!("nested deeper than 100 levels in: {}...", "(".repeat(60)));
+        assert_eq!(place, ["guards", "g"]);
+    }
+
+    #[test]
     fn cyrb53_as_the_ts_hash_gives_it() {
         // the function hash of dist/model.js, run by node on each text
         assert_eq!(hash(""), "0bdcb81aee8d83");
