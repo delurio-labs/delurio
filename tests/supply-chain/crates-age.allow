@@ -1,0 +1,6 @@
+# Crates taken before they are a week old, only for a security fix: `<name> <version> <why>`. Read by crates-age.mjs. A line
+# is taken out once its version is a week old.
+zbus 5.19.1 RUSTSEC-2026-0724: one message with an unknown header field cuts the app off from D-Bus (old from 4 Jan 2027)
+zbus_macros 5.19.1 released with zbus 5.19.1, which asks for it (old from 4 Jan 2027)
+zbus 6.9.0 RUSTSEC-2026-0724, the same fix for zbus 6 (old from 2 Jan 2027)
+zbus_macros 6.9.0 released with zbus 6.9.0, which asks for it (old from 2 Jan 2027)
