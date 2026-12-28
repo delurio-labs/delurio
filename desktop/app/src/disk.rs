@@ -32,6 +32,7 @@ pub(crate) fn watch(view: &Entity<MainView>, cx: &mut App) {
             while let Some((paths, changes)) = changes.next().await {
                 let looked = view.update(cx, |view, cx| {
                     view.look_at_disk(cx);
+                    view.look_at_files(cx);
                     view.tell_of_disk(&changes, cx);
                     view.read_pins_after(&paths, cx);
                     view.look_at_branch_after(&paths, cx);

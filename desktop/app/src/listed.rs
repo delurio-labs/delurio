@@ -97,10 +97,20 @@ impl Listed {
 }
 
 fn node_of(at: usize, row: &Row) -> Node {
-    let mut node = Node::new(Role::ListBoxOption);
+    let mut node = Node::new(if row.branch.is_some() { Role::TreeItem } else { Role::ListBoxOption });
     node.set_label(row.words.to_string());
     node.set_language(row.tongue.to_string());
-    node.set_position_in_set(at);
+    if let Some(branch) = &row.branch {
+        node.set_level(row.depth + 1);
+        node.set_position_in_set(branch.position);
+        node.set_size_of_set(branch.size);
+        if let Some(is_open) = branch.is_open {
+            node.set_expanded(is_open);
+            node.add_action(if is_open { Action::Collapse } else { Action::Expand });
+        }
+    } else {
+        node.set_position_in_set(at);
+    }
     node.set_selected(false);
     for action in [Action::Click, Action::Focus, Action::ScrollIntoView] {
         node.add_action(action);

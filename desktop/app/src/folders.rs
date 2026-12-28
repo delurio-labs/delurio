@@ -97,6 +97,7 @@ pub fn open(folder: Place, cx: &mut App) -> Task<anyhow::Result<Opened>> {
         window.update(cx, |_, window, cx| {
             view.update(cx, |view, cx| {
                 view.look_at_branch(cx);
+                view.look_at_files(cx);
                 view.restore(kept, window, cx);
                 if let Some(wrong) = settings::said_once(cx) {
                     view.say_too(&wrong, cx);

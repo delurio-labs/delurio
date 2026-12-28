@@ -36,13 +36,14 @@ use crate::{
     },
     disk,
     docks::Docks,
+    files::Files,
     folders,
     history::{Edit, History, Step},
     journal,
     judges::{self, Judges},
     language::{Change, Language, News},
     menu_bar::MenuBar,
-    panels::{self, Chosen, Did, FilePanel, Side, SidePanel},
+    panels::{self, Chosen, Did, FilePanel, Folded, Side, SidePanel},
     pinned::{self, Standing},
     places, rename, rows, saving, theme, tongue,
     words::words,
@@ -94,6 +95,8 @@ pub struct MainView {
     menu_bar: Entity<MenuBar>,
     docks: Entity<DockArea>,
     sides: [Entity<SidePanel>; Side::ALL.len()],
+    /// The files the folder has on disk.
+    folder_files: Files,
     /// The open files, in their tabs' order.
     files: Vec<Entity<FilePanel>>,
     /// The file in front, by its place in `files`; past the end when none is open.
@@ -162,6 +165,11 @@ impl MainView {
             })
             .detach();
         }
+        cx.subscribe(&sides[0], |view, _, Folded(folder), cx| {
+            view.folder_files.turn(folder);
+            view.list_files(cx);
+        })
+        .detach();
 
         let mut view = Self {
             folder: folder.clone(),
@@ -171,6 +179,7 @@ impl MainView {
             menu_bar: cx.new(|cx| MenuBar::new(commands::folder_menus, cx)),
             docks,
             sides,
+            folder_files: Files::default(),
             files: Vec::new(),
             front: 0,
             no_file,
@@ -192,6 +201,7 @@ impl MainView {
             _activated: cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.look_at_disk(cx);
+                    view.look_at_files(cx);
                     view.look_at_branch(cx);
                     view.read_pins(cx);
                 }
@@ -296,6 +306,7 @@ impl MainView {
                 view.read_pins_of(file, cx);
             }
             Did::Saved => {
+                view.look_at_files(cx);
                 view.show_text_to_language(file, cx);
                 if let Some(language) = view.judges.of(file.read(cx).path()) {
                     language.read(cx).saved(file.read(cx).path());
@@ -344,15 +355,26 @@ impl MainView {
         let Some(path) = self.file_at(uri, cx) else {
             return self.say(words!("Editor.outsidePlace"), cx);
         };
-        self.go_to_range(&path, range, window, cx);
+        self.go_to_range(&path, Some(range), window, cx);
     }
 
-    /// Goes to a place in a file of the folder.
-    fn go_to_range(&mut self, path: &SharedString, range: Range, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// Goes to a file of the folder, and to a place in it when one is given.
+    fn go_to_range(
+        &mut self,
+        path: &SharedString,
+        range: Option<Range>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let go_to = move |file: &Entity<FilePanel>, cx: &mut Context<'_, Self>| {
+            if let Some(range) = range {
+                file.update(cx, |file, cx| file.go_to(range, cx));
+            }
+        };
         let path = path.clone();
         if let Some(open) = self.file(&path, cx).cloned() {
             self.show_file(&open, window, cx);
-            return open.update(cx, |file, cx| file.go_to(range, cx));
+            return go_to(&open, cx);
         }
         let opened = self.open_path(path.clone(), window, cx);
         cx.spawn_in(window, async move |view, cx| {
@@ -361,7 +383,7 @@ impl MainView {
             let _ = view.update(cx, |view, cx| match opened {
                 Ok(()) => {
                     if let Some(file) = view.file(&path, cx).cloned() {
-                        file.update(cx, |file, cx| file.go_to(range, cx));
+                        go_to(&file, cx);
                     }
                 }
                 Err(error) => view.say(words!("Files.cannotOpen", file = path, error = error), cx),
@@ -488,6 +510,7 @@ impl MainView {
     fn mark_edited(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         window.set_window_edited(self.files.iter().any(|file| file.read(cx).is_edited(cx)));
         self.docks.update(cx, |_, cx| cx.notify());
+        self.mark_unsaved(cx);
         self.read_outline(cx);
         cx.notify();
     }
@@ -522,6 +545,10 @@ impl MainView {
         {
             watch.add(folder);
         }
+    }
+
+    pub(crate) fn folder_files(&mut self) -> &mut Files {
+        &mut self.folder_files
     }
 
     pub(crate) fn branch(&mut self) -> &mut Branch {
@@ -628,13 +655,12 @@ impl MainView {
     /// Says all that it says in the language the app speaks now.
     pub(crate) fn speak_anew(&mut self, cx: &mut Context<'_, Self>) {
         self.said = None;
-        for side in [Side::Files, Side::References] {
-            self.side(side).update(cx, |panel, cx| {
-                if panel.rows().is_empty() {
-                    panel.list(Vec::new(), side.empty(), cx);
-                }
-            });
-        }
+        self.side(Side::References).update(cx, |panel, cx| {
+            if panel.rows().is_empty() {
+                panel.list(Vec::new(), Side::References.empty(), cx);
+            }
+        });
+        self.list_files(cx);
         self.judged_anew(cx);
         cx.notify();
     }
@@ -1030,7 +1056,7 @@ impl MainView {
         self.side(side).read(cx).is_shown()
     }
 
-    fn side(&self, side: Side) -> &Entity<SidePanel> {
+    pub(crate) fn side(&self, side: Side) -> &Entity<SidePanel> {
         &self.sides[side as usize]
     }
 

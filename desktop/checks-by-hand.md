@@ -23,6 +23,8 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 
 ## By keyboard alone (put the mouse away)
 
+- [ ] The window opens on the folder's files. The arrows go through them, Left and Right close and open a folder, and
+      Enter opens `edit/flow.yaml`.
 - [ ] F6 and Shift+F6 go through every part of the window, and one can always see where the keyboard is.
 - [ ] F10 opens the menu bar; the arrows reach every item of every menu, and Escape goes back.
 - [ ] With a name spoilt in a file, Ctrl+Shift+M lists the problem, and Enter opens its place.
@@ -43,7 +45,7 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
       back it is downloaded with nothing pressed.
 - [ ] In a folder that pins 0.10.0 and has `@delurio/cli@0.10.0` installed, "Run the folder's own copy…" asks first: the
       question is read whole, with "Don't run it" as its first button. Settings lists the folder once it is trusted.
-- [ ] `restore/flow.yaml` is said to be read-only.
+- [ ] `restore/flow.yaml` is said to be read-only, in the files and once it is open.
 - [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
 
 ## Input
