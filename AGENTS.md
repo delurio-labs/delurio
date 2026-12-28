@@ -30,7 +30,8 @@ format; [README.md](README.md) is what the commands do.
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
 - `alias/`: the npm package `delurio`, @delurio/cli at the same version under its own name (`pnpm dlx delurio init`).
-  A release moves its version and its dependency with the others', and stages it after the main package.
+  A release moves its version and its dependency with the others', and stages it after the main package, in a job of its
+  own (`npm-alias` of `release.yml`) that can be run again alone.
 
 ## The bar a change passes
 
@@ -54,6 +55,12 @@ A pull request says what it was verified on: the commands, and the systems.
 One change a commit, its subject `<area>: <what it does now>`, in words a reader of the history understands without the
 diff (`delurio.yaml: the pinned release gets copies of the process's stdin, stdout and stderr`). A pull request is
 merged by rebase. A release is its own pull request (the version and CHANGELOG.md), then a signed tag `v<version>`.
+
+A package's first release from CI has one step before the tag: npm drops a trusted publisher that has not published
+within 2 days of being made ([npm's docs](https://docs.npmjs.com/trusted-publishers)), and an expired one cannot be
+renewed. So a maintainer deletes the package's trusted publisher on npmjs.com and makes it again (this repository,
+`release.yml`, the environment `npm`) at most 2 days before the tag, and approves the staged package within them. A
+package that has published once keeps its own.
 
 ## The desktop editor
 

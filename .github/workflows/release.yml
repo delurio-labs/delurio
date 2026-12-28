@@ -10,7 +10,7 @@ on:
   push:
     tags: ['v*']
   # every build of the matrix also runs on a pull request that can change it, so a tag never meets a build that was
-  # not run; nothing is published from a pull request (the github-release, npm and image jobs run on a tag only)
+  # not run; nothing is published from a pull request (the github-release, npm, npm-alias and image jobs run on a tag only)
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -201,7 +201,26 @@ jobs:
         run: |
           for d in npm/*/; do (cd "$d" && npm stage publish --access public); done
           npm stage publish --access public
-      # `delurio`, the npm name: @delurio/cli at this version under its own name (alias/), approved after it
+
+  # `delurio`, the npm name: @delurio/cli at this version under its own name (alias/), staged and approved after it. A job
+  # of its own, so when npm refuses it (v0.29.0: E401) "Re-run failed jobs" stages it alone: a second run of the npm job
+  # would stage again the packages that are staged already
+  npm-alias:
+    needs: npm
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+          registry-url: https://registry.npmjs.org
+      - name: npm with staged publishing (11.15.0 or later)
+        run: npm install -g npm@12.2.2
       - name: Stage the alias delurio
         run: |
           cp LICENSE NOTICE alias/
