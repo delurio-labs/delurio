@@ -2,9 +2,9 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## Unreleased
+## 0.30.0 (2026-12-28)
 
-Code names the part of a graph it rests on, by its name, and `delurio cite` gives that part as the graph has it now (SPEC.md §16, new).
+Code names the part of a graph it rests on, by its name, and `delurio cite` gives that part as the graph has it now (SPEC.md §16, new). `check` holds those names, which are new warnings in a graph's own words, so it bumps the minor.
 
 - `delurio cite <citation>... [--graphs <folder>]... [--session <id>] [--json]` gives what `` F(<flow>) `<name>` ``, `D:<name>` or `N:<name>` names: its place, its text, its digest, the commit that has the same, and the steps it leads to; a whole flow or a section as an index of its parts. A name that is not there is answered with the nearest ones (exit 2). `--json` writes `delurio-cite/0`.
 - Asked in a session (`--session`, `DELURIO_SESSION`, or Claude Code's or Codex's own variable), `cite` keeps in the person's state folder that the session was given the clause: no text, readable by their account alone, sent nowhere, erased after 90 days (README.md, Cite the graphs from the code).
@@ -19,6 +19,13 @@ A pipe, a link that leads back up or a pin nested deep, in a folder that may be 
 - An expression nested deeper than 100 levels is refused as one that does not parse (SPEC.md §3): one with thousands of parentheses ended the process. A chain of `and` or `or` is a level for each.
 - What to do on an upgrade: nothing, unless graphs are reached only through a linked folder inside `graphs`; name that folder in `graphs` of `delurio.yaml` too, or they are no longer checked. A chain of close to 100 `or` over one name is written as a list, `state in [...]`.
 
+A release says where it was built ([#90](https://github.com/delurio-labs/delurio/issues/90)), and the npm name `delurio` is published with it.
+
+- Each binary on the GitHub release is attested, in one Sigstore bundle beside them, `attestation.sigstore.json`: this repository's `release.yml` built it, at the tag of its version. README.md, Install, has the command that checks one, `gh attestation verify`. The desktop editor runs a release after 0.29.0 only once its attestation holds.
+- What to do on an upgrade: nothing, unless a mirror of the releases serves the desktop editor (`releases_mirror`); it then holds `attestation.sigstore.json` beside `SHA256SUMS`. The CLI checks a release it fetches by its checksum, as before.
+- The npm package `delurio`, @delurio/cli at the same version under its own name, was announced with 0.29.0 and not published then: npm refused it. 0.30.0 is its first release; the 0.0.1 on npm until then only names @delurio/cli and exits 1. It is staged in a job of its own, which can be run again alone.
+- tokio 1.55.0 and libc 0.2.192.
+
 ## 0.29.0 (2026-12-25)
 
 A replay reaches the app where it runs: `delurio replay` has delurio's engine walk the app of a laptop or a CI job through one connection the machine opens, and `delurio login` signs a person in for it. No other command needs an account. And a domain's tables and request schemas are written from the code: `delurio extract` reads an app's Drizzle tables and Zod 4 schemas, and `--check` fails a CI where the code has moved on ([#6](https://github.com/delurio-labs/delurio/issues/6)). The domain's schema takes new keys, and `check` holds the names they give; a graph that uses none of them is judged as before. The screens' rules are new errors, so it bumps the minor: What to do on an upgrade, below, says what they ask.
@@ -28,7 +35,7 @@ A replay reaches the app where it runs: `delurio replay` has delurio's engine wa
 - `delurio login` opens the browser, or on a server with none prints an address to open elsewhere and takes the code that page shows. `delurio whoami` says who is signed in. The sign-in is kept in the system's keychain, or where there is none, or with `DELURIO_KEYCHAIN=off`, in a file only its owner can read.
 - `delurio logout` removes the sign-in from the machine. The sign-in service does not yet take a grant back from a command line, so logout then says so, names the page that ends the sign-in there, and exits 1.
 - In GitHub Actions and in GitLab CI on gitlab.com a job proves itself with the CI's own short-lived token and holds no secret of delurio's. The project must be connected to the job's repository; a pull request from a fork is not replayed yet.
-- The npm package `delurio` is `@delurio/cli` at the same version under its own name: `pnpm dlx delurio init` and `npx delurio check` work.
+- The npm package `delurio` is `@delurio/cli` at the same version under its own name: `pnpm dlx delurio init` and `npx delurio check` work. (npm refused it at this release: it is published from 0.30.0 on.)
 - `delurio lsp` answers a key in a large file sooner: a key typed in one part of a file reads that part alone, and a check is prepared on a thread of its own, so no key waits for it.
 - `editors/vscode`, in the repository and not published: VS Code's YAML extension takes the graphs' schemas from the release that serves the folder, with no `delurio init`, and the editor's terminals get a `delurio` where the PATH has none.
 - The Rust crate `delurio-replay` (`login` and `replay`) is new. The binaries and the npm addons grow with it: the linux-x64-gnu addon from 13.6 MB to about 31 MB.
