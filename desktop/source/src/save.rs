@@ -129,7 +129,7 @@ impl Place {
         }
     }
 
-    fn read_only(&self, file: &str, real: &Path) -> Option<ReadOnly> {
+    pub(crate) fn read_only(&self, file: &str, real: &Path) -> Option<ReadOnly> {
         if !real.starts_with(&self.real) {
             Some(ReadOnly::Outside)
         } else if is_generated(file) || real.strip_prefix(&self.real).ok()?.to_str().is_some_and(is_generated) {
