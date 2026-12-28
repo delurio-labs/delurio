@@ -2,6 +2,16 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+`check`, the language server's checks and `delurio diff` are faster on large flows, and find the same.
+
+- `check` goes on from the first alone of the situations that differ only in values nothing reads any more (SPEC.md §2, A value nothing reads any more): the checks of delurio's own five slowest flows, four at once, went from 151 s to 21, from 97 to 25, from 61 to 27, from 20 to 4.4 and from 156 to 128.
+- `delurio diff` walks as `check` does: the diffs of four of those flows, three of which had not ended after 110 s and at up to 4.2 GB, take 3 to 4 s and under 90 MB; that of the slowest takes 62 s and 720 MB. Its counts of situations, starts and moves are of the configurations it walks, and it says "Situations the check tells apart" for "Situations the model can reach".
+- A named guard that reads more than 10,000 names and values, the guards it names followed each time, is refused (SPEC.md §3): guards that each name the next a dozen times, in a file of under a kilobyte, kept a check running without end.
+- `delurio lsp` takes three settings in `initializationOptions`, for an agent that saves at every edit: `check.onSave: "unit"` checks the saved file's flow alone, `findings.least` (`note`, `warning`, `error`) is the least level published, and `findings.stale: "hide"` takes a finding older than the text back rather than sending it again with its age. Without them it serves as before.
+- What to do on an upgrade: nothing. A guard that is refused is written so that it names each guard once.
+
 ## 0.30.0 (2026-12-28)
 
 Code names the part of a graph it rests on, by its name, and `delurio cite` gives that part as the graph has it now (SPEC.md §16, new). `check` holds those names, which are new warnings in a graph's own words, so it bumps the minor.

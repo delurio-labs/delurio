@@ -1525,6 +1525,11 @@ impl Exploration {
         self.layout.names.get(self.state_at(i) as usize)
     }
 
+    /// the names of the states the walk may reach, by their places (`state_at`)
+    pub(crate) fn state_places(&self) -> impl Iterator<Item = &str> {
+        self.layout.names.iter().map(|n| &**n)
+    }
+
     /// the i-th pair's state
     pub fn state(&self, i: usize) -> &str {
         self.state_rc(i).map_or("", |s| s)

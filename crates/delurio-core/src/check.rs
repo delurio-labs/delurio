@@ -26,6 +26,7 @@ use crate::invokes::check_invokes;
 use crate::js::{self, Object, Value};
 use crate::kit::{Kit, resolve_kit};
 use crate::lazy::Lazy;
+use crate::live::unread;
 use crate::model::Model;
 use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
@@ -825,7 +826,9 @@ fn check_flow_parts_walked(
     // a situation that differs from one walked only in the variables only the screens read is not walked again
     let only = screen_only(&g, &model, tutorial_text.as_deref());
     let folded = if fold { only.clone() } else { Vec::new() };
-    let ex = if lazy { Lazy::walk(&model, &folded)? } else { Lazy::every(&model, &folded)? };
+    // nor one that differs only in what nothing reads from its state on
+    let unread = if fold { unread(&g, &model, tutorial_text.as_deref()).unwrap_or_default() } else { Vec::new() };
+    let ex = if lazy { Lazy::walk_live(&model, &folded, &unread)? } else { Lazy::every(&model, &folded)? };
     let mut out = Vec::new();
     let kit_found = kit.as_ref().map(|k| (k.file.clone(), kit_findings(k)));
     let flow_text = read_text(&file).unwrap_or_default();

@@ -30,6 +30,7 @@ pub mod invokes;
 pub mod js;
 pub mod kit;
 pub mod lazy;
+pub mod live;
 pub mod message;
 pub mod modal;
 pub mod model;
