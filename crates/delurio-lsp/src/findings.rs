@@ -13,7 +13,9 @@
 //! age in its words (`stale-findings-say-their-age`); every finding says its tier in its `source`, and with no pin,
 //! the version that gave it (`unpinned-findings-say-so`). An editor with words of its own for the age, as the desktop
 //! has, asks for it apart (`AGES_CAPABILITY`): each finding's `data` then holds when its check read the text
-//! (`checkedAt`, in ms of the Unix epoch), and the message says no age.
+//! (`checkedAt`, in ms of the Unix epoch), and the message says no age. A client with no place for either may ask that
+//! such a finding is left out until its check has read the text (`STALE_SETTING`), and that none under a level is
+//! published (`LEAST_SETTING`); a check that gave no findings says so all the same.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -82,10 +84,19 @@ pub(crate) struct Findings {
     cwd: String,
     /// whether the editor says the ages itself
     ages_apart: bool,
+    /// the least level published
+    least: Level,
+    /// whether a T1 or T2 finding older than the text is left out
+    hide_stale: bool,
 }
 
 impl Findings {
-    pub fn new(cwd: String, ages_apart: bool) -> Findings {
+    /// none yet, published as these are: under a new pin the client's own choices hold
+    pub fn emptied(&self) -> Findings {
+        Findings::new(self.cwd.clone(), self.ages_apart, self.least, self.hide_stale)
+    }
+
+    pub fn new(cwd: String, ages_apart: bool, least: Level, hide_stale: bool) -> Findings {
         Findings {
             t0: HashMap::new(),
             loads: HashMap::new(),
@@ -95,6 +106,8 @@ impl Findings {
             published: HashMap::new(),
             cwd,
             ages_apart,
+            least,
+            hide_stale,
         }
     }
 
@@ -169,6 +182,11 @@ impl Findings {
             let refusal = self.refusal.as_ref().is_some_and(|r| std::ptr::eq(r, d));
             let stale = d.tier != Tier::T0 && !refusal && d.stale(snap);
             stale_any |= stale;
+            // what the server says of itself is said whatever is left out
+            let of_server = refusal || d.finding.rule.starts_with("CHECK_");
+            if !of_server && ((stale && self.hide_stale) || severity(d.finding.level) > severity(self.least)) {
+                continue;
+            }
             let mut said = lsp_diagnostic(d, snap, stale && !self.ages_apart, if refusal { None } else { Some(label) });
             said["data"]["stale"] = json!(stale);
             if self.ages_apart {
@@ -199,16 +217,20 @@ impl Findings {
     }
 }
 
+/// a level as LSP counts it: the graver, the lower
+fn severity(level: Level) -> u8 {
+    match level {
+        Level::Error => 1,
+        Level::Warning => 2,
+        Level::Note => 3,
+    }
+}
+
 /// a finding as LSP's diagnostic: on its range in the snapshot's text, its rule as its code, its tier (and, with no
 /// pin, the version) as its source, its age in its words where they are to say it; `tiered` None for the pin's
 /// finding, which is of no tier
 fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, say_age: bool, tiered: Option<Option<&str>>) -> Value {
     let f = &d.finding;
-    let severity = match f.level {
-        Level::Error => 1,
-        Level::Warning => 2,
-        Level::Note => 3,
-    };
     let tier = d.tier.as_str();
     let source = match tiered {
         None => "delurio".to_string(),
@@ -221,7 +243,7 @@ fn lsp_diagnostic(d: &Diagnostic, snap: &Snapshot, say_age: bool, tiered: Option
     }
     let mut out = json!({
         "range": range(d.range_in(snap, ENC)),
-        "severity": severity,
+        "severity": severity(f.level),
         "code": f.rule,
         "source": source,
         "message": message,

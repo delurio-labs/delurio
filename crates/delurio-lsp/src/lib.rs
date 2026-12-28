@@ -41,7 +41,7 @@ use delurio_check::child::{
 };
 use delurio_check::plan::{Part, Plan, Reads};
 use delurio_check::request::{Buffers, Request as CheckRequest, Settings};
-use delurio_core::check::VERSION;
+use delurio_core::check::{Level, VERSION};
 use delurio_core::nodepath::{basename, cwd, dirname, join2};
 use delurio_core::sources::{self, Disk, Sources};
 use delurio_lang::complete::{self, Item, What};
@@ -62,6 +62,15 @@ pub const LSP_USAGE: &str = "  delurio lsp [--stdio]
 pub const PAUSE_SETTING: &str = "check.pauseMs";
 /// how long typing must pause before the unit's check runs, unless the setting says otherwise
 const PAUSE: Duration = Duration::from_millis(500);
+/// the setting that says what a save checks: `folder`, the whole folder (T2), or `unit`, the part the saved file is of
+/// (T1), for an agent that saves at every edit, where the folder's check would run each time
+pub const ON_SAVE_SETTING: &str = "check.onSave";
+/// the setting that says the least level a finding is published at: `note`, `warning` or `error`
+pub const LEAST_SETTING: &str = "findings.least";
+/// the setting that says what becomes of a finding older than the text: `age`, it says its age in its words, or
+/// `hide`, it is left out until its check has read the text as it is, for a client that reads each new wording as a
+/// new finding
+pub const STALE_SETTING: &str = "findings.stale";
 /// what an editor says at `initialize`, under its capabilities' `experimental`, to be given a finding's age apart from
 /// its words (`findings`)
 pub const AGES_CAPABILITY: &str = "delurioFindingAges";
@@ -184,6 +193,12 @@ struct Init {
     kinds: bool,
     limits: Limits,
     pause: Duration,
+    /// whether a save checks the saved file's part alone (`ON_SAVE_SETTING`)
+    save_unit: bool,
+    /// the least level published (`LEAST_SETTING`)
+    least: Level,
+    /// whether a finding older than the text is left out (`STALE_SETTING`)
+    hide_stale: bool,
     /// what the server says of the settings it did not take, once it has started
     said: Vec<String>,
 }
@@ -208,12 +223,13 @@ impl Init {
         let (ages_apart, kinds) = (asks_for(AGES_CAPABILITY), asks_for(KINDS_CAPABILITY));
         let options = params.get("initializationOptions").cloned().unwrap_or(Value::Null);
         // a setting by its name (`check.unitMemoryMb`), or nested (`{ check: { unitMemoryMb } }`)
-        let setting = |name: &str| {
+        let given = |name: &str| {
             options
                 .get(name)
                 .or_else(|| options.pointer(&format!("/{}", name.replace('.', "/"))))
-                .and_then(Value::as_u64)
+                .filter(|v| !v.is_null())
         };
+        let setting = |name: &str| given(name).and_then(Value::as_u64);
         let mut limits = Limits::default();
         let mut said = Vec::new();
         // a memory too small for any check to start in is not taken (an editor's setting left unset may come as 0)
@@ -237,7 +253,18 @@ impl Init {
             limits.save_only_after = Duration::from_millis(ms);
         }
         let pause = setting(PAUSE_SETTING).map_or(PAUSE, Duration::from_millis);
-        Init { folder, watch, ages_apart, kinds, limits, pause, said }
+        // which of its words a setting has, the first where it is not given or has another
+        let mut word = |name: &str, words: &[&str]| -> usize {
+            let Some(v) = given(name) else { return 0 };
+            words.iter().position(|w| v.as_str() == Some(w)).unwrap_or_else(|| {
+                said.push(format!("{name} {v} is none of {}: {} holds", words.join(", "), words[0]));
+                0
+            })
+        };
+        let save_unit = word(ON_SAVE_SETTING, &["folder", "unit"]) == 1;
+        let least = [Level::Note, Level::Warning, Level::Error][word(LEAST_SETTING, &["note", "warning", "error"])];
+        let hide_stale = word(STALE_SETTING, &["age", "hide"]) == 1;
+        Init { folder, watch, ages_apart, kinds, limits, pause, save_unit, least, hide_stale, said }
     }
 }
 
@@ -260,6 +287,8 @@ struct Prepared {
     snap: Snapshot,
     age: Age,
     file: String,
+    /// what asked for it
+    why: Why,
 }
 
 enum Asked {
@@ -289,12 +318,12 @@ struct Server<'c> {
     connection: &'c Connection,
     folder: String,
     watch: bool,
-    ages_apart: bool,
     kinds: bool,
     program: Program,
     judging: Judging,
     limits: Limits,
     pause_after: Duration,
+    save_unit: bool,
     /// the folder's pin; None before it is read
     pin: Option<Pin>,
     /// the graphs folder served and the check's settings; None while the folder is not served
@@ -331,12 +360,12 @@ impl<'c> Server<'c> {
             ws: Workspace::on_disk(&init.folder),
             folder: init.folder,
             watch: init.watch,
-            ages_apart: init.ages_apart,
             kinds: init.kinds,
             program,
             judging,
             limits: init.limits,
             pause_after: init.pause,
+            save_unit: init.save_unit,
             pin: None,
             served: None,
             uris: HashMap::new(),
@@ -351,7 +380,7 @@ impl<'c> Server<'c> {
             preparing: HashMap::new(),
             next_prepared: 0,
             prepared: unbounded(),
-            findings: Findings::new(cwd(), init.ages_apart),
+            findings: Findings::new(cwd(), init.ages_apart, init.least, init.hide_stale),
             said_save_only: HashMap::new(),
             not_taken: init.said,
             next_request: 0,
@@ -488,7 +517,7 @@ impl<'c> Server<'c> {
         self.said_save_only.clear();
         // what the editor was sent stays known, so a finding of the old pin is taken back
         let published = std::mem::take(&mut self.findings.published);
-        self.findings = Findings::new(cwd(), self.ages_apart);
+        self.findings = self.findings.emptied();
         self.findings.published = published;
         self.served = pin.served(&self.folder, &self.judging);
         let message = pin.message(&self.folder);
@@ -734,7 +763,13 @@ impl<'c> Server<'c> {
     }
 
     /// a check asked for by `file`, prepared by `read` on a thread of its own; it comes back to `prepared`
-    fn prepare(&mut self, tier: Tier, file: &str, read: impl FnOnce(&Snapshot, &str) -> Asked + Send + 'static) {
+    fn prepare(
+        &mut self,
+        tier: Tier,
+        why: Why,
+        file: &str,
+        read: impl FnOnce(&Snapshot, &str) -> Asked + Send + 'static,
+    ) {
         let snap = self.ws.snapshot();
         let age = Age::of(&snap);
         self.next_prepared += 1;
@@ -743,7 +778,7 @@ impl<'c> Server<'c> {
         let run = move || {
             let asked = read(&snap, &file);
             // the server may have ended meanwhile
-            let _ = tx.send(Box::new(Prepared { id, asked, snap, age, file }));
+            let _ = tx.send(Box::new(Prepared { id, asked, snap, age, file, why }));
         };
         match std::thread::Builder::new().name("delurio-prepare".to_string()).stack_size(STACK).spawn(run) {
             Ok(_) => {
@@ -756,7 +791,7 @@ impl<'c> Server<'c> {
     /// a check is prepared: a pause's or a save's, unless the pin it was asked under changed, or a later save asked
     /// again
     fn prepared(&mut self, prepared: Prepared) {
-        let Prepared { id, asked, snap, age, file } = prepared;
+        let Prepared { id, asked, snap, age, file, why } = prepared;
         let Some(preparing) = self.preparing.remove(&id) else { return };
         match asked {
             Asked::Part(plan, check) => {
@@ -768,7 +803,7 @@ impl<'c> Server<'c> {
                 if let Some((part, reads, request, key)) = check
                     && !preparing.changed.iter().any(|path| reads.holds(path))
                 {
-                    self.check_part(part, reads, &request, Pending { key, snap, age, file });
+                    self.check_part(part, reads, &request, why, Pending { key, snap, age, file });
                 }
             }
             Asked::Folder(request, key) => self.check_folder(&request, Pending { key, snap, age, file }),
@@ -780,8 +815,13 @@ impl<'c> Server<'c> {
         if self.is_judged_on_save() {
             return;
         }
+        self.ask_part(file, Why::Paused);
+    }
+
+    /// T1 of the part `file` is of, for a pause or a save
+    fn ask_part(&mut self, file: &str, why: Why) {
         let Some((root, settings)) = self.served.clone() else { return };
-        self.prepare(Tier::T1, file, move |snap, file| {
+        self.prepare(Tier::T1, why, file, move |snap, file| {
             let sources = snap.sources();
             let plan = Plan::of(&root, &sources);
             let check = plan.part_of(file).map(|part| {
@@ -796,13 +836,13 @@ impl<'c> Server<'c> {
     }
 
     /// T1 of a part, prepared: its findings where they are kept, else a child for them
-    fn check_part(&mut self, part: Part, reads: Reads, request: &CheckRequest, pending: Pending) {
+    fn check_part(&mut self, part: Part, reads: Reads, request: &CheckRequest, why: Why, pending: Pending) {
         let Some((root, _)) = self.served.clone() else { return };
         if let Some(outcome) = self.cache.get(&pending.key) {
             self.found(Tiered::part(part), outcome, &pending.snap, pending.age, &pending.file);
             return;
         }
-        match self.checks.part(&part, reads, request, Why::Paused) {
+        match self.checks.part(&part, reads, request, why) {
             Ok(Started::Running(id)) => {
                 self.said_save_only.remove(&part);
                 self.pending.insert(id, pending);
@@ -832,11 +872,19 @@ impl<'c> Server<'c> {
         }
     }
 
-    /// a save: T2, the folder's check on its saved files; a save being prepared is of the files before this one
+    /// a save: T2, the folder's check on its saved files; a save being prepared is of the files before this one. Where
+    /// a save checks the file's part alone (`ON_SAVE_SETTING`), T1, which a part too slow for a pause runs too; another
+    /// release, which judges on save alone, checks the folder all the same.
     fn saved(&mut self, file: &str) {
+        if self.save_unit && !self.is_judged_on_save() {
+            // the pause this save ends asks for the same check
+            self.pause = None;
+            self.ask_part(file, Why::Saved);
+            return;
+        }
         let Some((root, settings)) = self.served.clone() else { return };
         self.preparing.retain(|_, p| p.tier != Tier::T2);
-        self.prepare(Tier::T2, file, move |_, _| {
+        self.prepare(Tier::T2, Why::Saved, file, move |_, _| {
             let disk: std::sync::Arc<dyn Sources> = std::sync::Arc::new(Disk);
             let plan = Plan::of(&root, &disk);
             let request = CheckRequest::folder(&plan, &settings);
@@ -932,7 +980,7 @@ impl<'c> Server<'c> {
     ) -> delurio_lang::Diagnostic {
         let finding = delurio_core::check::CheckResult {
             rule: code.to_string(),
-            level: delurio_core::check::Level::Warning,
+            level: Level::Warning,
             file: file.to_string(),
             line: 1,
             column: 1,

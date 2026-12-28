@@ -256,6 +256,77 @@ fn a_pause_checks_the_unit_being_edited() {
     assert_eq!(c.shutdown(), 0);
 }
 
+/// what must exist for `deneme.baska`, one thing not made yet: a gap, which the check says as a note
+const NEEDS: &str = "schema: delurio-graph/0
+kind: needs
+id: deneme.baska
+status: proposed
+needs:
+  - id: not-yet
+    need: Something not made yet.
+    missing: nobody made it
+";
+
+/// the product's list of what is missing, which a gap has to be on
+const GAPS: &str = "schema: delurio-graph/0
+kind: gaps
+id: deneme
+status: proposed
+gaps:
+  deneme.baska: [not-yet]
+";
+
+#[test]
+fn a_save_checks_its_unit_alone_where_the_client_asks_and_leaves_out_what_it_asks() {
+    let plain = FLOW.replace("deneme.düzenle", "deneme.baska");
+    let root = folder(
+        "save-unit",
+        &[("g/needs.gaps.yaml", GAPS), ("g/a/flow.yaml", &plain), ("g/a/needs.yaml", NEEDS), ("g/b/flow.yaml", FLOW)],
+    );
+    let (flow, needs) = (format!("{root}/g/a/flow.yaml"), format!("{root}/g/a/needs.yaml"));
+    let (uri, needs_uri) = (uri_of(&flow), uri_of(&needs));
+    let gaps = |m: &[Message]| {
+        m.iter()
+            .filter(|m| matches!(m, Message::Notification(n) if n.params["uri"] == needs_uri.as_str()))
+            .filter(|m| format!("{m:?}").contains("need-gap"))
+            .count()
+    };
+    // no pause in this test: what comes after a save is the save's
+    let on_save = |findings: Value| json!({ "check": { "pauseMs": 60000, "onSave": "unit" }, "findings": findings });
+
+    // the saved file's part alone, its gap said
+    let (mut c, _) = Client::start(&root, on_save(json!({})), this_binary());
+    c.open(&flow, &plain);
+    c.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri } }));
+    let t1 = c.diagnostics(&uri, |d| codes(d).contains(&"state-unreachable"));
+    assert_eq!(with_code(&t1, "state-unreachable")["data"]["tier"], "T1");
+    c.diagnostics(&needs_uri, |d| codes(d).contains(&"need-gap"));
+    let other = uri_of(&format!("{root}/g/b/flow.yaml"));
+    assert!(c.drain().iter().all(|m| !matches!(m, Message::Notification(n) if n.params["uri"] == other.as_str())));
+    assert_eq!(c.shutdown(), 0);
+
+    // no note, and a finding older than the text is taken back rather than said again with its age
+    let (mut c, _) = Client::start(&root, on_save(json!({ "least": "warning", "stale": "hide" })), this_binary());
+    c.open(&flow, &plain);
+    c.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri } }));
+    c.diagnostics(&uri, |d| codes(d).contains(&"state-unreachable"));
+    c.change(&flow, 2, at_end_of_line(17, 0), "# ğ\n");
+    let typed = c.diagnostics(&uri, |d| !codes(d).contains(&"state-unreachable"));
+    assert!(codes(&typed).iter().all(|c| *c == "schema"), "{typed:#?}");
+    // and comes back once its check has read the text
+    c.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri } }));
+    let again = c.diagnostics(&uri, |d| codes(d).contains(&"state-unreachable"));
+    assert_eq!(with_code(&again, "state-unreachable")["data"]["stale"], false);
+    assert_eq!(gaps(&c.drain()), 0);
+    assert_eq!(c.shutdown(), 0);
+
+    // a word the setting does not have is said, and its default holds
+    let (mut c, _) = Client::start(&root, json!({ "check.onSave": "file" }), this_binary());
+    let said = c.until(|n| n.method == "window/logMessage" && n.params.to_string().contains("check.onSave"));
+    assert_eq!(said.params["message"], "check.onSave \"file\" is none of folder, unit: folder holds");
+    assert_eq!(c.shutdown(), 0);
+}
+
 #[test]
 fn a_folder_pinned_to_another_version_gets_only_the_version_to_start_until_the_pin_changes() {
     let root = folder("other", &[("delurio.yaml", "delurio: 0.26.0\ngraphs: [g]\n"), ("g/düzenle/flow.yaml", FLOW)]);
