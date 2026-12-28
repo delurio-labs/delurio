@@ -17,7 +17,7 @@ use regex::Regex;
 use serde::{Serialize, Serializer};
 
 use crate::error::{Error, Result};
-use crate::expr::{Expr, Op, evaluate, identifiers, parse_expr};
+use crate::expr::{Expr, Op, evaluate, identifiers, parse_expr, reads_too_much};
 use crate::graph::{given, read_file};
 use crate::js::{self, Object, Value};
 use crate::nodepath;
@@ -627,6 +627,9 @@ fn nav_of(dir: &str, locale: Option<&str>, doc: Object, read: &dyn Fn(&str) -> R
     };
     for (name, src) in guards.iter() {
         check_guard(src, &format!("guard {name}"))?;
+    }
+    if let Some((_, message)) = reads_too_much(guards.iter().map(|(name, src)| (name.as_str(), src))) {
+        return Err(graph_error(message));
     }
 
     let mut resolve_label = |s: &Value, place: &str| -> (String, Option<String>) {
@@ -1861,6 +1864,19 @@ mod tests {
         let deep = TINY.replacen("role == 'a'", &format!("{}role", "not ".repeat(100_000)), 1);
         let said = load(&deep).map(|_| ()).unwrap_err().message;
         assert_eq!(said, format!("guard isA: nested deeper than 100 levels in: {}...", "not ".repeat(15)));
+    }
+
+    #[test]
+    fn guards_that_multiply_keep_the_navigation_from_loading() {
+        let guards: String = (0..9)
+            .map(|i| {
+                let next = if i < 8 { format!("g{}", i + 1) } else { "isA".to_string() };
+                format!(r#""g{i}":"{}","#, vec![next; 12].join(" and "))
+            })
+            .collect();
+        let text = TINY.replacen(r#""guards":{"#, &format!(r#""guards":{{{guards}"#), 1);
+        let said = load(&text).map(|_| ()).unwrap_err().message;
+        assert!(said.starts_with("guard g0 reads more than 10000 names and values"), "{said}");
     }
 
     #[test]

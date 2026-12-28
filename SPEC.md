@@ -179,6 +179,8 @@ A name is a context variable, a named guard or `state`. Every variable has a fin
 
 An expression nests at most 100 levels deep, and a deeper one does not parse. Each `not`, `and`, `or`, comparison and list is a level over its parts, so a chain `a or b or c` has one for each `or`; a list of values (`state in ['a', 'b']`) is one level however long it is. Parentheses and lists open at once are at most 100 too.
 
+A named guard is read again each time an expression names it, and so are the guards it names in turn, at most nine deep. One that reads more than 10,000 names and values that way is refused: guards that each name the next a dozen times multiply until no check ends.
+
 The language is delurio's own. CEL, JSONata or SCXML's ECMAScript data model can name values that have no finite list, and then the checker could no longer visit every configuration.
 
 ## 4. UI (`kind: ui`)
