@@ -77,7 +77,7 @@ async fn edits_come_back_unsaved_and_the_window_says_so(cx: &mut TestAppContext,
     assert_eq!(desk.tabs(), [(format!("{FLOW}, changed, not saved"), true)]);
     let tree = desk.tree();
     assert!(tree.contains("Your edits that weren't saved on ") && tree.contains(" are back. They aren't"), "{tree}");
-    assert!(desk.keyboard().starts_with("Tree \"Files\""), "it takes no focus: {}", desk.keyboard());
+    assert_eq!(desk.keyboard(), "TreeItem \"pay\"", "it takes no focus");
     assert_eq!(std::fs::read(shop.path(FLOW)).expect("the file is there"), b"id: a\r\n");
 
     // saved, they are the file's, and the journal has none

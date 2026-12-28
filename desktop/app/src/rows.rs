@@ -1,5 +1,5 @@
-//! What a side panel lists: a finding, a name of the file in front, or a place that names something. Every row is
-//! drawn, on screen or not, and so every one is in the accessibility tree
+//! What a side panel lists: a file of the folder, a finding, a name of the file in front, or a place that names
+//! something. Every row is in the accessibility tree, on screen or not
 //! (F(desktop.local.edit) `whole-content-in-the-tree`).
 
 use std::cmp::Ordering;
@@ -24,6 +24,29 @@ pub(crate) struct Row {
     pub(crate) depth: usize,
     /// The language its words are in.
     pub(crate) tongue: SharedString,
+    /// Its place in a tree, when the rows are one.
+    pub(crate) branch: Option<Branch>,
+}
+
+/// A folder or a file in the tree of the folder's files.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Branch {
+    /// Its own name, drawn in place of the row's words.
+    pub(crate) name: SharedString,
+    /// What is drawn after it.
+    pub(crate) marks: SharedString,
+    /// Whether what is in it is shown, when it is a folder.
+    pub(crate) is_open: Option<bool>,
+    /// Its place among those in the same folder, counted from 0 as AccessKit does, and how many they are.
+    pub(crate) position: usize,
+    pub(crate) size: usize,
+}
+
+impl Row {
+    /// Whether what is in it is shown, when it is a folder.
+    pub(crate) fn is_open(&self) -> Option<bool> {
+        self.branch.as_ref()?.is_open
+    }
 }
 
 /// A place as `delurio check` writes one: its line and its column, from 1.
@@ -40,6 +63,7 @@ pub(crate) fn of_found(path: &str, found: &[Found], now: std::time::SystemTime) 
         range: found.range,
         depth: 0,
         tongue: tongue::CHECKER,
+        branch: None,
     };
     found.iter().map(row).collect()
 }
@@ -92,6 +116,7 @@ pub(crate) fn of_names(path: &SharedString, tongue: &SharedString, names: Vec<Sy
                 range: selection_range,
                 depth,
                 tongue: tongue.clone(),
+                branch: None,
             });
             add(children, depth + 1, path, tongue, rows);
         }
@@ -112,6 +137,7 @@ pub(crate) fn of_reference(path: &SharedString, text: &Rope, range: Range) -> Ro
         range,
         depth: 0,
         tongue: tongue::of_file(path, &text.to_string()),
+        branch: None,
     }
 }
 
@@ -160,6 +186,7 @@ mod tests {
             range: Range::new(at, at),
             depth: 0,
             tongue: "en".into(),
+            branch: None,
         }
     }
 

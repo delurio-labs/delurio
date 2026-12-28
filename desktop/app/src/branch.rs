@@ -17,6 +17,13 @@ pub(crate) struct Branch {
     look_again: bool,
 }
 
+impl Branch {
+    /// The repository the folder is in, when it was found.
+    pub(crate) fn repository(&self) -> Option<&Repository> {
+        self.repository.as_ref()
+    }
+}
+
 impl MainView {
     /// Asks git for the branch again. A folder in no repository has none, and so has one that git says nothing of.
     pub(crate) fn look_at_branch(&mut self, cx: &mut Context<'_, Self>) {

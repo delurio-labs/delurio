@@ -9,12 +9,12 @@ use gpui_kit::{
     Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
     base::{
         RoleOverride, TestSupportExt as _,
-        actions::{Confirm, SelectDown, SelectFirst, SelectLast, SelectUp},
+        actions::{Confirm, SelectDown, SelectFirst, SelectLast, SelectLeft, SelectRight, SelectUp},
         dock::{DockPlacement, Panel, PanelEvent},
         input::{Copy, Cut, Diagnostic, GoToDefinition, Paste, RopeExt as _, SelectAll, ShowHover},
     },
     component::{
-        ActiveTheme as _,
+        ActiveTheme as _, Icon, IconName, Sizable as _,
         input::{Editor, EditorState, InputEvent, Rope},
         live_region::LiveRegion,
         native_menu::NativeMenu,
@@ -30,7 +30,7 @@ use crate::{
     lines::Lines,
     listed::{self, Listed},
     places,
-    rows::{self, Row},
+    rows::{self, Branch, Row},
     tongue,
     words::words,
 };
@@ -92,7 +92,7 @@ impl Side {
     /// What it says before anything is listed in it.
     pub(crate) fn empty(self) -> SharedString {
         match self {
-            Self::Files => words!("Files.notListed"),
+            Self::Files => words!("Files.reading"),
             Self::Outline => words!("Files.none"),
             Self::References => words!("References.hint"),
             Self::Problems => words!("Problems.notChecked"),
@@ -108,6 +108,8 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", SelectUp, here),
         KeyBinding::new("down", SelectDown, here),
+        KeyBinding::new("left", SelectLeft, here),
+        KeyBinding::new("right", SelectRight, here),
         KeyBinding::new("home", SelectFirst, here),
         KeyBinding::new("end", SelectLast, here),
         KeyBinding::new("enter", Confirm { secondary: false }, here),
@@ -140,10 +142,15 @@ pub(crate) struct SidePanel {
     _framed: Subscription,
 }
 
-/// The person chose a row: the file and the place in it to go to.
-pub(crate) struct Chosen(pub(crate) SharedString, pub(crate) lsp_types::Range);
+/// The person chose a row: the file, and the place in it to go to when the row is of one.
+pub(crate) struct Chosen(pub(crate) SharedString, pub(crate) Option<lsp_types::Range>);
 
 impl EventEmitter<Chosen> for SidePanel {}
+
+/// The person opened or closed a folder of the tree: its path.
+pub(crate) struct Folded(pub(crate) SharedString);
+
+impl EventEmitter<Folded> for SidePanel {}
 
 impl SidePanel {
     pub(crate) fn new(side: Side, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
@@ -230,8 +237,45 @@ impl SidePanel {
     /// The person chose this row.
     fn choose(&mut self, at: usize, cx: &mut Context<'_, Self>) {
         self.go_to(at, cx);
-        if let Some(row) = self.rows.get(at) {
-            cx.emit(Chosen(row.path.clone(), row.range));
+        let Some(row) = self.rows.get(at) else { return };
+        match row.is_open() {
+            Some(is_open) => self.fold(at, is_open, cx),
+            None => cx.emit(Chosen(row.path.clone(), row.branch.is_none().then_some(row.range))),
+        }
+    }
+
+    /// Closes a folder's row, or opens it. The keyboard goes to it from a row that goes away.
+    fn fold(&mut self, at: usize, is_folded: bool, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.rows.get(at).filter(|row| row.is_open() == Some(is_folded)) else { return };
+        let folder = row.path.clone();
+        if is_folded && (at..self.end_of(at)).contains(&self.current) {
+            self.go_to(at, cx);
+        }
+        cx.emit(Folded(folder));
+    }
+
+    /// The end of the rows inside a row.
+    fn end_of(&self, at: usize) -> usize {
+        let under = self.rows[at + 1..].iter().take_while(|row| row.depth > self.rows[at].depth);
+        at + 1 + under.count()
+    }
+
+    /// Right opens a closed folder, and goes into an open one.
+    fn right(&mut self, cx: &mut Context<'_, Self>) {
+        match self.rows.get(self.current).and_then(Row::is_open) {
+            Some(false) => self.fold(self.current, false, cx),
+            Some(true) => self.go_to(self.current + 1, cx),
+            None => {}
+        }
+    }
+
+    /// Left closes an open folder, and goes from any other row of the tree to the folder it is in.
+    fn left(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.rows.get(self.current).filter(|row| row.branch.is_some()) else { return };
+        if row.is_open() == Some(true) {
+            self.fold(self.current, true, cx);
+        } else if let Some(folder) = self.rows[..self.current].iter().rposition(|above| above.depth < row.depth) {
+            self.go_to(folder, cx);
         }
     }
 
@@ -251,7 +295,10 @@ impl SidePanel {
             .border_color(if has_keyboard { cx.theme().ring } else { cx.theme().transparent })
             .hover(|style| style.bg(cx.theme().accent))
             .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
-            .child(row.words.clone())
+            .map(|this| match &row.branch {
+                None => this.child(row.words.clone()),
+                Some(branch) => this.flex().items_center().gap_1().children(drawn(branch, cx)),
+            })
             .into_any_element()
     }
 
@@ -284,6 +331,8 @@ impl SidePanel {
                 this.go_to(at, cx);
                 this.list.focus(window, cx);
             });
+            on(accesskit::Action::Expand, |this, at, _, cx| this.fold(at, false, cx));
+            on(accesskit::Action::Collapse, |this, at, _, cx| this.fold(at, true, cx));
             // it may be scrolled out of sight, and nobody should have to look for it
             on(accesskit::Action::ScrollIntoView, |this, at, _, cx| {
                 listed::reveal(&this.scroll, at);
@@ -361,6 +410,8 @@ impl Render for SidePanel {
                         this.go_to(this.current.saturating_sub(1), cx);
                     }))
                     .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.go_to(this.current + 1, cx)))
+                    .on_action(cx.listener(|this, _: &SelectLeft, _, cx| this.left(cx)))
+                    .on_action(cx.listener(|this, _: &SelectRight, _, cx| this.right(cx)))
                     .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.go_to(0, cx)))
                     .on_action(cx.listener(|this, _: &SelectLast, _, cx| {
                         this.go_to(this.rows.len().saturating_sub(1), cx);
@@ -376,7 +427,8 @@ impl Render for SidePanel {
                     .map(|this| {
                         if !self.rows.is_empty() {
                             return this
-                                .aria_size_of_set(self.rows.len())
+                                // in a tree each row says how many it is among
+                                .when(self.side.role() == Role::ListBox, |this| this.aria_size_of_set(self.rows.len()))
                                 .a11y_synthetic_children(self.tree_rows(window, cx))
                                 .child(self.drawn_rows(cx));
                         }
@@ -390,6 +442,21 @@ impl Render for SidePanel {
                     }),
             )
     }
+}
+
+/// A row of a tree as it is drawn: whether it is open, when it is a folder, and its name with its marks after it, or
+/// under it where the panel is too narrow for both.
+fn drawn(branch: &Branch, cx: &App) -> [AnyElement; 2] {
+    let chevron = |is_open| Icon::new(if is_open { IconName::ChevronDown } else { IconName::ChevronRight }).small();
+    let marks = (!branch.marks.is_empty()).then(|| {
+        let marks = div().max_w_full().text_xs().text_color(cx.theme().muted_foreground);
+        marks.child(branch.marks.clone())
+    });
+    let words = div().flex_1().min_w(px(0.)).flex().flex_wrap().items_center().gap_x_1();
+    [
+        div().flex_none().size_4().children(branch.is_open.map(chevron)).into_any_element(),
+        words.child(div().max_w_full().child(branch.name.clone())).children(marks).into_any_element(),
+    ]
 }
 
 /// An open file: its tab, and its text.

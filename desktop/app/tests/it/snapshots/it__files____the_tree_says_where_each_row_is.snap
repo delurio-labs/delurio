@@ -1,0 +1,12 @@
+---
+source: app/tests/it/files.rs
+expression: "desk.tree_of(\"Region \\\"Files\\\"\")"
+---
+Region "Files"
+  Heading "Files" level=2
+  Tree "Files" on_action=["Focus"]
+    TreeItem "pay" on_action=["Click","Focus","Collapse","ScrollIntoView"] selected=false expanded=true level=1 position_in_set=0 size_of_set=2
+    TreeItem "pay/viz" on_action=["Click","Focus","Expand","ScrollIntoView"] selected=true expanded=false level=2 position_in_set=0 size_of_set=3 <- keyboard
+    TreeItem "pay/flow.yaml" on_action=["Click","Focus","ScrollIntoView"] selected=false level=2 position_in_set=1 size_of_set=3
+    TreeItem "pay/ui.yaml" on_action=["Click","Focus","ScrollIntoView"] selected=false level=2 position_in_set=2 size_of_set=3
+    TreeItem "delurio.yaml" on_action=["Click","Focus","ScrollIntoView"] selected=false level=1 position_in_set=1 size_of_set=2
