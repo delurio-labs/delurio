@@ -319,6 +319,62 @@ pub fn surely(e: &Expr, unknown: &dyn Fn(&str) -> bool, want: bool) -> Expr {
     }
 }
 
+/// How deep evaluation follows named guards: a guard named at this depth is read, one it names is an error.
+const MOST_FOLLOWED: usize = 8;
+
+/// How many names and values evaluating a named guard may read, the guards it names followed each time it names them.
+/// Guards that name the next a dozen times each multiply: nine of them, in a file of under a kilobyte, are more reads
+/// than any run ends (12 to the 8th). Every walk of a guard (the model's, the navigation's, the wireframe's) follows them
+/// one by one, so the limit is held once, where the file is loaded.
+const MOST_READ: u64 = 10_000;
+
+/// The first of a file's named guards that reads more than `MOST_READ`, and the words that say so. One that does not
+/// parse counts as nothing here: its own error is said where it is read.
+pub fn reads_too_much<'a>(guards: impl Iterator<Item = (&'a str, &'a Value)>) -> Option<(&'a str, String)> {
+    let mut mentions: Vec<(&str, u64, HashMap<String, u64>)> = Vec::new();
+    for (name, src) in guards {
+        let (mut names, mut values) = (HashMap::new(), 0);
+        if let Some(Ok(e)) = src.as_str().map(parse_expr) {
+            count(&e, &mut names, &mut values);
+        }
+        mentions.push((name, values, names));
+    }
+    // what each guard reads when it is named at a depth, from the deepest followed up to the first
+    let mut below: HashMap<&str, u64> = HashMap::new();
+    for _ in 0..=MOST_FOLLOWED {
+        below = mentions
+            .iter()
+            .map(|(name, values, names)| {
+                let read = names.iter().fold(*values, |sum, (n, times)| {
+                    sum.saturating_add(below.get(n.as_str()).unwrap_or(&1).saturating_mul(*times))
+                });
+                (*name, read.max(1))
+            })
+            .collect();
+    }
+    let name = mentions.iter().map(|(name, ..)| *name).find(|name| below.get(name).is_some_and(|&n| n > MOST_READ))?;
+    Some((
+        name,
+        format!(
+            "guard {name} reads more than {MOST_READ} names and values, each guard it names followed every time it is named (SPEC.md §3)"
+        ),
+    ))
+}
+
+/// how many times each name is written in an expression, and how many values are
+fn count(e: &Expr, names: &mut HashMap<String, u64>, values: &mut u64) {
+    match e {
+        Expr::Lit { .. } => *values += 1,
+        Expr::Id { name } => *names.entry(name.clone()).or_default() += 1,
+        Expr::List { items } => items.iter().for_each(|x| count(x, names, values)),
+        Expr::Not { e } => count(e, names, values),
+        Expr::And { l, r } | Expr::Or { l, r } | Expr::Cmp { l, r, .. } => {
+            count(l, names, values);
+            count(r, names, values);
+        }
+    }
+}
+
 /// every name the expression reads, in the order it reads them
 pub fn identifiers(e: &Expr) -> IndexSet<String> {
     let mut out = IndexSet::new();

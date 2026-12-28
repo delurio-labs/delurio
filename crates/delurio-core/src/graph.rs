@@ -9,7 +9,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::error::{Error, ErrorKind, ErrorPlace, Result};
-use crate::expr::{identifiers, parse_expr};
+use crate::expr::{identifiers, parse_expr, reads_too_much};
 use crate::js::{self, Object, Value};
 use crate::nodepath;
 use crate::sources;
@@ -1032,6 +1032,9 @@ pub fn load_with(dir: &str, read: &dyn Fn(&str) -> Result<String>, exists: &dyn 
             Some(ErrorPlace::at("flow.yaml", &["initial"])),
         ));
     }
+    if let Some((name, message)) = reads_too_much(fl.guards()) {
+        return Err(Error::graph(message, Some(ErrorPlace::at("flow.yaml", &["guards", name]))));
+    }
     for (name, st) in fl.states() {
         if !st.0.is_object() {
             return Err(Error::graph(
@@ -1383,5 +1386,35 @@ mod tests {
         assert_eq!(humanize("code_issued.ok"), "Code issued ok");
         assert_eq!(humanize("aBC"), "A bc");
         assert_eq!(humanize(""), "");
+    }
+
+    #[test]
+    fn guards_that_multiply_keep_the_graph_from_loading() {
+        // each guard names the next `times` times, nine deep, in a file of a kilobyte
+        let flow = |times: usize| {
+            let guards: String = (0..9)
+                .map(|i| {
+                    let next = if i < 8 { format!("g{}", i + 1) } else { "x".to_string() };
+                    format!("  g{i}: {}\n", vec![next; times].join(" and "))
+                })
+                .collect();
+            format!(
+                "schema: delurio-graph/0\nkind: flow\nid: t\ninitial: a\ncontext:\n  x: {{ values: [false, true], initial: true }}\nguards:\n{guards}states:\n  a: {{ on: {{ GO: {{ target: b, guard: g0 }} }} }}\n  b: {{ type: final }}\n"
+            )
+        };
+        let load = |flow: String| {
+            let read = move |file: &str| -> Result<String> {
+                if file == "flow.yaml" { Ok(flow.clone()) } else { Err(Error::graph(format!("no {file}"), None)) }
+            };
+            load_with("t", &read, &|file| file == "flow.yaml")
+        };
+        let e = load(flow(12)).map(|_| ()).unwrap_err();
+        assert_eq!(
+            e.message,
+            "guard g0 reads more than 10000 names and values, each guard it names followed every time it is named (SPEC.md §3)"
+        );
+        assert_eq!(e.place.and_then(|p| p.path), Some(vec!["guards".to_string(), "g0".to_string()]));
+        // twice each is 512 reads, which a check runs in no time
+        assert!(load(flow(2)).is_ok());
     }
 }
