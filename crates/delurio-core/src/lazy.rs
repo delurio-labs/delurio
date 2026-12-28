@@ -115,7 +115,14 @@ impl Lazy {
     /// The walk `check` makes: lazy where it can be, else that of every start; a lazy walk that fails is walked again
     /// with every start, so that its failure is worded and placed as that walk's.
     pub fn walk(m: &Model, fold: &[usize]) -> Result<Lazy> {
-        match lazy_walk(m, fold) {
+        Lazy::walk_live(m, fold, &[])
+    }
+
+    /// `walk`, going on from the first alone of the situations of a state that differ only in variables nothing reads
+    /// there or later: `unread` gives each state's, by its place (`crate::live::unread`). For what reads the walk as
+    /// those reads were collected, `check`; its counts are of the situations it goes on from.
+    pub fn walk_live(m: &Model, fold: &[usize], unread: &[Vec<usize>]) -> Result<Lazy> {
+        match lazy_walk(m, fold, unread) {
             Some(Ok(lazy)) => Ok(lazy),
             _ => Lazy::every(m, fold),
         }
@@ -193,6 +200,7 @@ impl Lazy {
             return None;
         };
         let mut best: Best<R> = None;
+        let (mut ctx, mut t) = (Vec::new(), Vec::new());
         for &p in pairs {
             let p = p as usize;
             let (level, pins, sigma) = Lazy::least(l, p);
@@ -202,8 +210,9 @@ impl Lazy {
                     break;
                 }
             }
-            let mut ctx = self.ex.ctx(p).into_vec();
-            let mut t = pins.to_vec();
+            self.ex.ctx_into(p, &mut ctx);
+            t.clear();
+            t.extend_from_slice(pins);
             let bound = best.as_ref().map(|(_, bt, bs, ..)| (bt.clone(), *bs));
             let mut here: Option<(Vec<u16>, Vec<u16>, R)> = None;
             self.dfs(m, l, self.ex.state(p), &mut ctx, &mut t, sigma, bound.as_ref(), &mut here, f);
@@ -435,13 +444,21 @@ impl Seen {
 }
 
 /// the lazy walk; None where it cannot be made (the walk of every start is made instead)
-fn lazy_walk(m: &Model, fold: &[usize]) -> Option<Result<Lazy>> {
+fn lazy_walk(m: &Model, fold: &[usize], unread: &[Vec<usize>]) -> Option<Result<Lazy>> {
     let (choices, total) = m.initial_choices();
     if total == 0 || m.ambiguous_keys() {
         return None;
     }
     let n = m.vars.len();
     let fold: Vec<usize> = fold.iter().copied().filter(|&i| i < n).collect();
+    // for each state, what tells no two of its pairs apart: what every state folds, and what nothing reads from there on
+    let apart: Vec<Vec<usize>> = (0..m.state_names.len())
+        .map(|at| {
+            let mut out = fold.clone();
+            out.extend(unread.get(at).into_iter().flatten().copied().filter(|i| *i < n && !fold.contains(i)));
+            out
+        })
+        .collect();
     let mut unknown: Vec<Option<u16>> = vec![None; n];
     for i in 0..n {
         if m.initial_codes[i].is_none() && choices[i].len() > 1 && !fold.contains(&i) {
@@ -451,12 +468,13 @@ fn lazy_walk(m: &Model, fold: &[usize]) -> Option<Result<Lazy>> {
     if unknown.iter().all(Option::is_none) || (0..n).any(|i| m.alike_codes(i)) {
         return None;
     }
-    Some(Walker::new(m, fold, unknown, choices).run())
+    Some(Walker::new(m, apart, unknown, choices).run())
 }
 
 struct Walker<'a> {
     m: &'a Model,
-    fold: Vec<usize>,
+    /// for each state, by its place, the variables that tell no two of its pairs apart
+    fold: Vec<Vec<usize>>,
     unknown: Vec<Option<u16>>,
     choices: Vec<Vec<u16>>,
     layout: Rc<Layout>,
@@ -484,7 +502,7 @@ struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    fn new(m: &'a Model, fold: Vec<usize>, unknown: Vec<Option<u16>>, choices: Vec<Vec<u16>>) -> Walker<'a> {
+    fn new(m: &'a Model, fold: Vec<Vec<usize>>, unknown: Vec<Option<u16>>, choices: Vec<Vec<u16>>) -> Walker<'a> {
         let counts: Vec<usize> = (0..m.vars.len())
             .map(|i| m.code_count(i).max(choices[i].iter().map(|&c| usize::from(c) + 1).max().unwrap_or(0)))
             .collect();
@@ -527,13 +545,14 @@ impl<'a> Walker<'a> {
 
     fn make_key(&mut self, at: u32, ctx: &[u16]) {
         self.key.clear();
-        if self.fold.is_empty() {
+        let fold = self.fold.get(at as usize).map_or(&[][..], Vec::as_slice);
+        if fold.is_empty() {
             self.layout.pack(at, ctx, &mut self.key);
             return;
         }
         self.back.clear();
         self.back.extend_from_slice(ctx);
-        for &i in &self.fold {
+        for &i in fold {
             self.back[i] = 0;
         }
         self.layout.pack(at, &self.back, &mut self.key);
@@ -663,6 +682,7 @@ impl<'a> Walker<'a> {
                 let read = m.take_touched();
                 if let Some(x) = read.into_iter().find(|&i| self.unknown[i].is_some_and(|u| ctx.get(i) == Some(&u))) {
                     // a guard read a starting value: the pair is walked once for each of its values, in their order
+                    debug_assert!(!self.fold[at as usize].contains(&x), "{state} reads a variable said to be unread");
                     for k in 0..self.choices[x].len() {
                         let mut c = ctx.clone();
                         c[x] = self.choices[x][k];
@@ -761,38 +781,22 @@ impl<'a> Walker<'a> {
 /// A search for the first situation at which an expression holds: the first at which it holds or throws, as
 /// `first_hit` reads the pairs of a walk of every start. An expression that cannot throw is not read in a state where
 /// the state alone decides it.
-fn first_holding(m: &Model, lz: &Lazy, src: &str) -> Result<Option<Found<()>>> {
+pub(crate) fn first_holding(m: &Model, lz: &Lazy, src: &str) -> Result<Option<Found<()>>> {
     if lz.is_empty() {
         return Ok(None);
     }
     let test = m.tester(src)?;
-    let pure = m.pure(src);
-    // what the state alone decides, once a state
-    let mut fixed: HashMap<String, Option<bool>> = HashMap::new();
-    let found = lz.first(m, &lz.all(), &mut |state, ctx| {
-        if pure {
-            let decided = match fixed.get(state) {
-                Some(d) => *d,
-                None => match m.in_state(src, state) {
-                    Ok(d) => {
-                        let d = d.map(|v| v.truthy());
-                        fixed.insert(state.to_string(), d);
-                        d
-                    }
-                    Err(e) => return Some(Err(e)),
-                },
-            };
-            match decided {
-                Some(true) => return Some(Ok(())),
-                Some(false) => return None,
-                None => {}
-            }
-        }
-        match test(state, ctx) {
-            Ok(true) => Some(Ok(())),
-            Ok(false) => None,
-            Err(e) => Some(Err(e)),
-        }
+    // a pair of a state that alone says it does not hold is not read
+    let mut pairs = lz.all();
+    if m.pure(src) {
+        let ruled_out: Vec<bool> =
+            lz.ex.state_places().map(|s| matches!(m.in_state(src, s), Ok(Some(v)) if !v.truthy())).collect();
+        pairs.retain(|&p| ruled_out.get(lz.ex.state_at(p as usize) as usize) != Some(&true));
+    }
+    let found = lz.first(m, &pairs, &mut |state, ctx| match test(state, ctx) {
+        Ok(true) => Some(Ok(())),
+        Ok(false) => None,
+        Err(e) => Some(Err(e)),
     });
     match found {
         None => Ok(None),
