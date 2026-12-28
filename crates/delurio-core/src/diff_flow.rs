@@ -17,8 +17,10 @@ use crate::edges::{NodeKind, exit_line, kind_of, plain, press_label, response_li
 use crate::error::{Error, Result};
 use crate::graph::{Graph, State, given, humanize, strings, title_of};
 use crate::js::{self, Object, Value};
-use crate::model::{Exploration, Model, explore, final_paths};
-use crate::story::{PathStep, main_story_index, narrate, steps_by_events, steps_to};
+use crate::lazy::{Found, Lazy, final_paths, first_holding, steps_to};
+use crate::live::unread_by_flow;
+use crate::model::Model;
+use crate::story::{PathStep, main_story_walk, narrate, steps_by_events};
 
 /// the API description beside a flow: its files, as one text (`a.yaml, b.yaml`), and the merged document
 #[derive(Debug, Clone, PartialEq)]
@@ -987,55 +989,39 @@ pub fn flow_structure(b: &FlowSide, a: &FlowSide) -> Result<FlowStructure> {
 pub struct FlowRun<'g> {
     pub g: &'g Graph,
     pub m: Model,
-    pub ex: Exploration,
-    pub violations: IndexMap<String, usize>, // assertion id -> the first (shortest) situation that breaks it
-    pub exits: IndexMap<String, usize>,      // final state -> the first (shortest) situation that reaches it
-    pub moves: usize,                        // ways from one reachable situation to another
+    /// the walk `check` makes, going on from the first of the situations that differ only in what the flow reads no more
+    pub lz: Lazy,
+    pub violations: IndexMap<String, Found<()>>, // assertion id -> the first (shortest) situation that breaks it
+    pub exits: IndexMap<String, Found<()>>,      // final state -> the first (shortest) situation that reaches it
+    pub moves: usize,                            // ways from one walked situation to another
     pub main: Option<Vec<PathStep>>,
     pub main_broken: bool, // a declared main story whose events cannot be walked
-    pub reached: HashSet<String>,
 }
 
 fn run(g: &Graph) -> Result<FlowRun<'_>> {
     let m = Model::new(g.flow.clone());
-    let ex = explore(&m, None, None)?;
-    let mut violations: IndexMap<String, usize> = IndexMap::new();
+    let lz = Lazy::walk_live(&m, &[], &unread_by_flow(g, &m).unwrap_or_default())?;
+    let mut violations: IndexMap<String, Found<()>> = IndexMap::new();
     for a in g.flow().assertions() {
-        let mut hit: Option<usize> = None;
-        if !ex.is_empty() {
-            let mut ctx = Vec::new();
-            match a.get("never") {
-                Some(Value::String(src)) => {
-                    let test = m.tester(src)?;
-                    for i in 0..ex.len() {
-                        ex.ctx_into(i, &mut ctx);
-                        if test(ex.state(i), &ctx)? {
-                            hit = Some(i);
-                            break;
-                        }
-                    }
-                }
-                other => {
-                    for i in 0..ex.len() {
-                        ex.ctx_into(i, &mut ctx);
-                        if m.test_value(other, ex.state(i), &ctx)? {
-                            hit = Some(i);
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        let hit = match a.get("never") {
+            Some(Value::String(src)) => first_holding(&m, &lz, src)?,
+            // an expression that is no string is an error at the first situation
+            other => match lz.is_empty() {
+                true => None,
+                false => m.test_value(other, lz.ex.state(0), &lz.ex.ctx(0)).map(|_| None)?,
+            },
+        };
         if let Some(h) = hit {
             violations.insert(text(a.get("id")), h);
         }
     }
-    let exits: IndexMap<String, usize> = final_paths(&m, &ex).into_iter().map(|f| (f.state, f.index)).collect();
+    let exits: IndexMap<String, Found<()>> =
+        final_paths(&m, &lz).into_iter().map(|e| (e.path.state, e.found)).collect();
     let mut moves = 0;
     let mut ctx = Vec::new();
-    for i in 0..ex.len() {
-        ex.ctx_into(i, &mut ctx);
-        moves += m.steps(ex.state(i), &ctx)?.len();
+    for i in 0..lz.len() {
+        lz.ex.ctx_into(i, &mut ctx);
+        moves += m.steps(lz.ex.state(i), &ctx)?.len();
     }
     let main_spec = g.flow().main();
     let declared = match main_spec {
@@ -1045,18 +1031,23 @@ fn run(g: &Graph) -> Result<FlowRun<'_>> {
     let main_broken = main_spec.is_some() && declared.is_none();
     let main = match declared {
         Some(d) => Some(d),
-        None => match main_story_index(g, &ex) {
-            None => None,
-            Some(i) => Some(steps_to(&m, &ex, i)?),
-        },
+        None => main_story(g, &m)?,
     };
-    let mut reached: HashSet<String> = HashSet::new();
-    for i in 0..ex.len() {
-        if !reached.contains(ex.state(i)) {
-            reached.insert(ex.state(i).to_string());
+    Ok(FlowRun { g, m, lz, violations, exits, moves, main, main_broken })
+}
+
+/// The main story of a flow that declares none: the first situation of a success exit whose own way passes a screen. It
+/// asks each situation of the exit for its way, so it is read over a walk that leaves none of them out.
+fn main_story(g: &Graph, m: &Model) -> Result<Option<Vec<PathStep>>> {
+    let mut lz = Lazy::walk(m, &[])?;
+    let found = match main_story_walk(g, m, &lz) {
+        Ok(found) => found,
+        Err(_) => {
+            lz = Lazy::every(m, &[])?;
+            main_story_walk(g, m, &lz).unwrap_or_default()
         }
-    }
-    Ok(FlowRun { g, m, ex, violations, exits, moves, main, main_broken, reached })
+    };
+    found.map(|f| steps_to(m, &lz, &f)).transpose()
 }
 
 // Runs one side; an `always` that is not exhaustive, an unknown name in a guard and the like stop the diff with the side named.
@@ -1139,10 +1130,10 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
         quote(&either(say, None).map_or_else(|| humanize(id), js::to_js_string))
     };
     let ids = |list: &[&Value]| Value::Object(list.iter().map(|x| (text(x.get("id")), Value::Null)).collect());
-    let at = |r: &FlowRun<'_>, i: usize| -> Result<Value> {
-        let steps = steps_to(&r.m, &r.ex, i)?;
+    let at = |r: &FlowRun<'_>, f: &Found<()>| -> Result<Value> {
+        let steps = steps_to(&r.m, &r.lz, f)?;
         let mut o = Object::new();
-        o.insert("state", Value::from(r.ex.state(i)));
+        o.insert("state", Value::from(r.lz.ex.state(f.pair)));
         o.insert("start", Value::Object(steps.first().map_or_else(Object::new, |s| r.m.scenario(&s.ctx))));
         o.insert("events", Value::Array(steps.iter().filter_map(|x| x.event.as_deref().map(Value::from)).collect()));
         Ok(Value::Object(o))
@@ -1151,14 +1142,14 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
     for id in union(Some(&ids(&lb)), Some(&ids(&la))) {
         let in_b = lb.iter().any(|x| x.get_str("id") == Some(&id));
         let in_a = la.iter().any(|x| x.get_str("id") == Some(&id));
-        let vb = rb.violations.get(&id).copied();
-        let va = ra.violations.get(&id).copied();
+        let vb = rb.violations.get(&id);
+        let va = ra.violations.get(&id);
         match (vb, va) {
             (None, Some(va)) if in_a => {
                 let lead = if in_b { "A guarantee no longer holds" } else { "A new guarantee does not hold" };
                 let before = Value::from(if in_b { "holds" } else { "absent" });
-                let say = format!("{lead}: {}. It breaks in {}:", said(&id), state_name(ra.g, ra.ex.state(va)));
-                let detail = told(ra, &steps_to(&ra.m, &ra.ex, va)?);
+                let say = format!("{lead}: {}. It breaks in {}:", said(&id), state_name(ra.g, ra.lz.ex.state(va.pair)));
+                let detail = told(ra, &steps_to(&ra.m, &ra.lz, va)?);
                 shift("guarantee", &id, before, violated(at(ra, va)?), say, detail, true);
             }
             (Some(vb), None) if in_a && in_b => {
@@ -1166,11 +1157,12 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
                 shift("guarantee", &id, violated(at(rb, vb)?), Value::from("holds"), say, Vec::new(), false);
             }
             (Some(vb), Some(va)) if in_a && in_b => {
-                let (pb, pa) = (steps_to(&rb.m, &rb.ex, vb)?, steps_to(&ra.m, &ra.ex, va)?);
+                let (pb, pa) = (steps_to(&rb.m, &rb.lz, vb)?, steps_to(&ra.m, &ra.lz, va)?);
                 if same_path(rb, ra, &pb, &pa) {
                     continue;
                 }
-                let say = format!("Still broken, now first in {}: {}.", state_name(ra.g, ra.ex.state(va)), said(&id));
+                let say =
+                    format!("Still broken, now first in {}: {}.", state_name(ra.g, ra.lz.ex.state(va.pair)), said(&id));
                 shift("guarantee", &id, violated(at(rb, vb)?), violated(at(ra, va)?), say, told(ra, &pa), false);
             }
             (Some(vb), _) if !in_a && in_b => {
@@ -1244,13 +1236,13 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
     let finals: Vec<String> =
         union(stb, sta).into_iter().filter(|id| is_final(member(sta, id)) || is_final(member(stb, id))).collect();
     for id in &finals {
-        let ib = rb.exits.get(id).copied();
-        let ia = ra.exits.get(id).copied();
+        let ib = rb.exits.get(id);
+        let ia = ra.exits.get(id);
         match (ib, ia) {
             (None, Some(ia)) => {
                 let line = fa.state(id).map(exit_line).unwrap_or_default();
                 let say = format!("New way to end: {} ({line}).", state_name(ra.g, id));
-                let detail = told(ra, &steps_to(&ra.m, &ra.ex, ia)?);
+                let detail = told(ra, &steps_to(&ra.m, &ra.lz, ia)?);
                 shift("exit", id, Value::from("unreachable"), Value::from("reachable"), say, detail, false);
             }
             (Some(_), None) => {
@@ -1259,8 +1251,8 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
                 shift("exit", id, Value::from("reachable"), Value::from("unreachable"), say, Vec::new(), false);
             }
             (Some(ib), Some(ia)) => {
-                let pb = steps_to(&rb.m, &rb.ex, ib)?;
-                let pa = steps_to(&ra.m, &ra.ex, ia)?;
+                let pb = steps_to(&rb.m, &rb.lz, ib)?;
+                let pa = steps_to(&ra.m, &ra.lz, ia)?;
                 if same_path(rb, ra, &pb, &pa) {
                     continue;
                 }
@@ -1284,8 +1276,8 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
         if fa.state(id).is_some_and(|st| st.is_final()) {
             continue;
         }
-        let before = if fb.state(id).is_none() { None } else { Some(rb.reached.contains(id)) };
-        let after = ra.reached.contains(id);
+        let before = if fb.state(id).is_none() { None } else { Some(rb.lz.reached(id)) };
+        let after = ra.lz.reached(id);
         let name = state_name(ra.g, id);
         match (before, after) {
             (Some(true), false) => shift(
@@ -1330,11 +1322,11 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
     let state_of = |taken: &str| taken.split('|').next().unwrap_or("").to_string();
     for (kb, ka) in &s.ways {
         let st = state_of(ka);
-        if !rb.reached.contains(&st) || !ra.reached.contains(&st) {
+        if !rb.lz.reached(&st) || !ra.lz.reached(&st) {
             continue;
         }
-        let tb = rb.ex.taken.contains(kb.as_str());
-        let ta = ra.ex.taken.contains(ka.as_str());
+        let tb = rb.lz.ex.taken.contains(kb.as_str());
+        let ta = ra.lz.ex.taken.contains(ka.as_str());
         if tb && !ta {
             let say = format!("{} is never taken any more.", capital(&way_name(ra.g, ka)));
             shift("taken", ka, Value::Bool(true), Value::Bool(false), say, Vec::new(), false);
@@ -1344,35 +1336,35 @@ pub fn flow_behaviour(rb: &FlowRun<'_>, ra: &FlowRun<'_>, s: &FlowStructure) -> 
         }
     }
     for ka in &s.added {
-        if ra.reached.contains(&state_of(ka)) && !ra.ex.taken.contains(ka.as_str()) {
+        if ra.lz.reached(&state_of(ka)) && !ra.lz.ex.taken.contains(ka.as_str()) {
             let say = format!("The new way {} is never taken.", way_name(ra.g, ka));
             shift("taken", ka, Value::Null, Value::Bool(false), say, Vec::new(), false);
         }
     }
 
-    let nb = rb.ex.len();
-    let na = ra.ex.len();
-    if na != nb || ra.ex.starts != rb.ex.starts || ra.moves != rb.moves {
-        let starts = if ra.ex.starts == rb.ex.starts {
-            ra.ex.starts.to_string()
+    let nb = rb.lz.len();
+    let na = ra.lz.len();
+    if na != nb || ra.lz.ex.starts != rb.lz.ex.starts || ra.moves != rb.moves {
+        let starts = if ra.lz.ex.starts == rb.lz.ex.starts {
+            ra.lz.ex.starts.to_string()
         } else {
-            format!("{} → {}", rb.ex.starts, ra.ex.starts)
+            format!("{} → {}", rb.lz.ex.starts, ra.lz.ex.starts)
         };
-        let say = if na == nb && ra.ex.starts == rb.ex.starts {
+        let say = if na == nb && ra.lz.ex.starts == rb.lz.ex.starts {
             format!(
-                "The same {na} situations, with {} moves between them (was {}): what changed connects situations that were already reachable.",
+                "The same {na} situations, with {} moves between them (was {}): what changed connects situations that were already told apart.",
                 ra.moves, rb.moves
             )
         } else {
             format!(
-                "Situations the model can reach: {nb} → {na}, from {starts} starting situations; moves between them: {} → {}.",
+                "Situations the check tells apart: {nb} → {na}, from {starts} starting situations; moves between them: {} → {}.",
                 rb.moves, ra.moves
             )
         };
         let counts = |n: usize, r: &FlowRun<'_>| {
             Value::Object(Object::from_iter([
                 ("situations", Value::from(n)),
-                ("starts", Value::from(r.ex.starts)),
+                ("starts", Value::from(r.lz.ex.starts)),
                 ("moves", Value::from(r.moves)),
             ]))
         };
@@ -1401,7 +1393,7 @@ pub fn flow_same_behaviour(r: &FlowRun<'_>) -> String {
     .filter(|x| !x.is_empty())
     .collect();
     let lead = if parts.is_empty() { String::new() } else { format!("{}, ", join_words(&parts)) };
-    format!("Nothing: {lead}in the same {} situations.", r.ex.len())
+    format!("Nothing: {lead}in the same {} situations.", r.lz.len())
 }
 
 #[cfg(test)]
