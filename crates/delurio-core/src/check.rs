@@ -27,7 +27,7 @@ use crate::js::{self, Object, Value};
 use crate::kit::{Kit, resolve_kit};
 use crate::lazy::Lazy;
 use crate::live::unread;
-use crate::model::Model;
+use crate::model::{Model, untaken_in};
 use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
@@ -572,7 +572,15 @@ fn way_words(state: &str, event: Option<&str>, i: usize, many: bool, target: &st
 /// (`neverTaken: <why>`); one that says so is taken by none (SPEC.md §2). A transition that leaves a state no situation
 /// reaches is `state-unreachable`'s; one that only toggles what a screen folds away (`toggles`, `screen_only_groups`)
 /// is not held to it, as the walk gives such a variable only the value it starts with.
-fn never_taken(g: &Graph, ex: &Lazy, toggles: &HashSet<String>, file: &str, text: &str, id: &str) -> Vec<CheckResult> {
+fn never_taken(
+    g: &Graph,
+    m: &Model,
+    ex: &Lazy,
+    toggles: &HashSet<String>,
+    file: &str,
+    text: &str,
+    id: &str,
+) -> Vec<CheckResult> {
     let mut out = Vec::new();
     for (name, st) in g.flow().states() {
         if !ex.reached(name) {
@@ -608,9 +616,14 @@ fn never_taken(g: &Graph, ex: &Lazy, toggles: &HashSet<String>, file: &str, text
             }
             let words = way_words(name, event, i, many, &a.target_text());
             let message = match (taken, why) {
-                (false, None) => format!(
-                    "{words} is taken by no situation the flow starts in, though {name} is reached: its guard holds in none of them, or wherever it holds a transition before it is taken; take it out, or say why the model never takes it (neverTaken: <why>) (SPEC.md §2)"
-                ),
+                (false, None) => {
+                    let because = untaken_in(m, ex, &key).unwrap_or_else(|| {
+                        "its guard holds in none of them, or wherever it holds a transition before it is taken".into()
+                    });
+                    format!(
+                        "{words} is taken by no situation the flow starts in, though {name} is reached: {because}; take it out, or say why the model never takes it (neverTaken: <why>) (SPEC.md §2)"
+                    )
+                }
                 (true, Some(why)) => format!(
                     "{words} says it is never taken ({why}), but a situation the flow starts in takes it; take out its neverTaken (SPEC.md §2)"
                 ),
@@ -868,7 +881,7 @@ fn check_flow_parts_walked(
             ));
         }
     }
-    out.extend(never_taken(&g, &ex, &screen_only_groups(&g, &model, &only), &file, &flow_text, &id));
+    out.extend(never_taken(&g, &model, &ex, &screen_only_groups(&g, &model, &only), &file, &flow_text, &id));
     out.extend(steps_without_outcomes(&g, &file, &flow_text, &id));
     out.extend(exits_told_alike(&g, &file, &flow_text, &id));
     let mut warnings: Vec<String> = Vec::new();
@@ -1164,19 +1177,6 @@ fn check_planned(parts: &[DomainPart], doc: &Object, id: &str) -> Vec<CheckResul
     out
 }
 
-// whether a domain's file gives the entity
-fn gives_entity(text: &str, entity: &str) -> bool {
-    read_yaml(text).ok().and_then(|d| d.get_object("entities").map(|e| e.contains_key(entity))).unwrap_or(false)
-}
-
-/// a domain as `checkDomains` reads it: its directory, its files, and the files read as one
-struct ReadDomain {
-    dir: String,
-    parts: Vec<DomainPart>,
-    merged: MergedDomain,
-}
-
-impl ReadDomain {
 /// Each entity that `delurio extract` writes has the fields of its table (SPEC.md §5, Generated from the code). A file
 /// written by hand adds to those: a field of its own there is a name mistyped or one the code no longer has, whose
 /// marks, a `sensitivity` among them, are on nothing; unless it says it is `planned`. A field that says so and that the
@@ -1252,6 +1252,19 @@ fn check_generated_fields(parts: &[DomainPart], doc: &Object, id: &str) -> Vec<C
     out
 }
 
+// whether a domain's file gives the entity
+fn gives_entity(text: &str, entity: &str) -> bool {
+    read_yaml(text).ok().and_then(|d| d.get_object("entities").map(|e| e.contains_key(entity))).unwrap_or(false)
+}
+
+/// a domain as `checkDomains` reads it: its directory, its files, and the files read as one
+struct ReadDomain {
+    dir: String,
+    parts: Vec<DomainPart>,
+    merged: MergedDomain,
+}
+
+impl ReadDomain {
     /// `merged.id ?? rel(dir)`
     fn id(&self) -> String {
         self.merged.id.clone().unwrap_or_else(|| rel(&self.dir))
@@ -1315,6 +1328,7 @@ fn check_domains(files: &[String]) -> Vec<CheckResult> {
         }
         out.extend(check_server_functions(&d.parts, &d.merged.doc, &id));
         out.extend(check_planned(&d.parts, &d.merged.doc, &id));
+        out.extend(check_generated_fields(&d.parts, &d.merged.doc, &id));
         for p in check_domain_names(&d.parts, &d.merged.doc, &id, &|entity: &str| elsewhere(&id, entity)) {
             let notes = p
                 .notes
@@ -1328,7 +1342,6 @@ fn check_domains(files: &[String]) -> Vec<CheckResult> {
             dirs_of.entry(mid.clone()).or_default().push(d.dir.clone());
         }
     }
-        out.extend(check_generated_fields(&d.parts, &d.merged.doc, &id));
     for (id, dirs) in &dirs_of {
         for dir in dirs.iter().skip(1) {
             let Some(file) = in_reading_order(by_dir.get(dir).map_or(&[][..], Vec::as_slice)).into_iter().next() else {

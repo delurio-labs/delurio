@@ -58,7 +58,11 @@ pub fn render_mermaid(g: &Graph, ex: &Exploration) -> String {
     for e in collect_edges(g, ex) {
         // "never taken" belongs in the label: after an arrow with no `:` Mermaid read its words as two more states
         let said = e.labels.iter().map(|l| clean(l)).collect::<Vec<_>>().join(", ");
-        let label = if e.unused { js::trim(&format!("{said} (never taken)")).to_string() } else { said };
+        let label = match (e.unused, &e.never_taken) {
+            (false, _) => said,
+            (true, None) => js::trim(&format!("{said} (never taken)")).to_string(),
+            (true, Some(why)) => js::trim(&format!("{said} ({})", clean(&format!("never taken: {why}")))).to_string(),
+        };
         let tail = if label.is_empty() { String::new() } else { format!(": {label}") };
         lines.push(format!("  {} --> {}{tail}", id(&e.from), id(&e.to)));
     }
@@ -102,6 +106,32 @@ mod tests {
         let m = Model::new(g.flow.clone());
         let ex = explore(&m, None, None).unwrap();
         assert_eq!(render_mermaid(&g, &ex), include_str!("../tests/fixtures/sign-out-flow.mmd"));
+    }
+
+    #[test]
+    fn a_transition_never_taken_is_drawn_with_its_reason() {
+        use delurio_core::graph::load_with;
+        use delurio_core::model::{Model, explore};
+        let flow = |never: &str| {
+            format!(
+                "schema: delurio-graph/0\nkind: flow\nid: t\ncontext: {{ paid: {{ values: [false, true], initial: any }} }}\ninitial: a\nstates:\n  a:\n    always:\n      - {{ guard: paid, target: b }}\n      - {{ guard: 'not paid', target: b }}\n      - {{ target: c{never} }}\n  b: {{ type: final }}\n  c: {{ type: final }}\n"
+            )
+        };
+        let drawn = |never: &str| {
+            let text = flow(never);
+            let read = |file: &str| match file {
+                "flow.yaml" => Ok(text.clone()),
+                _ => Err(delurio_core::error::Error::graph(format!("no {file}"), None)),
+            };
+            let g = load_with("t", &read, &|file| file == "flow.yaml").expect("the graph loads");
+            let ex = explore(&Model::new(g.flow.clone()), None, None).expect("the flow is walked");
+            render_mermaid(&g, &ex)
+        };
+        assert!(drawn("").contains("  a --> c: otherwise (never taken)\n"));
+        let said = drawn(", neverTaken: 'keeps the list whole: paid is one or the other'");
+        assert!(
+            said.contains("  a --> c: otherwise (never taken - keeps the list whole - paid is one or the other)\n")
+        );
     }
 
     #[test]

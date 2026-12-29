@@ -18,6 +18,7 @@ use crate::error::{Error, ErrorKind, ErrorPlace, Result};
 use crate::expr::{Expr, Op, parse_expr};
 use crate::graph::{Flow, Transition, alternatives, row_field, transition_path};
 use crate::js::{self, Object, Value};
+use crate::lazy::Lazy;
 
 /// `new ModelError(message, place)`: a flow that cannot be explored; `place` says where in flow.yaml, when it is known
 /// (SPEC.md §10)
@@ -2472,52 +2473,40 @@ fn unreached_state(m: &Model, state: &str) -> String {
     }
 }
 
-/// Why no situation the walk reached takes a transition (`<state>|<event or always>|<alternative>`): its state is
-/// reached by none; its guard holds in none of those in its state; wherever it holds, an alternative before it holds
-/// too and is taken; or the walk may not take it (`keep`).
-fn untaken(m: &Model, ex: &Exploration, key: &str) -> Result<String> {
+/// the transition a key names (`<state>|<event or always>|<alternative>`): the alternatives it is one of, itself, and
+/// its state's name; None where the flow has none
+fn way_of<'m, 'k>(m: &'m Model, key: &'k str) -> Option<(&'m [Way], &'m Way, &'k str)> {
     let mut parts = key.rsplitn(3, '|');
-    let (Some(_), Some(event), Some(state)) = (parts.next(), parts.next(), parts.next()) else {
-        return Ok("it is no transition of the flow".into());
-    };
-    if !ex.at_state.contains_key(state) {
-        return Ok(format!("it leaves {state}, which no situation reaches"));
-    }
+    let (Some(_), Some(event), Some(state)) = (parts.next(), parts.next(), parts.next()) else { return None };
     let event = if event == "always" { None } else { Some(event) };
-    let Some(group) = m
-        .ways
-        .get(m.state_index(state) as usize)
-        .and_then(|w| w.groups.iter().find(|g| g.first().is_some_and(|w| w.event.as_deref() == event)))
-    else {
-        return Ok("it is no transition of the flow".into());
-    };
-    let Some(way) = group.iter().find(|w| w.taken.as_ref() == key) else {
-        return Ok("it is no transition of the flow".into());
-    };
-    let mut holds = false;
-    let mut before: Vec<&Way> = Vec::new();
-    for i in 0..ex.len() {
-        if ex.state(i) != state {
-            continue;
-        }
-        let ctx = ex.ctx(i);
-        if !m.passes(way, state, &ctx)? {
-            continue;
-        }
-        holds = true;
-        for w in group.iter().take_while(|w| w.alt < way.alt) {
-            if m.passes(w, state, &ctx)? {
-                if !before.iter().any(|b| b.alt == w.alt) {
-                    before.push(w);
-                }
-                break;
-            }
+    let ways = m.ways.get(m.state_index(state) as usize)?;
+    let group = ways.groups.iter().find(|g| g.first().is_some_and(|w| w.event.as_deref() == event))?;
+    let way = group.iter().find(|w| w.taken.as_ref() == key)?;
+    Some((group, way, state))
+}
+
+/// whether a transition's guard holds in a situation and, where it does, the first alternative before it whose guard
+/// holds there too, which is taken in its place
+fn held_with<'m>(m: &Model, group: &'m [Way], way: &Way, state: &str, ctx: &[u16]) -> Result<Option<Option<&'m Way>>> {
+    if !m.passes(way, state, ctx)? {
+        return Ok(None);
+    }
+    for w in group.iter().take_while(|w| w.alt < way.alt) {
+        if m.passes(w, state, ctx)? {
+            return Ok(Some(Some(w)));
         }
     }
-    let rule = if event.is_none() { "rule" } else { "alternative" };
+    Ok(Some(None))
+}
+
+/// the reason in words: whether its guard holds in some situation of its state, and the alternatives before it that
+/// are taken where it does, each as `name` says it
+fn untaken_words(way: &Way, state: &str, holds: bool, before: &mut [&Way], name: &dyn Fn(&Way) -> String) -> String {
+    let always = way.event.is_none();
+    let rule = if always { "rule" } else { "alternative" };
     before.sort_by_key(|w| w.alt);
-    let before: Vec<&str> = before.iter().map(|w| &*w.taken).collect();
-    Ok(match (holds, before.as_slice()) {
+    let names: Vec<String> = before.iter().map(|w| name(w)).collect();
+    match (holds, names.as_slice()) {
         (false, _) => {
             let guard = way.guard.as_ref().map_or(String::new(), |g| {
                 format!(" ({})", g.src.as_str().map_or_else(|| js::stringify(&g.src), str::to_string))
@@ -2529,13 +2518,57 @@ fn untaken(m: &Model, ex: &Exploration, key: &str) -> Result<String> {
             format!("wherever its guard holds in {state}, the {rule} before it ({one}) holds too and is taken")
         }
         (true, many) => {
-            let a = if event.is_none() { "a" } else { "an" };
+            let a = if always { "a" } else { "an" };
             format!(
                 "wherever its guard holds in {state}, {a} {rule} before it ({}) holds too and is taken",
                 many.join(", ")
             )
         }
-    })
+    }
+}
+
+/// Why no situation the walk reached takes a transition (`<state>|<event or always>|<alternative>`): its state is
+/// reached by none; its guard holds in none of those in its state; wherever it holds, an alternative before it holds
+/// too and is taken; or the walk may not take it (`keep`).
+fn untaken(m: &Model, ex: &Exploration, key: &str) -> Result<String> {
+    if let Some(state) = key.rsplitn(3, '|').nth(2)
+        && !ex.at_state.contains_key(state)
+    {
+        return Ok(format!("it leaves {state}, which no situation reaches"));
+    }
+    let Some((group, way, state)) = way_of(m, key) else { return Ok("it is no transition of the flow".into()) };
+    let mut holds = false;
+    let mut before: Vec<&Way> = Vec::new();
+    for i in (0..ex.len()).filter(|&i| ex.state(i) == state) {
+        let Some(first) = held_with(m, group, way, state, &ex.ctx(i))? else { continue };
+        holds = true;
+        before.extend(first.filter(|w| !before.iter().any(|b| b.alt == w.alt)));
+    }
+    Ok(untaken_words(way, state, holds, &mut before, &|w| w.taken.to_string()))
+}
+
+/// `untaken`, over the walk `check` makes: the same reason, of every situation its pairs stand for, an alternative
+/// named by its place, from 1. None where nothing can be said: the flow has no such transition, or a guard cannot be
+/// read.
+pub(crate) fn untaken_in(m: &Model, lz: &Lazy, key: &str) -> Option<String> {
+    let (group, way, state) = way_of(m, key)?;
+    let pairs = lz.in_state(m.state_index(state));
+    let mut holds = false;
+    let mut before: Vec<&Way> = Vec::new();
+    // each search finds an alternative that none before it found, so there are no more searches than alternatives
+    loop {
+        let found = lz.first(m, pairs, &mut |state, ctx| match held_with(m, group, way, state, ctx) {
+            Err(_) => Some(None),
+            Ok(None) => None,
+            Ok(Some(None)) => (!holds).then_some(Some(None)),
+            Ok(Some(Some(w))) => (!before.iter().any(|b| b.alt == w.alt)).then_some(Some(Some(w))),
+        });
+        let Some((_, found)) = found else { break };
+        holds = true;
+        before.extend(found.value?);
+    }
+    let rule = if way.event.is_none() { "rule" } else { "alternative" };
+    Some(untaken_words(way, state, holds, &mut before, &|w| format!("{rule} {}", w.alt + 1)))
 }
 
 /// a structure that holds contexts (a configuration, a step, an exploration, a story's steps), written with each

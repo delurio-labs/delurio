@@ -43,7 +43,7 @@ mutate() {
 
 mutate unmarked 's/, neverTaken: "[^"]*"//'
 test "$(grep -c ': error: ' "$TMPDIR_CASE/unmarked.txt")" -eq 1
-grep -F 'unmarked/flow.yaml:17:9: error: rule 5 of checking'"'"'s always, to charging, is taken by no situation the flow starts in' "$TMPDIR_CASE/unmarked.txt" | grep -F '[transition-never-taken]'
+grep -F 'unmarked/flow.yaml:17:9: error: rule 5 of checking'"'"'s always, to charging, is taken by no situation the flow starts in, though checking is reached: wherever its guard holds in checking, a rule before it (rule 1, rule 2, rule 3, rule 4) holds too and is taken; take it out' "$TMPDIR_CASE/unmarked.txt" | grep -F '[transition-never-taken]'
 
 mutate stale 's/{ guard: paid, target: already_paid }/{ guard: paid, target: already_paid, neverTaken: "said in error" }/'
 test "$(grep -c ': error: ' "$TMPDIR_CASE/stale.txt")" -eq 1
@@ -65,7 +65,7 @@ grep -F 'alike/flow.yaml:25:3: note: exit access_denied.scope tells the same' "$
 # a guard whose two conditions exclude each other: the transition is never taken, and the exit it alone leads to is
 # reached by no situation
 mutate never 's/{ guard: paid, target: already_paid }/{ guard: "paid and not paid", target: already_paid }/'
-grep -F 'never/flow.yaml:15:9: error: rule 3 of checking'"'"'s always, to already_paid, is taken by no situation' "$TMPDIR_CASE/never.txt" | grep -F '[transition-never-taken]'
+grep -F 'never/flow.yaml:15:9: error: rule 3 of checking'"'"'s always, to already_paid, is taken by no situation the flow starts in, though checking is reached: its guard (paid and not paid) holds in no situation that reaches checking; take it out' "$TMPDIR_CASE/never.txt" | grep -F '[transition-never-taken]'
 grep -F 'never/flow.yaml:24:3: error: state already_paid is reached by no situation' "$TMPDIR_CASE/never.txt" | grep -F '[state-unreachable]'
 
 # a state that waits for another flow goes on by its outcomes, whatever their events (qauth-authorize's login): every
