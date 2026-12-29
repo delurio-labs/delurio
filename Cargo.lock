@@ -538,6 +538,7 @@ dependencies = [
  "delurio-core",
  "delurio-page",
  "indexmap",
+ "libc",
  "libmimalloc-sys2",
  "mimalloc-safe",
  "napi",
