@@ -8,6 +8,8 @@ export interface VizEdge {
     kind: EdgeKind;
     leave: boolean;
     unused: boolean;
+    /** Why no situation takes it, in the graph's own words (`neverTaken`), where it is `unused` and says so. */
+    neverTaken?: string;
 }
 export type NodeKind = 'server' | 'screen' | 'subflow' | 'exit';
 export declare const BY: Record<string, string>;

@@ -237,6 +237,12 @@ pub fn spine_svg(
             ));
         }
     }
+    // why a transition that is never taken is written, read by pointing at its line or its label
+    let why = |e: &VizEdge| {
+        e.never_taken
+            .as_ref()
+            .map_or(String::new(), |w| format!("<title>{}</title>", esc(&format!("never taken: {w}"))))
+    };
     for pass in [false, true] {
         for e in &drawn {
             let viz = by_id(e.get("id"));
@@ -246,10 +252,11 @@ pub fn spine_svg(
             }
             let kind = if pass { "main" } else { kind_name(edge) };
             out.push(format!(
-                "<path class=\"edge edge-{kind}{}\" {} d=\"{}\" marker-end=\"url(#arrow-{v}-{kind})\"/>",
+                "<path class=\"edge edge-{kind}{}\" {} d=\"{}\" marker-end=\"url(#arrow-{v}-{kind})\"{}",
                 if edge.unused { " edge-unused" } else { "" },
                 ends(edge),
-                path(e)
+                path(e),
+                if why(edge).is_empty() { "/>".to_string() } else { format!(">{}</path>", why(edge)) }
             ));
         }
     }
@@ -261,10 +268,11 @@ pub fn spine_svg(
         let x = number(label, "x", 0.0);
         let y = number(label, "y", 0.0);
         out.push(format!(
-            "<g class=\"elabel{}{}\" {}><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"4\"/>",
+            "<g class=\"elabel{}{}\" {}>{}<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"4\"/>",
             if is_main(viz) { " elabel-main" } else { "" },
             if edge.kind == EdgeKind::Fail { " elabel-fail" } else { "" },
             ends(edge),
+            why(edge),
             r1(x),
             r1(y),
             num(number(label, "width", 0.0)),

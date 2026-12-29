@@ -33,6 +33,9 @@ pub struct VizEdge {
     pub leave: bool,
     /// no reachable configuration ever takes it
     pub unused: bool,
+    /// why, in the graph's own words, where it is unused and its transitions say so (`neverTaken`, SPEC.md §2)
+    #[serde(rename = "neverTaken", skip_serializing_if = "Option::is_none")]
+    pub never_taken: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -203,17 +206,19 @@ struct Group {
     labels: Vec<String>,
     kinds: Vec<EdgeKind>,
     used: bool,
+    why: Vec<String>,
 }
 
 pub fn collect_edges(g: &Graph, ex: &Exploration) -> Vec<VizEdge> {
     let mut groups: IndexMap<String, Group> = IndexMap::new();
-    let mut add = |from: &str, to: &str, label: Option<String>, kind: EdgeKind, used: bool| {
+    let mut add = |from: &str, to: &str, label: Option<String>, kind: EdgeKind, used: bool, why: Option<&str>| {
         let grp = groups.entry(format!("{from}>{to}")).or_insert_with(|| Group {
             from: from.to_string(),
             to: to.to_string(),
             labels: Vec::new(),
             kinds: Vec::new(),
             used: false,
+            why: Vec::new(),
         });
         if let Some(label) = label
             && !grp.labels.contains(&label)
@@ -224,6 +229,11 @@ pub fn collect_edges(g: &Graph, ex: &Exploration) -> Vec<VizEdge> {
             grp.kinds.push(kind);
         }
         grp.used = grp.used || used;
+        if let Some(why) = why.map(js::trim).filter(|w| !w.is_empty())
+            && !grp.why.iter().any(|w| w == why)
+        {
+            grp.why.push(why.to_string());
+        }
     };
     let field = |a: &Transition<'_>, k: &str| -> Option<Value> {
         match a {
@@ -244,6 +254,7 @@ pub fn collect_edges(g: &Graph, ex: &Exploration) -> Vec<VizEdge> {
                 Some(label),
                 EdgeKind::Route,
                 ex.taken.contains(&*format!("{name}|always|{i}")),
+                field(&a, "neverTaken").as_ref().and_then(Value::as_str),
             );
         }
         for (event, spec) in st.on() {
@@ -263,10 +274,12 @@ pub fn collect_edges(g: &Graph, ex: &Exploration) -> Vec<VizEdge> {
                 };
                 let target = a.target_text();
                 let used = ex.taken.contains(&*format!("{name}|{event}|{i}"));
-                add(name, &target, label, kind, used);
+                let why = field(&a, "neverTaken");
+                let why = why.as_ref().and_then(Value::as_str);
+                add(name, &target, label, kind, used, why);
                 if let Some(starts) = a.starts() {
                     let flow = starts.get("flow").map_or_else(|| "undefined".to_string(), js::to_js_string);
-                    add(name, &target, Some(format!("starts {flow}")), kind, used);
+                    add(name, &target, Some(format!("starts {flow}")), kind, used, why);
                 }
             }
         }
@@ -278,6 +291,7 @@ pub fn collect_edges(g: &Graph, ex: &Exploration) -> Vec<VizEdge> {
             kind: order.into_iter().find(|k| grp.kinds.contains(k)).unwrap_or(EdgeKind::System),
             leave: g.flow().state(&grp.to).is_some_and(|s| s.leaves_page()),
             unused: !grp.used,
+            never_taken: (!grp.used && !grp.why.is_empty()).then(|| grp.why.join("; ")),
             from: grp.from,
             to: grp.to,
             labels: grp.labels,
