@@ -1044,10 +1044,11 @@ then two releases.
 folders, `check.strict: true` and the baseline where the folder holds one. It never moves a pin that is written. It
 writes the pinned release's schemas into `.delurio/schemas/`, adds `.delurio/` to `.gitignore`, and points VS Code's
 `.vscode/settings.json` at them (`./.delurio/schemas/graph.schema.json`, `catalog.schema.json` and `config.schema.json`
-for `delurio.yaml`), keeping its other settings. The settings name no version. In a repository where `.delurio/` exists,
-every command keeps `.delurio/schemas/` the pinned release's, so the editor moves when the pin moves, offline once the
-release is in the cache. `delurio lsp` reads the same file and puts its diagnostic on the `delurio` line when it does not
-serve the pinned release.
+for `delurio.yaml`), keeping its other settings and the patterns a delurio schema already has there: it adds only its own
+that are missing. The settings name no version. In a repository where `.delurio/` exists, every command keeps
+`.delurio/schemas/` the pinned release's, so the editor moves when the pin moves, offline once the release is in the
+cache. `delurio lsp` reads the same file and puts its diagnostic on the `delurio` line when it does not serve the pinned
+release.
 
 **The panel.** The panel reads the file through the host's API, at the commit whose graphs it reads, nearest to the
 project's graphs folder: it checks with the release `delurio` names and the baseline `check.baseline` names, and runs

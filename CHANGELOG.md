@@ -2,6 +2,10 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+- `delurio init` keeps the patterns `.vscode/settings.json` already gives a delurio schema, in `yaml.schemas` and for the catalogs in `json.schemas`, and adds only its own that are missing. It replaced them with its own shorter list, so a repository with graphs outside `graphs/` lost them at each run. What to do on an upgrade: nothing; a list restored by hand after `init` stays as it is.
+
 ## 0.31.0 (2026-12-29)
 
 `delurio replay --gallery` captures every state of the flows on the running app and holds each capture to a baseline committed in the repository, on a laptop or in a CI job that keeps no secret. The binding's schema takes a new key, `gallery` (SPEC.md §7, The gallery), so it bumps the minor.
