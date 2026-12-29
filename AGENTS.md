@@ -8,6 +8,8 @@ format; [README.md](README.md) is what the commands do.
 - `crates/delurio-core`: the checker, every rule of SPEC.md; it reads a folder through `sources` (the disk, or the disk
   with an editor's unsaved buffers over it), and checks a folder whole or in parts (`units`: each graph folder alone,
   and the files of none together).
+- `crates/delurio-attest`: whether a fetched binary is delurio's own release, by its Sigstore attestation; the CLI and
+  the desktop editor both ask it. It holds Sigstore's certificates and keys in `src/trusted_root.json`.
 - `crates/delurio-page`: a graph's page (the ELK layout in QuickJS, the watcher).
 - `crates/delurio-extract`: `delurio extract`, a domain's part from Drizzle tables and Zod schemas. The one crate that runs
   a project's code, in a Node child with no environment, network or writes (`src/node.rs`); `src/reader.mjs` reports
@@ -55,6 +57,11 @@ A pull request says what it was verified on: the commands, and the systems.
 One change a commit, its subject `<area>: <what it does now>`, in words a reader of the history understands without the
 diff (`delurio.yaml: the pinned release gets copies of the process's stdin, stdout and stderr`). A pull request is
 merged by rebase. A release is its own pull request (the version and CHANGELOG.md), then a signed tag `v<version>`.
+
+Before a release's pull request, the desktop's (`desktop-v<version>`) as the CLI's, `node
+tests/supply-chain/sigstore-root.mjs` says whether the certificates and keys of Sigstore that delurio is built with are
+still the ones Sigstore publishes; `--write` takes the new ones, in a commit of their own. A delurio built with old ones
+refuses the releases attested with the new. CI warns of it, and `release.yml` publishes nothing from such a tag.
 
 A package's first release from CI has one step before the tag: npm drops a trusted publisher that has not published
 within 2 days of being made ([npm's docs](https://docs.npmjs.com/trusted-publishers)), and an expired one cannot be

@@ -109,8 +109,22 @@ jobs:
           path: out/
           if-no-files-found: error
 
+  # a release is built with the certificates and keys Sigstore publishes now, or it would refuse the releases after it
+  # (crates/delurio-attest); every job that publishes waits for this one
+  sigstore-root:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/supply-chain/sigstore-root.mjs
+
   github-release:
-    needs: build
+    needs: [build, sigstore-root]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
@@ -156,7 +170,7 @@ jobs:
             delurio-* SHA256SUMS attestation.sigstore.json
 
   npm:
-    needs: build
+    needs: [build, sigstore-root]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     environment: npm
@@ -227,7 +241,7 @@ jobs:
           cd alias && npm stage publish --access public
 
   image:
-    needs: build
+    needs: [build, sigstore-root]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
