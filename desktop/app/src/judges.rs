@@ -11,7 +11,7 @@ use delurio_check::child::Release;
 use delurio_core::{
     check::VERSION,
     config,
-    release::{self, FETCHED_SINCE, LSP_SINCE},
+    release::{FETCHED_SINCE, LSP_SINCE},
 };
 use delurio_desktop_source::{Downloads, NotFetched, Origin, OwnCopy, Pin, Pins};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
@@ -114,7 +114,7 @@ enum Chosen {
 }
 
 fn kept(version: &str, cx: &App) -> Option<String> {
-    release::kept(&cx.try_global::<Releases>()?.0, version)
+    delurio_desktop_source::kept(&cx.try_global::<Releases>()?.0, version)
 }
 
 /// Whether this version has a language server. An older one checks on save.

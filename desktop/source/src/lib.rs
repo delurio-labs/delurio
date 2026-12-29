@@ -35,7 +35,7 @@ pub use listing::{Entry, Listing};
 pub use own_copy::OwnCopy;
 pub use pins::{Pin, Pins};
 pub use recent::{Kind, Looked, Recents, RecentsFile, Row};
-pub use releases::{NotFetched, Origin, Releases, start_program};
+pub use releases::{NotFetched, Origin, Releases, kept, start_program};
 pub use save::SaveError;
 pub use settings::{Downloads, Language, Problem, Settings, SettingsFile, Theme};
 pub use usage::SaveDays;

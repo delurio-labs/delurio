@@ -112,6 +112,46 @@ pub fn start_program(command: &mut Command) -> io::Result<Child> {
     }
 }
 
+/// The binary of a release that is in the cache and may run: neither it nor a folder it is kept in, up to the cache's own,
+/// is one that somebody else could have put there or can change. Elsewhere than on Unix only whether it is there is
+/// looked at.
+#[must_use]
+pub fn kept(cache: &str, version: &str) -> Option<String> {
+    let binary = release::kept(cache, version)?;
+    let open =
+        open_to_others(cache, version).or_else(|| is_open_to_others(Path::new(&binary)).then(|| (&binary).into()));
+    if let Some(open) = &open {
+        log::warn!("delurio {version} is not run from the cache: others can write {}", open.display());
+    }
+    open.is_none().then_some(binary)
+}
+
+/// The first of the folders a release is kept in, from the cache's own, that somebody else can put a file into.
+fn open_to_others(cache: &str, version: &str) -> Option<PathBuf> {
+    let folder = PathBuf::from(release::release_dir(cache, version));
+    let folders = [Some(Path::new(cache)), folder.parent(), Some(&folder)];
+    folders.into_iter().flatten().find(|folder| is_open_to_others(folder)).map(Path::to_owned)
+}
+
+/// Whether somebody else than the person and root owns the file or folder, or can write it. One that is not there is not.
+#[cfg(unix)]
+fn is_open_to_others(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(metadata) = fs::metadata(path) else { return false };
+    let me = rustix::process::geteuid().as_raw();
+    let (owner, group, mode) = (metadata.uid(), metadata.gid(), metadata.mode());
+    // in a folder like /tmp nobody moves what is another's
+    let is_sticky = metadata.is_dir() && mode & 0o1000 != 0;
+    // many systems give each person a group of their own, of the same number, that writes what they write
+    let is_written = mode & 0o002 != 0 || (mode & 0o020 != 0 && group != me);
+    ![me, 0].contains(&owner) || (is_written && !is_sticky)
+}
+
+#[cfg(not(unix))]
+fn is_open_to_others(_: &Path) -> bool {
+    false
+}
+
 /// Why it did not come, for the log.
 #[derive(Debug, thiserror::Error)]
 enum Problem {
@@ -123,6 +163,8 @@ enum Problem {
     Web(#[from] ureq::Error),
     #[error("{0}")]
     File(#[from] io::Error),
+    #[error("others can write {}, where it would be kept", .0.display())]
+    Shared(PathBuf),
     #[error("it has no binary for this platform")]
     NoBinary,
     #[error("a file of it is larger than any release's")]
@@ -227,7 +269,10 @@ impl Releases {
         if !config::is_release(version) {
             return Err(Problem::Unreleased);
         }
-        if release::kept(&self.cache, version).is_some() {
+        if let Some(folder) = open_to_others(&self.cache, version) {
+            return Err(Problem::Shared(folder));
+        }
+        if kept(&self.cache, version).is_some() {
             return Ok(());
         }
         let asset = release::asset(version).ok_or(Problem::NoBinary)?;
@@ -265,7 +310,7 @@ impl Releases {
         // closed first: a file that is open to be written cannot run
         match new.into_temp_path().persist(release::binary_in(&folder.to_string_lossy())) {
             // the command line may have put it there meanwhile, and Windows keeps one that runs
-            Err(_) if release::kept(&self.cache, version).is_some() => Ok(()),
+            Err(_) if kept(&self.cache, version).is_some() => Ok(()),
             done => Ok(done.map_err(|error| error.error)?),
         }
     }
@@ -510,6 +555,38 @@ mod tests {
             assert_eq!(server.fetch(), Err(reason), "{what}");
             assert!(server.asked() > asked, "{what}");
         }
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn what_others_could_have_put_in_the_cache_does_not_run() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let open = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+
+        let server = server(release_of(BINARY))?;
+        assert_eq!(server.fetch(), Ok(()));
+        let (cache, binary) = (server.releases.cache.clone(), server.files().remove(0));
+        let is_kept = || kept(&cache, "0.28.0").is_some();
+        assert!(is_kept());
+        // a program that others can change is fetched again
+        fs::write(&binary, "theirs")?;
+        open(&binary, 0o777)?;
+        assert!(!is_kept());
+        assert_eq!(server.fetch(), Ok(()));
+        assert!(is_kept() && fs::read(&binary)? == BINARY);
+        // in a folder that others can write, nothing is fetched either
+        let asked = server.asked();
+        for folder in binary.ancestors().skip(1).take(3) {
+            open(folder, 0o777)?;
+            assert!(!is_kept(), "{}", folder.display());
+            assert_eq!(server.fetch(), Err(NotFetched::Failed), "{}", folder.display());
+            open(folder, 0o1777)?;
+            assert!(is_kept(), "{}: they cannot move what is not theirs", folder.display());
+            open(folder, 0o755)?;
+        }
+        assert_eq!(server.asked(), asked);
+        assert!(is_kept());
         Ok(())
     }
 
