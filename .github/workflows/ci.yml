@@ -41,6 +41,11 @@ jobs:
           node-version: 26.13.1
       - run: node tests/supply-chain/crates-age.mjs
       - run: node tests/supply-chain/npm-age.mjs
+      # said and not failed: Sigstore may replace them on any day, and a release is held to them (release.yml)
+      - name: Sigstore's certificates and keys are the ones it publishes now
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/supply-chain/sigstore-root.mjs || echo "::warning::before the next release, node tests/supply-chain/sigstore-root.mjs --write"
 
   # the npm package as npm installs it: the main package and this platform's addon package, packed, installed into a
   # project of their own, and held to the module API delurio's own code relies on
