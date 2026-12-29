@@ -50,18 +50,24 @@ program, change a file outside it, or leave the computer. Where that does not ho
   - What came is no program, and is not in the release's place in the cache, before both hold.
   - The attestation is a Sigstore bundle, published with the release. The app checks its certificate, its signature and
     its entry in the public log, with no connection, against the certificates and keys of Sigstore that the app was
-    built with. When Sigstore replaces those, an older app refuses the releases attested with the new ones.
+    built with (`crates/delurio-attest`). When Sigstore replaces those, an older app refuses the releases attested with
+    the new ones, until it is updated. No release of delurio is built with others than Sigstore publishes that day.
   - A release after 0.29.0 with no attestation is refused, on GitHub as on a mirror. So a mirror that holds the
     binaries has to hold `attestation.sigstore.json` too, and cannot choose what runs.
   - The attestation says where a release was built, not that it is good: whoever can push a version's tag to this
     repository can have one attested.
   - Up to 0.29.0 the releases have no attestation, and the window says so. The checksum comes from the same place as the
     binary, so for these whoever can change what is released, or what a mirror holds, can choose what runs.
-  - The `delurio` command shares the cache and checks the checksum alone. What it put there runs in the app too.
-  - Nothing is checked again before each run, so whoever can write to your cache can choose what runs too.
+  - The `delurio` command shares the cache and checks the same two. Up to 0.31.1 it checked the checksum alone, and what
+    it put there then runs in the app too.
+  - Neither is checked again before each run. On Linux and macOS the app looks instead at who could have put the binary
+    there: it runs none from the cache when somebody other than you and root owns or can write the binary, its folder or
+    a folder above it up to the cache's own, and it downloads none into such a folder. Who can write the folders above
+    the cache is not looked at, nor access control lists, and on Windows nothing of this. The `delurio` command does not
+    look: when `DELURIO_CACHE` names a folder that others can write, they can choose what it runs.
 - **git is asked about the folder, and git's configured commands are never run.** File system monitors, filters,
   external diffs, text converters, hooks and fetches are turned off each time git is asked, whatever the repository's
-  configuration says. The `git` that runs is the first one on your `PATH` that is not in the folder.
+  configuration says. A `git` that does not answer within a minute is ended. The `git` that runs is the first one on your `PATH` that is not in the folder.
 
 ### What it reads and writes
 
@@ -72,6 +78,9 @@ program, change a file outside it, or leave the computer. Where that does not ho
   that a link leads to is read. YAML and JSON nested deeper than 1,000 levels are refused,
   and an expression nested deeper than 100.
 - It writes a file of the folder when you save it. One that a link leads to outside the folder opens read-only.
+  - On Linux and macOS the save opens the file's folder step by step from the one you opened, through no link, and does
+    the rest in there. So somebody else who can write in the folder cannot lead a save out of it by putting a link in a
+    folder's place meanwhile. On Windows the path is looked at and then used, and between the two they could.
 - **A read-only file is protected in the document itself,** not only in how it is drawn. A screen reader, or any program
   that uses the accessibility tree, can ask to set a text. For a file that is generated, outside the folder or not yours
   to write, that is refused, and a save looks at the file again.
@@ -85,7 +94,7 @@ program, change a file outside it, or leave the computer. Where that does not ho
 - The settings are in `~/.config/delurio/desktop.toml`. The journal of edits you have not saved,
   the log, the crash files, the folders you opened and the number of days with a save are in `~/.local/state/delurio`.
   The journal holds the text of your edits. The log and the crash files leave out what looks like a token, and home
-  folders.
+  folders. On Linux and macOS a crash file can be read by you alone.
 
 ### What other programs can see and do
 
