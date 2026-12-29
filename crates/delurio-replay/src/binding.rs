@@ -233,6 +233,14 @@ impl Binding {
             .unwrap_or_default()
     }
 
+    /// Where the baselines of its gallery are, as written (SPEC.md §7, `gallery.baseline`): relative to its own file, and
+    /// `gallery/<flow id>` beside it where it says nothing.
+    pub fn baselines(&self) -> PathBuf {
+        let folder = self.file.parent().unwrap_or(Path::new("/"));
+        let written = self.raw.get("gallery").and_then(|g| g.get_str("baseline")).filter(|b| !b.is_empty());
+        normal(&written.map_or_else(|| folder.join("gallery").join(&self.flow), |b| folder.join(b)))
+    }
+
     /// How long each of its commands may run (SPEC.md §7, `commands.timeout`).
     pub fn command_time(&self) -> std::time::Duration {
         let seconds = self.raw.get("commands").and_then(|c| c.get("timeout")).and_then(Value::as_f64);

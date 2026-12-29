@@ -12,6 +12,15 @@ While the version is 0.x, a release that can judge the same graphs differently (
 - `delurio lsp` takes three settings in `initializationOptions`, for an agent that saves at every edit: `check.onSave: "unit"` checks the saved file's flow alone, `findings.least` (`note`, `warning`, `error`) is the least level published, and `findings.stale: "hide"` takes a finding older than the text back rather than sending it again with its age. Without them it serves as before.
 - What to do on an upgrade: nothing. A guard that is refused is written so that it names each guard once.
 
+`delurio replay --gallery` captures every state of the flows on the running app and holds each capture to a baseline committed in the repository, on a laptop or in a CI job that keeps no secret. The binding's schema takes a new key, `gallery`, so it bumps the minor.
+
+- `--gallery` captures each state with a screen in each theme and width of the binding's `gallery`, scans it for WCAG 2.2 AA, and exits 0 only when every state is captured and each capture is its baseline's. A state that was not reached, and a capture that failed, changed or is new, is named with its flow and exits 1. `--a11y fail` fails on a finding too; `--a11y off` scans nothing.
+- `--update-baselines` makes the captures the baselines once every flow is walked, takes away those of states, themes and widths that are gone, and says which files it changed. A run that could not finish, was refused or was interrupted changes none.
+- The page of the captures (`index.html`), `gallery.md`, `gallery.json` and the pictures, what changed among them, are written under `.delurio/gallery/`. No capture and no baseline is kept by delurio.
+- A baseline folder outside the repository, through a symbolic link too, is neither read nor written: the gallery cannot run (exit 2).
+- `gallery` in a flow's binding (SPEC.md §7, The gallery): `themes`, `widths`, `height`, `fullPage`, `threshold`, `maxDiffRatio` and `baseline`. `check` refused the key before, and now holds it to the schema.
+- What to do on an upgrade: nothing. `delurio replay` without `--gallery` asks for what it asked before.
+
 ## 0.30.0 (2026-12-28)
 
 Code names the part of a graph it rests on, by its name, and `delurio cite` gives that part as the graph has it now (SPEC.md §16, new). `check` holds those names, which are new warnings in a graph's own words, so it bumps the minor.

@@ -96,3 +96,33 @@ fn every_case_as_the_typescript_checker() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// The gallery of a flow's binding (SPEC.md §7, The gallery), as the engine reads it.
+#[test]
+fn a_binding_s_gallery_is_held_to_its_keys() {
+    let errors = |gallery: &str| {
+        let text = format!("kind: binding\nflow: shop.pay\nextends: ../base.binding.yaml\ngallery: {gallery}\n");
+        schemas::validator(SchemaKind::Binding).validate(&yaml::parse_document(&text).doc.to_js()).len()
+    };
+    for good in [
+        "{}",
+        "{ themes: [light, dark, { name: high-contrast, forcedColors: active, contrast: more, htmlClass: dark hc }] }",
+        "{ widths: [390, 1280], height: 800, fullPage: false, threshold: 0, maxDiffRatio: 1, baseline: ../shots }",
+    ] {
+        assert_eq!(errors(good), 0, "{good}");
+    }
+    for bad in [
+        "{ theme: [light] }",
+        "{ themes: [] }",
+        "{ themes: [sepia] }",
+        "{ themes: [{ colorScheme: dark }] }",
+        "{ themes: [{ name: ../up }] }",
+        "{ widths: [0] }",
+        "{ widths: [390, 390] }",
+        "{ widths: [1, 2, 3, 4, 5, 6, 7, 8, 9] }",
+        "{ threshold: 2 }",
+        "{ baseline: '' }",
+    ] {
+        assert_ne!(errors(bad), 0, "{bad}");
+    }
+}
