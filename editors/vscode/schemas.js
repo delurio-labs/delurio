@@ -210,4 +210,4 @@ function contributor({ storage, serving, said = () => undefined, run = execFileS
   };
 }
 
-module.exports = { GRAPH, CONFIG, graphFolders, hasGraphs, projectOf, schemaNameOf, schemasOf, contributor };
+module.exports = { GRAPH, CONFIG, DEFAULT_GRAPHS, SKIPPED, graphFolders, hasGraphs, projectOf, schemaNameOf, schemasOf, contributor };
