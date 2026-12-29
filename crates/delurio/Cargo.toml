@@ -16,6 +16,7 @@ name = "delurio"
 path = "src/main.rs"
 
 [dependencies]
+delurio-attest = { path = "../delurio-attest" }
 delurio-check = { path = "../delurio-check" }
 delurio-core = { path = "../delurio-core" }
 delurio-extract = { path = "../delurio-extract" }

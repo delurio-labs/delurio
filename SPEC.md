@@ -1019,11 +1019,12 @@ another release, the command runs that release instead, with the same arguments,
 - from the user's cache, `$XDG_CACHE_HOME/delurio/cli/<version>/` (`~/Library/Caches/delurio` on macOS,
   `%LOCALAPPDATA%\delurio` on Windows; `DELURIO_CACHE` moves it), and once a release is there no network is needed;
 - or else it fetches it once from the GitHub release `v<version>` of delurio-labs/delurio over HTTPS: the binary of
-  the platform, which every release since 0.11.0 carries, checked against that release's `SHA256SUMS` before it is
-  kept or run. `DELURIO_RELEASES` names a mirror with the same layout: a mirror belongs to a machine or an
+  the platform, which every release since 0.11.0 carries, checked against that release's `SHA256SUMS` and, for a release
+  after 0.29.0, against its attestation (`attestation.sigstore.json`: this repository's workflow built it, at the
+  release's tag) before it is kept or run. `DELURIO_RELEASES` names a mirror with the same layout: a mirror belongs to a machine or an
   organisation, not to a project, so it is not a key of the file;
-- a release that cannot be had (no network, no such release, none built for this platform, a checksum that does not
-  match) runs nothing, never another version: exit 1, naming the file, its line, the release and why;
+- a release that cannot be had (no network, no such release, none built for this platform, a checksum or an attestation
+  that does not hold) runs nothing, never another version: exit 1, naming the file, its line, the release and why;
 - a pinned release older than this one does not read the file: it is given the file's settings as flags.
 
 Nothing of the repository runs: only a release's own binary, never a folder's `node_modules`. `--no-switch` runs the

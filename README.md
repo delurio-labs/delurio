@@ -79,10 +79,13 @@ root. Where it pins another release, the command runs that release with the same
 - from the user's cache, `~/.cache/delurio/cli/<version>/` (`$XDG_CACHE_HOME`; `~/Library/Caches/delurio` on macOS,
   `%LOCALAPPDATA%\delurio` on Windows; `DELURIO_CACHE` moves it), with no network once it is there;
 - or else it fetches the binary of the platform once from the release's GitHub release, with `curl` over HTTPS, and
-  keeps it only once it matches the release's `SHA256SUMS`. `DELURIO_RELEASES` names a mirror with the same layout,
-  `<mirror>/v<version>/<asset>`, an HTTPS address or a folder.
+  keeps it only once it matches the release's `SHA256SUMS` and, for a release after 0.29.0, once its
+  `attestation.sigstore.json` says that this repository's `release.yml` built it at the tag of that version.
+  `DELURIO_RELEASES` names a mirror with the same layout, `<mirror>/v<version>/<asset>`, an HTTPS address or a folder,
+  which holds that file too.
 
-A release that cannot be had (no network, no such release, none for this platform, a checksum that does not match) runs
+A release that cannot be had (no network, no such release, none for this platform, a checksum or an attestation that
+does not hold) runs
 nothing in its place: the command exits 1, naming the file, its line, the release and why. `--no-switch` runs the
 delurio at hand instead, and says on stderr that it is not the pinned one. A release older than 0.27.0 does not read the
 file, and is given its settings as flags. The container image holds the binary alone, with no `curl`: run the image of

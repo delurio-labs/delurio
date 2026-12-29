@@ -1,17 +1,19 @@
 //! What a command takes from the project's file, `delurio.yaml` (SPEC.md §14), before it runs: the release to run, and
 //! the settings it gives `check` and `page` where no flag says otherwise. Every release from 0.27.0 on reads the file
 //! first. Where it pins another release, the command runs that release, with the same arguments, from the user's cache
-//! or else from the GitHub release, its binary checked against the release's SHA256SUMS; a release that cannot be had
-//! runs nothing, never another. Nothing of the repository runs: only a release's own binary.
+//! or else from the GitHub release, its binary checked against the release's SHA256SUMS and, after 0.29.0, its
+//! attestation; a release that cannot be had runs nothing, never another. Nothing of the repository runs: only a release's own binary.
 
 use std::path::Path;
 use std::process::Command;
 
-use delurio_core::check::{VERSION, sha256_hex};
+use delurio_attest::NotAttested;
+use delurio_core::check::{VERSION, sha256_bytes, sha256_hex};
 use delurio_core::config::{self, App, Config, DEFAULT_BASELINE, numbers};
 use delurio_core::nodepath::{cwd, join2, relative};
 use delurio_core::release::{
-    EXE, READS_FILE_SINCE, RELEASES, SUMS, asset, asset_at, binary_in, cache_root, checksum_in, release_dir,
+    ATTESTATION, EXE, READS_FILE_SINCE, RELEASES, SUMS, asset, asset_at, binary_in, cache_root, checksum_in,
+    is_attested, release_dir,
 };
 
 /// the first release that gives a graph's clauses
@@ -194,7 +196,8 @@ fn fetch(at: &str) -> Result<Vec<u8>, String> {
 }
 
 /// The pinned release's binary in the user's cache, fetched into it once where it is not there: the binary of this
-/// platform, checked against the release's SHA256SUMS before it is kept. The reason where it cannot be had.
+/// platform, checked against the release's SHA256SUMS before it is kept and, for a release after the last with none,
+/// against its attestation, which says that delurio's own workflow built it. The reason where it cannot be had.
 pub fn pinned_binary(version: &str) -> Result<String, String> {
     let cache = cache_root().ok_or("there is no cache folder for it (set DELURIO_CACHE)")?;
     let dir = release_dir(&cache, version);
@@ -210,10 +213,22 @@ pub fn pinned_binary(version: &str) -> Result<String, String> {
     let sums = fetch(&asset_at(&base, version, SUMS))?;
     let want = checksum_in(&String::from_utf8_lossy(&sums), &asset)
         .ok_or_else(|| format!("its SHA256SUMS names no {asset}: the release has no binary for this platform"))?;
+    // a release without the attestation it should have is refused, or to leave it out would be a way round it
+    let attestation = if is_attested(version) {
+        let bytes = fetch(&asset_at(&base, version, ATTESTATION)).map_err(|e| {
+            format!("its {ATTESTATION}, which every release after 0.29.0 has, cannot be fetched ({e}): it is not kept")
+        })?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    } else {
+        None
+    };
     let bytes = fetch(&at)?;
     let got = sha256_hex(&bytes);
     if got != want {
         return Err(format!("{asset} has the checksum {got}, and its SHA256SUMS says {want}: it is not kept"));
+    }
+    if let Some(attestation) = attestation {
+        delurio_attest::verify(sha256_bytes(&bytes), version, &attestation).map_err(|e| not_attested(&asset, &e))?;
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{dir}: {e}"))?;
     // written beside, then renamed: a run at the same time sees the whole binary or none
@@ -226,6 +241,14 @@ pub fn pinned_binary(version: &str) -> Result<String, String> {
     }
     std::fs::rename(&part, &binary).map_err(|e| format!("{binary}: {e}"))?;
     Ok(binary)
+}
+
+/// Why a binary is not taken for delurio's own, and what the person may do. What this delurio knows of Sigstore is as old
+/// as it is, so a true release can be refused too.
+fn not_attested(asset: &str, why: &NotAttested) -> String {
+    format!(
+        "{asset} is not attested as delurio's own release ({why}): it is not kept. If delurio {VERSION} is an old one, Sigstore may have replaced the keys it checks with since: a newer delurio has the new ones"
+    )
 }
 
 /// What runs a command in a repository whose file pins `config.version`, where this release is not it: that release,
