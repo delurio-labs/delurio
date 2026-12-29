@@ -33,6 +33,27 @@ updates:
       - dependency-name: "napi*"
         update-types: ["version-update:semver-minor", "version-update:semver-patch"]
 
+  # the desktop editor's workspace, apart from the root: desktop/Cargo.toml, its members and desktop/Cargo.lock, which
+  # names the versions of the root's crates it takes by path, too
+  - package-ecosystem: "cargo"
+    directory: "/desktop"
+    multi-ecosystem-group: "weekly"
+    patterns: ["*"]
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      # GPUI and what is tied to it move by hand, in one change: gpui-kit pins GPUI's crates, desktop/vendor holds
+      # patched copies of three crates at the versions they were made for (vendor/README.md), and lsp-types is the one
+      # gpui-kit's editor takes its answers in. Security updates still come.
+      - dependency-name: "gpui*"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "accesskit*"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "lsp-types"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+
   # .github/workflows: the commit SHA of each `uses:` and the version in the comment beside it
   - package-ecosystem: "github-actions"
     directory: "/"
