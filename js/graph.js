@@ -100,11 +100,14 @@ export function modalAbsent(g, m, modal, state, ctx) {
   return JSON.parse(call(null, () => native.modalAbsentOf(nativeGraph(g), nativeModel(m), outside, String(state), encode(m, ctx))));
 }
 
-export function focusAfter(ui, from, to, pressed, gone) {
-  if (gone !== undefined && gone !== null && !Array.isArray(gone))
-    throw new TypeError('focusAfter: gone is a list of nodes');
-  const left = gone === undefined || gone === null ? undefined : gone.map(String);
-  return JSON.parse(native.focusAfterStep(json(ui), from ?? undefined, String(to), pressed ?? undefined, left));
+export function focusAfter(ui, from, to, pressed, gone, absent) {
+  const nodes = (list, name) => {
+    if (list === undefined || list === null) return undefined;
+    if (!Array.isArray(list)) throw new TypeError(`focusAfter: ${name} is a list of nodes`);
+    return list.map(String);
+  };
+  const [left, before] = [nodes(gone, 'gone'), nodes(absent, 'absent')];
+  return JSON.parse(native.focusAfterStep(json(ui), from ?? undefined, String(to), pressed ?? undefined, left, before));
 }
 
 export function alternatives(spec) {

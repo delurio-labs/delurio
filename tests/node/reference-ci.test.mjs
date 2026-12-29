@@ -87,6 +87,9 @@ test('Where the node a dialog returns the focus to is gone, the rules after retu
   assert.equal(at('discarding', 'editing', undefined, ['cancel']), 'initialFocus title');
   assert.equal(at('discarding', 'editing', 'cancel', ['cancel']), 'initialFocus title');
   assert.throws(() => focusAfter(edit.ui, 'discarding', 'editing', undefined, 'cancel'), TypeError);
+  // the walk found the dialog not drawn in the state before: it does not close, and gives nothing back
+  assert.equal(focusAfter(edit.ui, 'discarding', 'editing', undefined, [], ['discardDialog'])?.by === 'returnsFocus', false);
+  assert.throws(() => focusAfter(edit.ui, 'discarding', 'editing', undefined, [], 'discardDialog'), TypeError);
 });
 
 test('Where the node a dialog returns the focus to is gone, its whenGone has it, before the rules after: focusAfter', () => {

@@ -232,6 +232,7 @@ export interface FocusAfter {
     /** The node says `yieldsFocus`: it has the focus only where, as the flow lands, the focus is on nothing or on this graph's own screen; elsewhere the focus stays on the element of another's screen that holds it. */
     yields?: true;
 }
-export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string, gone?: readonly string[]): FocusAfter | null;
+/** `gone`: the nodes the walk found not drawn in `to` though `to` shows them by their `in` and `unless`. `absent`: the same of `from`, such as a dialog whose `when` did not hold there: it was not open, so it does not close on the move. */
+export declare function focusAfter(ui: Ui, from: string | null, to: string, pressed?: string, gone?: readonly string[], absent?: readonly string[]): FocusAfter | null;
 export declare function alternatives(spec: TransitionSpec): Transition[];
 export declare function load(dir: string, read?: (file: string) => string, exists?: (file: string) => boolean): Graph;
