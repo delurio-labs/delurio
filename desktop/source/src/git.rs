@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use std::{env, io};
+use std::{env, io, thread};
 
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
 
@@ -30,6 +31,9 @@ pub enum GitError {
     /// It did not start.
     #[error("git did not start")]
     Start(#[source] io::Error),
+    /// It went on for longer than any answer takes, and was ended.
+    #[error("git did not answer")]
+    NoAnswer,
     /// It ended with an error: its own words.
     #[error("git: {0}")]
     Refused(String),
@@ -101,7 +105,13 @@ pub struct Repository {
     folder: PathBuf,
     /// Where git keeps this worktree's own state, `HEAD` and the index among it.
     state: PathBuf,
+    /// How long one answer may take.
+    patience: Duration,
 }
+
+/// How long git may take to answer. The files of a very large folder, read from a slow disk, take most of a minute; a
+/// repository whose settings name a file that never ends would have git wait for good.
+const PATIENCE: Duration = Duration::from_mins(1);
 
 /// The settings that name a program, and what turns each off. Filters have names of the repository's own, and are
 /// turned off one by one.
@@ -130,7 +140,7 @@ impl Repository {
             return Ok(None);
         }
         let git = find(env::var_os("PATH").as_deref(), place).ok_or(GitError::Missing)?;
-        let mut this = Self { git, folder: place.path().to_owned(), state: PathBuf::new() };
+        let mut this = Self { git, folder: place.path().to_owned(), state: PathBuf::new(), patience: PATIENCE };
         this.check_version()?;
         this.state = PathBuf::from(this.line("rev-parse", &["--absolute-git-dir"])?);
         Ok(Some(this))
@@ -191,10 +201,14 @@ impl Repository {
     }
 
     fn run(&self, what: &'static str, command: &mut Command) -> Result<Vec<u8>> {
-        let said = command.output().map_err(|error| match error.kind() {
+        let said = answer(command, self.patience).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound if !self.git.exists() => GitError::Missing,
             _ => GitError::Start(error),
         })?;
+        let Some(said) = said else {
+            log::warn!("git {what} did not answer in {} s, and was ended", self.patience.as_secs());
+            return Err(GitError::NoAnswer);
+        };
         if said.status.success() {
             return Ok(said.stdout);
         }
@@ -228,7 +242,8 @@ impl Repository {
         match self.line("symbolic-ref", &["--quiet", "HEAD"]) {
             Ok(name) => Ok(Head::Branch(short(&name))),
             // it says nothing of a HEAD that is on no branch
-            Err(_) => self.commit("HEAD").map(Head::Commit),
+            Err(GitError::Refused(_)) => self.commit("HEAD").map(Head::Commit),
+            Err(error) => Err(error),
         }
     }
 
@@ -309,6 +324,58 @@ impl Repository {
             _ => Ok(None),
         }
     }
+}
+
+/// Runs a program to its end, and gives how it ended and what it said on its two outputs. None when it goes on for longer
+/// than this: it is then ended, with what it started.
+fn answer(command: &mut Command, patience: Duration) -> io::Result<Option<Output>> {
+    let latest = Instant::now() + patience;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        // so that what it starts ends with it
+        command.process_group(0);
+    }
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (stdout, stderr) = (read(child.stdout.take()), read(child.stderr.take()));
+    let left = || latest.saturating_duration_since(Instant::now());
+    let said = stdout.recv_timeout(left()).and_then(|stdout| Ok((stdout, stderr.recv_timeout(left())?)));
+    if let Ok((stdout, stderr)) = said {
+        // it closed both, so it is about to end
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(Some(Output { status, stdout: stdout?, stderr: stderr? }));
+            }
+            if left().is_zero() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    end(child);
+    Ok(None)
+}
+
+/// Reads one of a program's outputs to its end, on a thread of its own.
+fn read(output: Option<impl io::Read + Send + 'static>) -> mpsc::Receiver<io::Result<Vec<u8>>> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let read = output.map_or(Ok(0), |mut output| output.read_to_end(&mut all));
+        // nobody waits for one that took too long
+        let _ = tell.send(read.map(|_| all));
+    });
+    told
+}
+
+/// Ends a program and what it started.
+fn end(mut child: Child) {
+    #[cfg(unix)]
+    let _ =
+        rustix::process::kill_process_group(rustix::process::Pid::from_child(&child), rustix::process::Signal::KILL);
+    let _ = child.kill();
+    // one that waits for a disk that is gone ends only once that answers
+    thread::spawn(move || child.wait());
 }
 
 /// Gives git these settings. They come after every file's, and so win.
@@ -465,6 +532,49 @@ mod tests {
             assert!(changes(said).is_err(), "{}", said.escape_ascii());
         }
         assert!(worktrees(b"worktree /shop\0\0").is_err());
+    }
+
+    /// The repository's settings go on in a pipe that nobody writes to.
+    #[test]
+    #[cfg(unix)]
+    fn a_git_that_never_answers_is_ended() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let git = |arguments: &[&str]| Command::new("git").current_dir(dir.path()).args(arguments).status();
+        assert!(git(&["init", "--quiet"])?.success());
+        let mut repository = Repository::of(&Place::of(dir.path())?)?.ok_or("it is one")?;
+        let pipe = dir.path().join("pipe");
+        assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+        fs::write(dir.path().join(".git/config"), format!("[include]\n\tpath = {}\n", pipe.display()))?;
+
+        repository.patience = Duration::from_millis(300);
+        let asked = Instant::now();
+        assert!(matches!(repository.head(), Err(GitError::NoAnswer)));
+        assert!(matches!(repository.changed(None), Err(GitError::NoAnswer)));
+        assert!(asked.elapsed() < Duration::from_secs(20));
+        Ok(())
+    }
+
+    /// What it started holds its output open, and is ended too.
+    #[test]
+    #[cfg(unix)]
+    fn what_a_program_started_ends_with_it() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut shell = Command::new("sh");
+        shell.current_dir(dir.path()).args(["-c", "(sleep 2; echo late > late) & echo said"]);
+        assert!(answer(&mut shell, Duration::from_millis(200))?.is_none());
+        thread::sleep(Duration::from_secs(3));
+        assert!(!dir.path().join("late").exists());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_long_answer_on_both_outputs_is_whole() -> io::Result<()> {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", "head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2; exit 3"]);
+        let said = answer(&mut shell, PATIENCE)?.expect("it ends");
+        assert_eq!((said.status.code(), said.stdout.len(), said.stderr.len()), (Some(3), 300_000, 300_000));
+        Ok(())
     }
 
     #[test]
