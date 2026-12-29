@@ -3,7 +3,8 @@
 
 use std::{
     backtrace::Backtrace,
-    fs, io,
+    fs::{self, OpenOptions},
+    io::{self, Write as _},
     panic::{self, PanicHookInfo},
     path::{Path, PathBuf},
     process, thread,
@@ -50,8 +51,20 @@ fn write(folder: &Path, info: &PanicHookInfo<'_>) -> io::Result<()> {
         private::without_homes(&Backtrace::force_capture().to_string()),
     );
     let name = format!("{}-{}-{}.txt", now.strftime("%Y%m%dT%H%M%S%6f"), process::id(), thread_number());
-    fs::write(folder.join(name), text)?;
+    write_private(&folder.join(name), &text)?;
     forget_the_oldest(folder)
+}
+
+/// Writes a new file that only the person can read, whoever can look into its folder.
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// A number of this thread's own, so that two that panic at once write two files.
@@ -73,6 +86,21 @@ fn forget_the_oldest(folder: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_file_is_the_person_s_alone_and_never_written_through_a_link() -> io::Result<()> {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let dir = tempfile::tempdir()?;
+        let (file, link, other) = (dir.path().join("a.txt"), dir.path().join("b.txt"), dir.path().join("other"));
+        write_private(&file, "a panic")?;
+        assert_eq!(fs::read_to_string(&file)?, "a panic");
+        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+        symlink(&other, &link)?;
+        assert!(write_private(&link, "a panic").is_err() && !other.exists());
+        Ok(())
+    }
 
     #[test]
     fn the_newest_are_kept() -> io::Result<()> {
