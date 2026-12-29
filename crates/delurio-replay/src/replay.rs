@@ -24,6 +24,7 @@ use crate::app::{READY_WITHIN, ready_address, start};
 use crate::binding::{Binding, normal};
 use crate::ci;
 use crate::command::Group;
+use crate::gallery::{Baselines, Gallery, Out};
 use crate::home::{Event, FlowResult, Home, Outcome, RunState};
 use crate::keep::Keep;
 use crate::login::access_token;
@@ -40,12 +41,18 @@ const MAX_FILE: usize = 1024 * 1024;
 pub const REPLAY_USAGE: &str =
     "  delurio replay [flow]... --project <id> [--start \"<command>\"] [--ready <address>]... [--allow <host:port>]...
                  [--bindings <folder>]... [--out <folder>] [--queue-timeout <seconds>] [--no-pictures]
+                 [--gallery [--update-baselines] [--a11y report|fail|off]]
     have delurio's engine walk the app that runs here, through one connection this machine opens, and hold it to the
     graphs; every flow with a binding, or the ones named. The engine reaches the bindings' apps and each --allow,
     nothing else. --project (or DELURIO_PROJECT) is the panel's project. --start brings the app up first and takes it
     down after, once each --ready address (the bindings' apps unless given) answers. A person signs in once with
     delurio login; a CI job needs no secret. Reports go to .delurio/replay unless --out says otherwise.
-    exit: 0 every step matched, 1 one did not, 2 it could not run, 130 interrupted";
+    --gallery captures every state of the flows with a screen instead, in each theme and width of the binding's gallery,
+    scans each for WCAG 2.2 AA, and holds each capture to its baseline, a file of this checkout; its page and pictures go
+    to .delurio/gallery. --update-baselines makes the captures the baselines once every flow is walked. --a11y fail fails
+    on a finding, off scans nothing.
+    exit: 0 every step matched, or every capture is its baseline's, 1 one did not or is not, 2 it could not run,
+    130 interrupted";
 
 /// How a replay ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +87,16 @@ struct Asked {
     out: Option<String>,
     queue: Duration,
     pictures: bool,
+    gallery: Option<AskedGallery>,
+}
+
+/// what `--gallery` asks for
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AskedGallery {
+    /// the captures become the baselines
+    update: bool,
+    /// what a WCAG finding does: `report`, `fail` or `off`
+    a11y: String,
 }
 
 fn asked(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Asked, String> {
@@ -93,7 +110,9 @@ fn asked(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Asked,
         out: None,
         queue: Duration::from_secs(1800),
         pictures: true,
+        gallery: None,
     };
+    let (mut gallery, mut update, mut a11y) = (false, false, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().cloned().ok_or_else(|| format!("{arg} takes a value"));
@@ -120,9 +139,23 @@ fn asked(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Asked,
                 );
             }
             "--no-pictures" => a.pictures = false,
+            "--gallery" => gallery = true,
+            "--update-baselines" => update = true,
+            "--a11y" => {
+                let v = value()?;
+                if !matches!(v.as_str(), "report" | "fail" | "off") {
+                    return Err(format!("--a11y {v}: report, fail or off"));
+                }
+                a11y = Some(v);
+            }
             flag if flag.starts_with('-') => return Err(format!("{flag} is not known here")),
             flow => a.flows.push(flow.to_string()),
         }
+    }
+    if gallery {
+        a.gallery = Some(AskedGallery { update, a11y: a11y.unwrap_or_else(|| "report".into()) });
+    } else if update || a11y.is_some() {
+        return Err(format!("{} is for --gallery", if update { "--update-baselines" } else { "--a11y" }));
     }
     if a.project.is_empty() {
         a.project = env("DELURIO_PROJECT")
@@ -170,11 +203,19 @@ struct Sent {
     bindings: HashMap<String, Binding>,
     /// the name each binding's report goes by: its flow, or its own file's name where a flow has several
     names: BTreeMap<String, String>,
+    /// what of the checkout is left out, and why
+    notes: Vec<String>,
 }
 
 /// The files of the flows to replay (D:requestCliReplay `files`): flow.yaml, ui.yaml, the catalogs beside it and the
 /// bindings with what they extend, as the working tree has them. Never a helper script or a data file.
-fn gather(root: &Path, graphs: &[PathBuf], bindings: &[PathBuf], flows: &[String]) -> Result<Sent, String> {
+fn gather(
+    root: &Path,
+    graphs: &[PathBuf],
+    bindings: &[PathBuf],
+    flows: &[String],
+    gallery: bool,
+) -> Result<Sent, String> {
     let mut all = Vec::new();
     for folder in graphs {
         let mut found = Vec::new();
@@ -222,6 +263,7 @@ fn gather(root: &Path, graphs: &[PathBuf], bindings: &[PathBuf], flows: &[String
     if chosen.is_empty() {
         return Err(format!("no flow in {} has a binding: a replay needs one (SPEC.md §7)", list(graphs, root)));
     }
+    let notes = if gallery { of_gallery(root, &at_flow, &mut chosen)? } else { Vec::new() };
     let mut paths: HashSet<PathBuf> = HashSet::new();
     for binding in chosen.values() {
         paths.extend(binding.files.iter().cloned());
@@ -258,7 +300,40 @@ fn gather(root: &Path, graphs: &[PathBuf], bindings: &[PathBuf], flows: &[String
         named.insert(in_checkout(root, &binding.file)?, name);
     }
     let bindings = chosen.into_values().map(|b| Ok((in_checkout(root, &b.file)?, b))).collect::<Result<_, String>>()?;
-    Ok(Sent { files, bindings, names: named })
+    Ok(Sent { files, bindings, names: named, notes })
+}
+
+/// Leaves of the bindings those a gallery is captured through: of each flow with a screen, the first by its path that no
+/// other one extends, as a runner takes them. What it leaves out is said.
+fn of_gallery(
+    root: &Path,
+    at_flow: &BTreeMap<String, PathBuf>,
+    chosen: &mut BTreeMap<PathBuf, Binding>,
+) -> Result<Vec<String>, String> {
+    let extended: HashSet<PathBuf> = chosen.values().flat_map(|b| b.files.iter().skip(1).cloned()).collect();
+    let mut by_flow: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
+    for binding in chosen.values().filter(|b| !extended.contains(&b.file)) {
+        let of = by_flow.entry(binding.flow.clone()).or_default();
+        of.push((in_checkout(root, &binding.file)?, binding.file.clone()));
+    }
+    let mut notes = Vec::new();
+    let mut kept = HashSet::new();
+    for (flow, mut bindings) in by_flow {
+        bindings.sort();
+        if !at_flow[&flow].join("ui.yaml").is_file() {
+            notes.push(format!("{flow} has no screen, and is not captured"));
+            continue;
+        }
+        if let [(first, _), _, ..] = &bindings[..] {
+            notes.push(format!("{flow} has {} bindings: it is captured through {first}", bindings.len()));
+        }
+        kept.extend(bindings.into_iter().next().map(|b| b.1));
+    }
+    chosen.retain(|file, _| kept.contains(file));
+    if chosen.is_empty() {
+        return Err("no flow to capture has a binding and a screen (ui.yaml): a gallery needs both".into());
+    }
+    Ok(notes)
 }
 
 fn list(folders: &[PathBuf], root: &Path) -> String {
@@ -274,14 +349,6 @@ fn in_checkout(root: &Path, file: &Path) -> Result<String, String> {
         (true, Ok(name)) => Ok(name.to_string_lossy().replace('\\', "/")),
         _ => Err(format!("{} is outside this checkout, and is not sent", file.display())),
     }
-}
-
-/// a report's folder: the letters a name may hold on every system
-fn folder_name(name: &str) -> String {
-    let safe: String =
-        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    let safe = safe.trim_matches(['.', '_']).to_string();
-    if safe.is_empty() { "flow".into() } else { safe }
 }
 
 /// The addresses the engine's browser may reach: the bindings' apps, and each --allow.
@@ -409,6 +476,14 @@ struct Job {
     sent: Sent,
     allowed: Allowed,
     out: PathBuf,
+    gallery: Option<GalleryJob>,
+}
+
+/// what a gallery works with on this machine
+struct GalleryJob {
+    asked: AskedGallery,
+    baselines: Baselines,
+    out: Out,
 }
 
 fn prepare(args: &[String], config: Option<&Config>) -> Result<Job, String> {
@@ -423,10 +498,21 @@ fn prepare(args: &[String], config: Option<&Config>) -> Result<Job, String> {
     let graphs: Vec<String> = config.map_or_else(|| vec![config::DEFAULT_GRAPHS.to_string()], Config::graph_folders);
     let graphs = graphs.iter().map(|g| folder(g)).collect::<Result<Vec<_>, _>>()?;
     let bindings = asked.bindings.iter().map(|b| folder(b)).collect::<Result<Vec<_>, _>>()?;
-    let sent = gather(&root, &graphs, &bindings, &asked.flows)?;
+    let sent = gather(&root, &graphs, &bindings, &asked.flows, asked.gallery.is_some())?;
     let allowed = allowed(&sent, &asked.allow)?;
+    let gallery = match asked.gallery.clone() {
+        None => None,
+        Some(gallery) => Some(GalleryJob {
+            asked: gallery,
+            baselines: Baselines::of(&root, &sent.bindings).map_err(|e| e.0)?,
+            out: match &asked.out {
+                None => Out::of_checkout(&root),
+                Some(o) => Out::at_folder(&here.join(o)).map_err(|e| format!("--out {o}: {e}"))?,
+            },
+        }),
+    };
     let out = asked.out.as_ref().map_or_else(|| root.join(".delurio").join("replay"), |o| here.join(o));
-    Ok(Job { asked, panel, commit, sent, allowed, out })
+    Ok(Job { asked, panel, commit, sent, allowed, out, gallery })
 }
 
 /// asks the panel for the run (F(cli.replay) `asking`)
@@ -468,10 +554,54 @@ fn verdict(names: &BTreeMap<String, String>, results: &BTreeMap<String, Outcome>
     }
 }
 
+/// How a gallery ended: as a replay does, but one that did not come whole could not run, whatever came of it, since its
+/// baselines are only written from a whole one (F(cli.replay) `unfinished-gallery-writes-no-baseline`).
+fn gallery_verdict(
+    names: &BTreeMap<String, String>,
+    results: &BTreeMap<String, Outcome>,
+    galleries: &BTreeMap<String, Gallery>,
+    failed: Option<&str>,
+) -> End {
+    let not = names.iter().find(|(b, _)| results.get(*b) == Some(&Outcome::CouldNotRun));
+    if let Some((_, name)) = not {
+        return End::Not(format!("{name} could not be captured"));
+    }
+    if let Some(code) = failed {
+        return End::Not(failure(code));
+    }
+    match names.iter().find(|(b, _)| !galleries.contains_key(*b)) {
+        Some((_, name)) => End::Not(format!("the run ended with no gallery of {name}")),
+        None => verdict(names, results, None),
+    }
+}
+
+/// Makes a whole gallery's captures the baselines, where that was asked for, and says which changed.
+fn updated(job: &Job, galleries: &BTreeMap<String, Gallery>, end: End) -> End {
+    let Some(g) = job.gallery.as_ref().filter(|g| g.asked.update) else { return end };
+    if !matches!(end, End::Matched | End::Mismatch) {
+        return end;
+    }
+    match g.baselines.update(&g.out, &job.sent.names, galleries) {
+        Ok(changed) => {
+            print(&changed.lines());
+            end
+        }
+        Err(e) => End::Not(e.0),
+    }
+}
+
 fn said(result: &FlowResult, job: &Job) {
     let name = &job.sent.names[&result.binding];
     print(&report::lines(name, result));
-    if let Err(e) = report::write(&job.out, &folder_name(name), result) {
+    if let Some(g) = &job.gallery {
+        match g.out.reports(name, &result.reports) {
+            Ok(page) if result.gallery.is_some() => print(&format!("  {}\n", page.display())),
+            Ok(_) => {}
+            Err(e) => eprintln!("delurio replay: the reports of {name} could not be written: {e}"),
+        }
+        return;
+    }
+    if let Err(e) = report::write(&job.out, &report::folder_name(name), result) {
         eprintln!("delurio replay: the reports of {name} could not be written: {e}");
     }
 }
@@ -490,7 +620,8 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
     };
     let (tx, mut events) = mpsc::channel(16);
     // what it ran on this machine is not said again to the engine: only the names and the results are read from here on
-    let home = Arc::new(Home::new(job.allowed.clone(), std::mem::take(&mut job.sent.bindings), tx));
+    let home = Home::new(job.allowed.clone(), std::mem::take(&mut job.sent.bindings), tx);
+    let home = Arc::new(home.with_baselines(job.gallery.as_ref().map(|g| g.baselines.clone())));
     let stop = CancellationToken::new();
     let up = Arc::new(AtomicBool::new(false));
     let is_up = up.clone();
@@ -502,7 +633,7 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
     let give_up = tokio::time::sleep_until(Instant::now() + job.asked.queue);
     tokio::pin!(give_up);
     let (mut waiting, mut ahead, mut tunnel_over) = (true, None, false);
-    let mut results = BTreeMap::new();
+    let (mut results, mut galleries) = (BTreeMap::new(), BTreeMap::new());
     let end = loop {
         tokio::select! {
             // a result that came is read before an end that came with it
@@ -513,6 +644,17 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
                     if job.sent.names.contains_key(&result.binding) {
                         said(&result, job);
                         results.insert(result.binding.clone(), result.outcome);
+                        if let Some(gallery) = result.gallery {
+                            galleries.insert(result.binding, gallery);
+                        }
+                    }
+                }
+                Some(Event::Picture(taken)) => {
+                    waiting = false;
+                    if let (Some(g), Some(name)) = (&job.gallery, job.sent.names.get(&taken.binding))
+                        && let Err(e) = g.out.picture(name, &taken)
+                    {
+                        eprintln!("delurio replay: a picture of {name} could not be written: {e}");
                     }
                 }
                 Some(Event::State(RunState::Queued { ahead: n })) => {
@@ -526,7 +668,12 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
                     }
                 }
                 Some(Event::State(RunState::Ended { failure })) => {
-                    break verdict(&job.sent.names, &results, failure.as_deref());
+                    let failure = failure.as_deref();
+                    break if job.gallery.is_some() {
+                        updated(job, &galleries, gallery_verdict(&job.sent.names, &results, &galleries, failure))
+                    } else {
+                        verdict(&job.sent.names, &results, failure)
+                    };
                 }
                 None => break End::Not("the tunnel closed".into()),
             },
@@ -557,6 +704,16 @@ async fn replayed(job: &mut Job) -> End {
         let lines: Vec<String> = job.allowed.list().iter().map(|a| format!("  {a}")).collect();
         lines.join("\n")
     }));
+    for note in &job.sent.notes {
+        print(&format!("{}\n", report::plain(note)));
+    }
+    if let Some(g) = &job.gallery {
+        for name in job.sent.names.values() {
+            if let Err(e) = g.out.clear(name) {
+                return End::Not(e.0);
+            }
+        }
+    }
     let mut app: Option<Group> = None;
     if let Some(line) = job.asked.start.clone() {
         let ready: Vec<Url> = if job.asked.ready.is_empty() {
@@ -574,13 +731,19 @@ async fn replayed(job: &mut Job) -> End {
             () = interrupts.came() => return End::Interrupted,
         }
     }
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "project": job.asked.project,
         "commit": job.commit,
         "files": job.sent.files,
         "allow": job.allowed.list(),
         "pictures": job.asked.pictures,
     });
+    // said only for a gallery: a panel from before them knows none of the three
+    if let Some(g) = &job.gallery {
+        body["kind"] = "gallery".into();
+        body["update"] = g.asked.update.into();
+        body["a11y"] = g.asked.a11y.clone().into();
+    }
     let panel = job.panel.clone();
     // not cut by an interrupt: a refresh token spent and its next one not kept would sign the person out
     let end = match aside(move || ask(&panel, &body)).await {
@@ -600,11 +763,13 @@ async fn replayed(job: &mut Job) -> End {
 
 /// `delurio replay`: the exit code. `config` is the project's file, when it has one.
 pub fn replay_main(args: &[String], config: Option<&Config>) -> i32 {
+    let mut gallery = None;
     let end = match prepare(args, config) {
         Err(why) => End::Not(why),
         Ok(mut job) => match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
             Err(e) => End::Not(e.to_string()),
             Ok(runtime) => {
+                gallery = job.asked.gallery.clone();
                 let end = runtime.block_on(replayed(&mut job));
                 runtime.shutdown_background();
                 end
@@ -614,8 +779,15 @@ pub fn replay_main(args: &[String], config: Option<&Config>) -> i32 {
     match &end {
         End::Not(why) => eprintln!("delurio replay: {why}"),
         End::Interrupted => eprintln!("delurio replay: it was stopped"),
-        End::Matched => print("every step matched\n"),
-        End::Mismatch => print("the app does not match the graphs\n"),
+        End::Matched => print(match &gallery {
+            None => "every step matched\n",
+            Some(g) if g.update => "every state is captured\n",
+            Some(_) => "every state is captured, and every capture is its baseline's\n",
+        }),
+        End::Mismatch => print(match &gallery {
+            None => "the app does not match the graphs\n",
+            Some(_) => "the gallery is not as it should be\n",
+        }),
     }
     end.code()
 }
@@ -672,7 +844,13 @@ mod tests {
     }
     fn gathered(f: &Folder, bindings: &[&str], flows: &[&str]) -> Result<Sent, String> {
         let bindings: Vec<PathBuf> = bindings.iter().map(|b| f.path(b)).collect();
-        gather(&f.path(""), &[f.path("graphs")], &bindings, &flows.iter().map(ToString::to_string).collect::<Vec<_>>())
+        gather(
+            &f.path(""),
+            &[f.path("graphs")],
+            &bindings,
+            &flows.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            false,
+        )
     }
 
     #[test]
@@ -745,8 +923,65 @@ mod tests {
 
     #[test]
     fn a_report_s_folder_stays_in_its_place() {
-        assert_eq!(folder_name("shop.pay (pay.slow)"), "shop.pay__pay.slow");
-        assert_eq!(folder_name("../../etc"), "etc");
-        assert_eq!(folder_name(".."), "flow");
+        assert_eq!(report::folder_name("shop.pay (pay.slow)"), "shop.pay__pay.slow");
+        assert_eq!(report::folder_name("../../etc"), "etc");
+        assert_eq!(report::folder_name(".."), "flow");
+    }
+
+    #[test]
+    fn a_gallery_s_flags_need_the_gallery() {
+        let of = |line: &str| asked(&words(line), |_| None);
+        assert_eq!(of("--project p").unwrap().gallery, None);
+        let g = |update, a11y: &str| Some(AskedGallery { update, a11y: a11y.into() });
+        assert_eq!(of("--project p --gallery").unwrap().gallery, g(false, "report"));
+        assert_eq!(of("--project p --update-baselines --a11y fail --gallery").unwrap().gallery, g(true, "fail"));
+        for bad in ["--update-baselines", "--a11y off", "--gallery --a11y", "--gallery --a11y loud"] {
+            assert!(of(&format!("--project p {bad}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_gallery_takes_the_flows_with_a_screen_through_one_binding() {
+        let f = checkout_of(&[
+            ("graphs/pay/binding.slow.yaml", "kind: binding\nflow: shop.pay\napps: { web: http://localhost:5174 }\n"),
+            ("graphs/pay/base.binding.yaml", "kind: binding\nflow: shop.pay\n"),
+            ("graphs/pay/z.binding.yaml", "kind: binding\nflow: shop.pay\nextends: base.binding.yaml\n"),
+        ]);
+        let of = |flows: &[&str]| {
+            let flows: Vec<String> = flows.iter().map(ToString::to_string).collect();
+            gather(&f.path(""), &[f.path("graphs")], &[f.path("test/dev")], &flows, true)
+        };
+        let sent = of(&[]).unwrap();
+        assert_eq!(sent.bindings.keys().collect::<Vec<_>>(), ["graphs/pay/binding.slow.yaml"]);
+        assert_eq!(sent.names["graphs/pay/binding.slow.yaml"], "shop.pay");
+        assert!(!sent.files.contains_key("graphs/pay/binding.yaml"));
+        assert_eq!(
+            sent.notes,
+            [
+                "shop.pay has 3 bindings: it is captured through graphs/pay/binding.slow.yaml",
+                "shop.read has no screen, and is not captured"
+            ]
+        );
+        assert!(of(&["shop.read"]).unwrap_err().contains("a screen"));
+    }
+
+    #[test]
+    fn a_gallery_that_did_not_come_whole_could_not_run() {
+        let names = BTreeMap::from([("a".to_string(), "A".to_string()), ("b".to_string(), "B".to_string())]);
+        let one: Gallery = serde_json::from_value(serde_json::json!({
+            "matrix": { "themes": [{ "name": "light" }], "widths": [1] }, "states": []
+        }))
+        .unwrap();
+        let of = |a: Outcome, b: Outcome, came: &[&str], failed: Option<&str>| {
+            let results = BTreeMap::from([("a".to_string(), a), ("b".to_string(), b)]);
+            let galleries = came.iter().map(|n| (n.to_string(), one.clone())).collect();
+            gallery_verdict(&names, &results, &galleries, failed)
+        };
+        let (yes, no, not) = (Outcome::Matched, Outcome::Mismatch, Outcome::CouldNotRun);
+        assert_eq!(of(yes, yes, &["a", "b"], None), End::Matched);
+        assert_eq!(of(yes, no, &["a", "b"], None), End::Mismatch);
+        assert_eq!(of(no, yes, &["a", "b"], Some("TUNNEL_LOST")).code(), 2);
+        assert_eq!(of(no, yes, &["a"], None), End::Not("the run ended with no gallery of B".into()));
+        assert_eq!(of(no, not, &["a"], Some("BINDING_INVALID")), End::Not("B could not be captured".into()));
     }
 }

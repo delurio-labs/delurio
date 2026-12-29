@@ -339,6 +339,15 @@ delurio replay --project <id> --start "pnpm dev" --ready localhost:5173
 
 It replays every flow that has a binding (SPEC.md §7), or the ones named (`delurio replay shop.pay`), from the working tree as it is, uncommitted changes too. `--start` brings the app up and takes it down after, with everything it started. The exit code is one a CI can gate on: 0 every step matched, 1 one did not, 2 it could not run or was refused, 130 it was interrupted. `replay.md`, `replay.json` and `coverage.json` of each flow are written under `.delurio/replay/`.
 
+`--gallery` takes the state gallery instead: every state of each flow with a screen, captured on the app in each theme and width the binding's `gallery` names (SPEC.md §7), scanned for WCAG 2.2 AA, and held to its baseline, a PNG committed in the repository.
+
+```sh
+delurio replay --project <id> --gallery --start "pnpm dev" --ready localhost:5173
+delurio replay --project <id> --gallery --update-baselines   # the captures become the baselines: review and commit them
+```
+
+It exits 0 when every state is captured and each capture is its baseline's; 1 when a state is not reached, or a capture failed, changed or is new, and it names each. `--a11y fail` fails on a WCAG finding too, and `--a11y off` scans nothing; without it findings are only reported. With `--update-baselines` nothing is compared, and the baselines are written once every flow is walked: a run that could not finish or was interrupted changes none. A flow with several bindings is captured through one, which is said. `index.html`, `gallery.md`, `gallery.json` and the pictures of each flow go to `.delurio/gallery/<flow>/`, or to `<folder>/<flow>/` with `--out <folder>`. A CI job can upload that folder; GitHub's `actions/upload-artifact` leaves out folders whose name starts with a dot unless `include-hidden-files: true` is set.
+
 What leaves the machine, and what comes in:
 
 - The machine only dials out, to `tunnel.delur.io` on 443, over TLS 1.3 with the X25519MLKEM768 key exchange or not at all. No port is opened on it.
@@ -347,6 +356,7 @@ What leaves the machine, and what comes in:
 - A binding's commands run here, read from the checkout, with no shell: the engine names a command by its number and sends no word of it.
 - A value of a binding's `data` or `{env.NAME}` is sent only when a step asks for it by name, is masked in every report, and is not stored.
 - `--no-pictures` keeps the pictures of failed steps on this machine alone.
+- A gallery's captures are kept on this machine alone. A baseline is read from the checkout and sent for the comparison only when its capture is not the same file; delurio keeps neither.
 
 `delurio login` opens the browser; on a server with none it prints an address to open elsewhere and takes the code that page shows. The sign-in is kept in the system's keychain, or where there is none in a file only you can read (`DELURIO_KEYCHAIN=off` always uses the file). `delurio whoami` says who is signed in, and `delurio logout` removes it from the machine and asks the sign-in service to take it back, or says that it could not and where to end it.
 

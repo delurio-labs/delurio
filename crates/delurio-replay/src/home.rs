@@ -10,10 +10,12 @@
 //! | `/v1/command` | `binding`, `number`, `scenario`, `as`, `walk` | `ok`, `why`, `kept` |
 //! | `/v1/value` | `binding`, `name`, `scenario`, `as`, `walk` | `value`, `secret` |
 //! | `/v1/attachment` | `binding`, `number`, `scenario`, `as`, `walk` | `files: [{ name, data }]`, base64 |
+//! | `/v1/baseline` | `binding`, `state`, `theme`, `width`, `sha256` | `baseline`: `same`, `none`, or `other` with `data` |
+//! | `/v1/picture` | the same, with `picture` and `data` | 204 |
 //! | `/v1/flow` | a `FlowResult` | 204 |
 //! | `/v1/state` | a `RunState` | 204 |
 //!
-//! A refusal is 422 with `error`. `number` counts from 0 a binding's commands (every map with `run`), or its attachments
+//! `/v1/baseline` and `/v1/picture` are a gallery's, and are not there in a replay. A refusal is 422 with `error`. `number` counts from 0 a binding's commands (every map with `run`), or its attachments
 //! (every `attach`), in the order of the binding as it is read with what it extends, a map before what it holds,
 //! leaving out `apps`, `data`, `vars` (a scenario's too), `accounts`, `browser` and `commands`, which hold only words.
 
@@ -29,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 use crate::allow::Allowed;
 use crate::binding::{Binding, BindingError, Kept, Walk, mask};
 use crate::command::{Ended, run};
+use crate::gallery::{Baselines, Gallery, Taken};
 
 /// the most a command's output may be, as the engine keeps it
 const MAX_OUTPUT: usize = 16 * 1024 * 1024;
@@ -43,6 +46,10 @@ pub mod path {
     pub const VALUE: &str = "/v1/value";
     /// give what an `attach` puts into a file input
     pub const ATTACHMENT: &str = "/v1/attachment";
+    /// give the baseline of a gallery's capture
+    pub const BASELINE: &str = "/v1/baseline";
+    /// take one picture of a gallery
+    pub const PICTURE: &str = "/v1/picture";
     /// take one flow's result
     pub const FLOW: &str = "/v1/flow";
     /// take where the run is
@@ -145,6 +152,9 @@ pub struct FlowResult {
     /// the pictures of the steps that did not pass
     #[serde(default)]
     pub pictures: Vec<Picture>,
+    /// of a gallery: its states and captures, whose pictures came before it
+    #[serde(default)]
+    pub gallery: Option<Gallery>,
 }
 
 /// Where the run is, as our edge says it.
@@ -172,6 +182,8 @@ pub enum RunState {
 pub enum Event {
     /// a flow's result
     Flow(Box<FlowResult>),
+    /// a picture of a gallery
+    Picture(Box<Taken>),
     /// where the run is
     State(RunState),
 }
@@ -199,6 +211,8 @@ pub struct Home {
     pub allowed: Allowed,
     /// the bindings sent, by the path they were sent under
     bindings: HashMap<String, Binding>,
+    /// where the baselines are, for a gallery
+    baselines: Option<Baselines>,
     /// what each walk's commands kept, by binding and walk
     kept: Mutex<HashMap<(String, String), Kept>>,
     events: mpsc::Sender<Event>,
@@ -207,7 +221,13 @@ pub struct Home {
 impl Home {
     /// A machine that answers for these bindings, and hands what the engine says to `events`.
     pub fn new(allowed: Allowed, bindings: HashMap<String, Binding>, events: mpsc::Sender<Event>) -> Self {
-        Self { allowed, bindings, kept: Mutex::new(HashMap::new()), events }
+        Self { allowed, bindings, baselines: None, kept: Mutex::new(HashMap::new()), events }
+    }
+
+    /// The same machine, asked for a gallery: it answers for these baselines too.
+    pub fn with_baselines(mut self, baselines: Option<Baselines>) -> Self {
+        self.baselines = baselines;
+        self
     }
 
     fn binding(&self, name: &str) -> Result<&Binding, BindingError> {
@@ -292,6 +312,15 @@ impl Home {
                 let given = self.binding(&n.binding).and_then(|b| b.value(&n.name, &n.walk));
                 return answered(given.map(|g| serde_json::json!({ "value": g.value, "secret": g.secret })));
             }
+            path::BASELINE if let Some(baselines) = &self.baselines => match read(body) {
+                Ok(asked) => return answered(baselines.answer(&asked)),
+                Err(a) => return a,
+            },
+            path::PICTURE if let Some(baselines) = &self.baselines => match read(body).map(|p| baselines.take(p)) {
+                Ok(Ok(taken)) => Ok(Event::Picture(Box::new(taken))),
+                Ok(Err(e)) => return Answer::refused(422, &e.0),
+                Err(a) => return a,
+            },
             path::FLOW => read(body).map(|f| Event::Flow(Box::new(f))),
             path::STATE => read(body).map(Event::State),
             _ => return Answer::refused(404, "there is nothing here"),
@@ -408,5 +437,33 @@ scenarios:
         assert_eq!(ask(&h, path::STATE, serde_json::json!({ "state": "exploded" })).await.0, 400);
         drop(rx);
         assert_eq!(ask(&h, path::STATE, serde_json::json!({ "state": "running" })).await.0, 410);
+    }
+
+    #[tokio::test]
+    async fn a_gallery_asks_for_its_baselines_and_a_replay_does_not() {
+        let f = folder();
+        let (h, _rx) = home(&f);
+        let asked = serde_json::json!({ "binding": "b.binding.yaml", "state": "cart", "theme": "dark", "width": 390, "sha256": "x" });
+        assert_eq!(ask(&h, path::BASELINE, asked.clone()).await.0, 404);
+        let bytes = b"\x89PNG\r\n\x1a\n";
+        let mut picture = asked.clone();
+        picture["picture"] = "capture".into();
+        picture["data"] = BASE64.encode(bytes).into();
+        picture["sha256"] = crate::gallery::sha256(bytes).into();
+        assert_eq!(ask(&h, path::PICTURE, picture.clone()).await.0, 404);
+
+        let (h, mut rx) = home(&f);
+        let baselines = Baselines::of(&f.path(""), &h.bindings).unwrap();
+        let h = h.with_baselines(Some(baselines));
+        assert_eq!(ask(&h, path::BASELINE, asked.clone()).await, (200, serde_json::json!({ "baseline": "none" })));
+        assert_eq!(ask(&h, path::PICTURE, picture.clone()).await.0, 204);
+        assert!(matches!(rx.recv().await, Some(Event::Picture(p)) if p.binding == "b.binding.yaml"));
+        picture["state"] = "../up".into();
+        assert_eq!(ask(&h, path::PICTURE, picture).await.0, 422);
+        // a folder of that name where the file is looked for: said in this machine's own words
+        std::fs::create_dir_all(f.path("gallery/x/cart/dark-390.png")).unwrap();
+        let (status, said) = ask(&h, path::BASELINE, asked).await;
+        assert_eq!(status, 422);
+        assert_eq!(said["error"], "gallery/x/cart/dark-390.png is not a file");
     }
 }

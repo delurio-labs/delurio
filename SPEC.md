@@ -674,7 +674,26 @@ A binding may tie a navigation graph (§6) to the app instead of a flow. It name
 
 A pull request need not replay every flow: `affected` (§9) says which flows and navigation graphs a change touches, each with why, and a CI replays those.
 
-Screenshots of every state on the real app are an open issue.
+**The gallery** (`gallery`). A flow's gallery is every state of it that has a screen, reached on the running app by the binding and captured in each theme at each width, scanned for WCAG 2.2 AA, and held to a picture of the same state that the project committed, its baseline. A state no walk reaches is reported as not reached, and one whose screen is not the graph's as different: neither counts as captured. `gallery` in a flow's binding says how it is taken; each key may be left out, and so may `gallery` itself:
+
+| Key | What it says | Left out |
+|---|---|---|
+| `themes` | 1 to 8 themes: `light`, `dark`, or a map with a `name` (lower-case letters, digits and dashes, at most 32) and what the browser is set to: `colorScheme` (`light`, `dark`, `no-preference`), `forcedColors` (`active`, `none`), `contrast` (`more`, `no-preference`), and `htmlClass`, the classes `<html>` is given in an app whose theme is a class | `[light]` |
+| `widths` | 1 to 8 window widths, in CSS pixels | `browser.width` |
+| `height` | the window's height, in CSS pixels | `browser.height` |
+| `fullPage` | `true` captures the whole page, `false` the window alone | `true` |
+| `threshold` | how far a channel of a pixel's colour may move, from 0 to 1, before the pixel counts as changed | `0.1` |
+| `maxDiffRatio` | the share of its pixels, from 0 to 1, that may have changed in a capture that is still its baseline's | `0` |
+| `baseline` | the folder of the baselines, relative to the binding's file | `gallery/<flow id>` beside the binding |
+
+```yaml
+gallery:
+  themes: [light, dark, { name: contrast, forcedColors: active }]
+  widths: [390, 1280]
+  baseline: ../baselines/shop.pay
+```
+
+A baseline is the file `<state>/<theme>-<width>.png` of that folder. The folder is inside the repository, every symbolic link on the way to it or in it followed; one that leads out is neither read nor written, and the gallery cannot run. No two flows have the same folder. A capture of another size than its baseline has changed, and one with no baseline is new; either fails the gallery until the baselines are updated. Updating them makes each capture its state's baseline once every flow asked for is walked, and takes away those of states, themes and widths the gallery no longer has; a state that was not captured keeps the ones it had. `delurio replay --gallery` takes a gallery (README.md, Replay the running app). `schemas/binding.schema.json` holds the key since 29 Dec 2026.
 
 A **tutorial** is written against a flow: `title`, `audience`, `locale`, `appName`, `voice`, `stage`, the `scenario` (the starting context), and `steps`. A step is `intro`, `chapter`, `show <state>`, `cut <state>` or `cut { state, scenario, given }` (jump, through a scenario the binding names), `reveal`/`focus` (nodes), `press <node>`, `after`, `then`, `card { title, body }`, `end <state>` (the exit the flow ends at, or the screen the video closes on), and `say`. Every step is replayed on the flow, so a tutorial that no longer matches the graph stops at that step. `{word}` in `say` is a sample value or a node's visible text.
 

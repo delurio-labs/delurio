@@ -342,6 +342,116 @@
             []
           ]
         },
+        "gallery": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "themes": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "light",
+                      "dark"
+                    ],
+                    "description": "The page with that prefers-color-scheme."
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+                        "description": "The theme's name, which names the capture's file."
+                      },
+                      "colorScheme": {
+                        "enum": [
+                          "light",
+                          "dark",
+                          "no-preference"
+                        ],
+                        "description": "prefers-color-scheme."
+                      },
+                      "forcedColors": {
+                        "enum": [
+                          "active",
+                          "none"
+                        ],
+                        "description": "forced-colors."
+                      },
+                      "contrast": {
+                        "enum": [
+                          "more",
+                          "no-preference"
+                        ],
+                        "description": "prefers-contrast."
+                      },
+                      "htmlClass": {
+                        "type": "string",
+                        "pattern": "^\\s*[A-Za-z_-][A-Za-z0-9_-]*(\\s+[A-Za-z_-][A-Za-z0-9_-]*)*\\s*$",
+                        "description": "The classes <html> is given, such as dark, for an app whose theme is a class."
+                      }
+                    }
+                  }
+                ]
+              },
+              "description": "The themes each state is captured in (light)."
+            },
+            "widths": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10000
+              },
+              "description": "The widths each state is captured at, in CSS pixels (browser.width).",
+              "examples": [
+                [
+                  390,
+                  1280
+                ]
+              ]
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "description": "The window's height in CSS pixels (browser.height)."
+            },
+            "fullPage": {
+              "type": "boolean",
+              "description": "true (the default): the whole page; false: the window alone."
+            },
+            "threshold": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How far a channel of a pixel's colour may move from its baseline's before the pixel counts as changed, as a share of its range, from 0 to 1 (0.1)."
+            },
+            "maxDiffRatio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "The share of changed pixels a capture may have and still be its baseline's, from 0 to 1 (0)."
+            },
+            "baseline": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The folder of the baselines, relative to the binding's file and inside the repository: <state>/<theme>-<width>.png. gallery/<flow id> beside the binding when left out."
+            }
+          },
+          "description": "How the flow's gallery is taken (SPEC.md §7): every state with a screen, in each theme at each width, held to its baseline."
+        },
         "pageErrors": {
           "enum": [
             "fail",

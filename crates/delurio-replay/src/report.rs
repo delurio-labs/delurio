@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use sha2::{Digest, Sha256};
 
+use crate::gallery::{plural, sha256};
 use crate::home::{FlowResult, Outcome};
 
 /// the only files a result writes, whatever names it gives
@@ -18,17 +18,33 @@ pub fn plain(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
+/// The folder a flow's reports go in: the letters a name may hold on every system.
+pub fn folder_name(name: &str) -> String {
+    let safe: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let safe = safe.trim_matches(['.', '_']).to_string();
+    if safe.is_empty() { "flow".into() } else { safe }
+}
+
 /// The lines a flow's result says.
 pub fn lines(flow: &str, r: &FlowResult) -> String {
-    let word = match r.outcome {
-        Outcome::Matched => "matched",
-        Outcome::Mismatch => "does not match",
-        Outcome::CouldNotRun => "could not run",
+    let (word, counted) = match (r.outcome, &r.gallery) {
+        (Outcome::Matched, Some(g)) => ("is as it should be", g.counted()),
+        (Outcome::Mismatch, Some(g)) => ("is not as it should be", g.counted()),
+        (outcome, _) => {
+            let word = match outcome {
+                Outcome::Matched => "matched",
+                Outcome::Mismatch => "does not match",
+                Outcome::CouldNotRun => "could not run",
+            };
+            (word, format!("{}, {}", plural(r.walks as usize, "walk"), plural(r.steps as usize, "step")))
+        }
     };
-    let plural = |n: u32, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
-    let mut out = format!("{flow}: {word} ({}, {})\n", plural(r.walks, "walk"), plural(r.steps, "step"));
+    let mut out = format!("{flow}: {word} ({counted})\n");
     for p in &r.problems {
-        let _ = writeln!(out, "  {} > {}", plain(&p.walk), plain(&p.step));
+        // a gallery's are of a state, and of no walk
+        let walk = if p.walk.is_empty() { String::new() } else { format!("{} > ", plain(&p.walk)) };
+        let _ = writeln!(out, "  {walk}{}", plain(&p.step));
         for (what, text) in [("the graph expects", &p.expected), ("the app showed", &p.showed)] {
             if !text.is_empty() {
                 let _ = writeln!(out, "    {what}: {}", plain(text));
@@ -61,10 +77,7 @@ pub fn write(out: &Path, folder: &str, r: &FlowResult) -> std::io::Result<PathBu
         };
         // it is named by what it holds, so its name is made here and never taken from the engine
         let Ok(bytes) = BASE64.decode(&picture.data) else { continue };
-        let name = Sha256::digest(&bytes).iter().fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        });
+        let name = sha256(&bytes);
         if name == picture.sha256 {
             std::fs::write(at.join(format!("{name}.{extension}")), bytes)?;
         }
