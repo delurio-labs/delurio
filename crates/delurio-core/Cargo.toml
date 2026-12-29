@@ -16,3 +16,7 @@ indexmap = "2.14.2"
 regex = "1.13.1"
 ryu-js = "1.0.3"
 serde = { version = "1.0.229", features = ["derive"] }
+
+# none of its own, and said so: Cargo otherwise asks why the desktop's workspace, which takes this crate by path, does
+# not give it its lints, in every build there
+[lints]

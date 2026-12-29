@@ -49,6 +49,8 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CARGO_BUILD_WARNINGS: deny
     permissions:
       contents: read
     steps:
@@ -65,12 +67,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Formatted
         run: cargo fmt --all --check
-      # not CARGO_BUILD_WARNINGS=deny: Cargo holds the CLI's crates, taken by path, to this workspace's [lints] and warns
       - name: Clippy, warnings as errors
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked
       - name: Docs, warnings as errors
-        env:
-          RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked
 
   # what a published build is made of: its features, its crates' licences, advisories and sources, and their age
