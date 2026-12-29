@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.12.0/schemas/binding.schema.json",
   "title": "delurio binding (binding.yaml, <name>.binding.yaml)",
   "description": "How a flow, or a navigation graph, maps onto a running app, for replay and recording (SPEC.md §7). A binding may `extends` a shared one, which may leave out what the bindings that extend it give. The keys are those the replay reads; what they name in the graph (a state, a node, an event, a scenario) is checked when a replay loads the binding (`replay --check`).",
   "type": "object",

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.2.0/schemas/domain.schema.json",
   "title": "delurio domain graph (domain.yaml)",
   "description": "The data and the API of a delurio-graph/0 graph (SPEC.md §5): entities whose fields are JSON Schema (2020-12) with delurio's keywords, actions that are OpenAPI 3.1 operations when they have a route, their refusals, the policies that say who may do what to which data, and the invariants that must always hold.",
   "type": "object",

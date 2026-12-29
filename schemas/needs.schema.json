@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.9.0/schemas/needs.schema.json",
   "title": "delurio needs of a flow (needs.yaml)",
   "description": "What must exist for a flow's users, in delurio-graph/0 (SPEC.md §13): a closed list beside the flow's flow.yaml, each need with the evidence that it exists, or `missing` and why it does not yet. A need that is missing is a gap of the product, listed in its needs.gaps.yaml.",
   "type": "object",

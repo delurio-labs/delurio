@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.2.0/schemas/nav.schema.json",
   "title": "delurio navigation graph (nav.yaml, nav.extracted.yaml)",
   "description": "The pages of an app, the ways between them, and who may open them, in delurio-graph/0 (SPEC.md §6). A nav.yaml (`kind: nav`) may `extends` a generated nav.extracted.yaml (`kind: nav-extracted`), whose pages, guards and entries come first.",
   "type": "object",

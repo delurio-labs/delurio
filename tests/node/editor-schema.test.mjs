@@ -27,6 +27,11 @@ test('graph.schema.json reads each schema from beside it', () => {
   for (const [, ref] of branches) assert.ok(existsSync(join(schemas, ref)), `${ref} is beside graph.schema.json`);
 });
 
+test('no schema names a release as its own address', () => {
+  // an $id held the release that first had the schema, so two releases' schemas had one identity
+  for (const f of readdirSync(schemas).filter((f) => f.endsWith('.schema.json'))) assert.equal(read(f).$id, undefined, f);
+});
+
 test('graph.schema.json chooses a schema for every kind, the one that takes it', () => {
   // config.schema.json holds delurio.yaml, the project's file, which is no graph and has no kind (SPEC.md §14)
   const yamlSchemas = readdirSync(schemas).filter((f) => f.endsWith('.schema.json') && !['graph.schema.json', 'catalog.schema.json', 'config.schema.json'].includes(f));
