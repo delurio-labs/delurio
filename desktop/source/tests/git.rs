@@ -408,7 +408,8 @@ fn git_asked_the_usual_way_runs_them_all() -> Outcome {
         // some of the programs do not do what git expects, and it says so
         git_in(&hostile.shop.path("")).args(arguments).output().map(|_| ())
     };
-    ask(&["status"])?;
+    // but the one that git talks to: it ends at once, and git, which writes to it still, most often ends with it
+    ask(&["-c", "filter.process.process=", "status"])?;
     // a file at a time: a filter that fails ends the whole command
     ask(&["diff", "--", "command.yaml"])?;
     ask(&["diff", "--", "textconv.yaml"])?;
@@ -416,6 +417,7 @@ fn git_asked_the_usual_way_runs_them_all() -> Outcome {
     ask(&["cat-file", "blob", &hostile.missing])?;
     hostile.shop.git(&["config", "core.fsmonitor", "false"]);
     ask(&["add", "command.yaml"])?;
+    ask(&["add", "process.yaml"])?;
 
     let ran = hostile.ran();
     let beside = ["fsmonitor", "external", "inner", "hook", "fetch"];
