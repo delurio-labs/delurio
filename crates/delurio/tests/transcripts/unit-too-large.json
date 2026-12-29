@@ -38,6 +38,7 @@
             "check": {
               "folderMemoryMb": 0,
               "pauseMs": 50,
+              "saveOnlyAfterMs": 600000,
               "unitMemoryMb": 1024
             }
           },
