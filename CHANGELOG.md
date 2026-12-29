@@ -2,6 +2,10 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+- On Windows a path with a drive or a share (`D:\shop`, `\\server\share\shop`) is read as absolute, and is written with `/` (`D:/shop`). `delurio lsp` took one for a path from the working directory and found no graph in the folder it was opened on.
+
 ## 0.31.1 (2026-12-30)
 
 From the npm package, `delurio replay` ends on Ctrl+C, and `delurio init` keeps the editor's settings it finds. It judges nothing differently, so it bumps the patch.

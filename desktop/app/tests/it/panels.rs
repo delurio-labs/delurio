@@ -73,7 +73,6 @@ fn caret_to(desk: &mut Desk, line: usize, character: usize) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn the_problems_of_every_file_are_listed_and_lead_to_their_place(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     assert!(desk.tree().contains("No findings. The whole folder is checked each time a file is saved."));
@@ -102,7 +101,6 @@ async fn the_problems_of_every_file_are_listed_and_lead_to_their_place(cx: &mut 
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_problem_older_than_its_text_says_its_age(cx: &mut TestAppContext) {
     let (mut desk, hold) = shop_held(cx).await;
     let listed_when = |desk: &mut Desk, said: &str| {
@@ -135,7 +133,6 @@ async fn a_panel_drawn_alone_leaves_the_others_and_the_keyboard_in_the_tree(cx: 
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn with_no_pin_the_problems_say_whose_they_are(cx: &mut TestAppContext) {
     let mut desk = Desk::judged(&[(FLOW, PAY)], cx).await;
     desk.open_path(FLOW).await;
@@ -147,7 +144,6 @@ async fn with_no_pin_the_problems_say_whose_they_are(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn the_outline_names_every_state_with_its_lines_and_follows_the_text(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     let outline = |desk: &mut Desk| desk.rows("Outline");
@@ -177,7 +173,6 @@ async fn the_outline_names_every_state_with_its_lines_and_follows_the_text(cx: &
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn the_outline_keeps_names_in_every_script(cx: &mut TestAppContext) {
     let order = PAY.replace("asking", "başla").replace("alone", "yalnız").replace("PAY:", "GİT日本:");
     let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, &order)], cx).await;
@@ -192,7 +187,6 @@ async fn the_outline_keeps_names_in_every_script(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn references_are_listed_with_their_lines_and_go_along_with_edits(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     caret_to(&mut desk, 13, 3);
@@ -228,7 +222,6 @@ async fn references_are_listed_with_their_lines_and_go_along_with_edits(cx: &mut
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn the_panels_with_rows_in_them(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(FILE_END);
@@ -287,7 +280,6 @@ fn is_on_screen(desk: &mut Desk, nth: usize) -> bool {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn the_last_of_2000_problems_is_found_brought_into_view_and_pressed(cx: &mut TestAppContext) {
     let mut desk = many(cx).await;
     let last = ALONE - 1;
@@ -323,7 +315,6 @@ async fn the_last_of_2000_problems_is_found_brought_into_view_and_pressed(cx: &m
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_problem_out_of_sight_is_pressed_where_it_is(cx: &mut TestAppContext) {
     let mut desk = many(cx).await;
     assert!(!is_on_screen(&mut desk, 1000));
@@ -334,7 +325,6 @@ async fn a_problem_out_of_sight_is_pressed_where_it_is(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn problems_that_say_another_age_stay_where_they_were_scrolled_to(cx: &mut TestAppContext) {
     let mut desk = many(cx).await;
     desk.open_path(FLOW).await;

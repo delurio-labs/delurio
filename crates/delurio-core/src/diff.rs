@@ -165,7 +165,7 @@ fn toplevel() -> Option<String> {
 /// `relative(top, resolve(dir))` and whether it is outside `top`
 fn inside(top: &str, dir: &str) -> (String, bool) {
     let rel = nodepath::relative(top, &nodepath::resolve1(dir));
-    let outside = rel.starts_with("..") || rel.starts_with('/');
+    let outside = rel.starts_with("..") || nodepath::is_absolute(&rel);
     (rel, !outside)
 }
 

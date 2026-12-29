@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
 
-use delurio_core::nodepath::{basename, dirname, join2, normalize, resolve1};
+use delurio_core::nodepath::{basename, dirname, is_absolute, join2, normalize, resolve1};
 use delurio_core::sources::{self, Kind, Sources};
 use delurio_core::units::{Partition, WhyWhole, partition, unit_of};
 use delurio_core::yaml::read_yaml;
@@ -247,7 +247,7 @@ fn named_folder(ui: &str, value: &str, is_kit: bool) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    let joined = if value.starts_with('/') { normalize(value) } else { normalize(&join2(&dirname(ui), value)) };
+    let joined = if is_absolute(value) { normalize(value) } else { normalize(&join2(&dirname(ui), value)) };
     let joined = match joined.strip_suffix('/') {
         Some(s) if !s.is_empty() => s.to_string(),
         _ => joined,

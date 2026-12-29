@@ -13,7 +13,7 @@ use crate::domain::{DomainPart, in_reading_order, merge_domain};
 use crate::error::At;
 use crate::graph::read_error;
 use crate::js::{self, Object, Value};
-use crate::nodepath::{dirname, join2};
+use crate::nodepath::{dirname, is_absolute, join2};
 use crate::openapi::{read_document, route_parts, template};
 use crate::schemas::{CLAIMS_FILE, FORMAT, SchemaKind, schema_kind_of};
 use crate::sources;
@@ -352,7 +352,7 @@ fn listed(
     let mut all: IndexMap<String, (String, String)> = IndexMap::new();
     let mut whole = true;
     for path in source_files(r, name, adapter) {
-        let abs = if path.starts_with('/') { path.to_string() } else { join2(app, path) };
+        let abs = if is_absolute(path) { path.to_string() } else { join2(app, path) };
         let read = if !sources::is_file(&abs) {
             Err(if sources::exists(&abs) { "is a folder" } else { "does not exist" }.to_string())
         } else {

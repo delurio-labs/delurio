@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::domain::{DomainPart, in_reading_order, merge_domain};
 use crate::error::At;
 use crate::js::{self, Object, Value};
-use crate::nodepath::{dirname, join2};
+use crate::nodepath::{dirname, is_absolute, join2};
 use crate::schemas::{SchemaKind, schema_kind_of};
 use crate::sources::{self, Kind};
 use crate::yaml::{key_at, read_yaml};
@@ -562,7 +562,7 @@ impl Held<'_> {
         let mut unread = false;
         for (name, path) in named.iter() {
             let Some(path) = path.as_str() else { continue };
-            let abs = if path.starts_with('/') { path.to_string() } else { join2(app, path) };
+            let abs = if is_absolute(path) { path.to_string() } else { join2(app, path) };
             let why = match sources::kind(&abs) {
                 None => Err("is not there".to_string()),
                 Some(k) if k != Kind::File => Err("is a folder".to_string()),

@@ -364,7 +364,7 @@ struct Context<'a> {
 }
 
 fn file_at(ctx: &Context<'_>, path: &str) -> Option<String> {
-    let abs = if path.starts_with('/') { path.to_string() } else { nodepath::join2(&ctx.app, path) };
+    let abs = if nodepath::is_absolute(path) { path.to_string() } else { nodepath::join2(&ctx.app, path) };
     sources::is_file(&abs).then_some(abs)
 }
 

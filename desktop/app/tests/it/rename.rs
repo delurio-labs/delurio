@@ -62,7 +62,6 @@ fn both(name: &str) -> Vec<(String, String)> {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn f2_renames_in_every_file_and_one_undo_takes_it_back(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     rename(&mut desk, "asking");
@@ -84,7 +83,6 @@ async fn f2_renames_in_every_file_and_one_undo_takes_it_back(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn undo_goes_back_through_the_files_in_the_order_they_were_edited(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(FILE_END);
@@ -120,7 +118,6 @@ async fn undo_goes_back_through_the_files_in_the_order_they_were_edited(cx: &mut
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_rename_is_undone_in_a_file_that_was_saved_and_closed(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     rename(&mut desk, "sor");
@@ -149,7 +146,6 @@ async fn a_rename_is_undone_in_a_file_that_was_saved_and_closed(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_name_that_cannot_be_given_is_refused_in_the_dialog(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     rename(&mut desk, "paid");
