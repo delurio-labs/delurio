@@ -63,7 +63,6 @@ fn go_to_alone(desk: &mut Desk) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_finding_comes_on_a_pause_on_a_save_and_as_one_types(cx: &mut TestAppContext) {
     let (mut desk, hold) = Desk::judged_held(&[("delurio.yaml", &pinned()), (FLOW, PAY)], cx).await;
     desk.open_path(FLOW).await;
@@ -93,7 +92,6 @@ async fn a_finding_comes_on_a_pause_on_a_save_and_as_one_types(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_finding_is_read_as_the_caret_enters_its_line(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(&main_key("s"));
@@ -108,7 +106,6 @@ async fn a_finding_is_read_as_the_caret_enters_its_line(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn with_no_pin_every_finding_names_the_version_it_is_from(cx: &mut TestAppContext) {
     let mut desk = Desk::judged(&[(FLOW, PAY)], cx).await;
     desk.open_path(FLOW).await;
@@ -119,7 +116,6 @@ async fn with_no_pin_every_finding_names_the_version_it_is_from(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_folder_pinned_to_another_version_is_not_judged_and_says_so(cx: &mut TestAppContext) {
     let pin = "delurio: 0.28.0\ngraphs: [.]\n";
     let mut desk = Desk::judged(&[("delurio.yaml", pin), (FLOW, PAY)], cx).await;
@@ -142,7 +138,6 @@ async fn a_folder_pinned_to_another_version_is_not_judged_and_says_so(cx: &mut T
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_check_that_cannot_run_says_so_and_the_text_is_judged_on(cx: &mut TestAppContext) {
     let mut desk =
         Desk::judged_by(checked_by("/nowhere/delurio"), &[("delurio.yaml", &pinned()), (FLOW, PAY)], cx).await;
@@ -158,7 +153,6 @@ async fn a_check_that_cannot_run_says_so_and_the_text_is_judged_on(cx: &mut Test
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn what_a_check_found_in_a_file_is_there_when_it_is_opened(cx: &mut TestAppContext) {
     let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, PAY), ("notes.yaml", "a: 1\n")], cx).await;
     desk.open_path("notes.yaml").await;
@@ -173,7 +167,6 @@ async fn what_a_check_found_in_a_file_is_there_when_it_is_opened(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_file_that_changed_on_disk_is_judged_as_it_is_there(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     std::fs::write(desk.path(FLOW), PAY.replace("kind: flow", "kind: flaw")).expect("the file can be written");
@@ -217,7 +210,6 @@ const NONE: [&str; 0] = [];
 const TO_PAID: &str = "down down down down down down down down down end left left left";
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn f12_goes_to_where_a_name_is_given(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(TO_PAID);
@@ -230,7 +222,6 @@ async fn f12_goes_to_where_a_name_is_given(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn f12_opens_the_file_a_name_is_given_in(cx: &mut TestAppContext) {
     let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, PAY), ("pay/ui.yaml", UI)], cx).await;
     desk.open_path("pay/ui.yaml").await;
@@ -244,7 +235,6 @@ async fn f12_opens_the_file_a_name_is_given_in(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_name_is_offered_as_one_types_it(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(TO_PAID);
@@ -260,7 +250,6 @@ async fn a_name_is_offered_as_one_types_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn every_name_that_fits_is_offered_by_key(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(TO_PAID);
@@ -274,7 +263,6 @@ async fn every_name_that_fits_is_offered_by_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_name_says_what_it_is(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
     desk.press(TO_PAID);
@@ -344,7 +332,6 @@ states:
 ";
 
 #[gpui_kit::test]
-#[cfg_attr(windows, ignore = "delurio-core reads no path with a drive letter yet")]
 async fn a_file_shows_what_the_whole_check_finds_in_it(cx: &mut TestAppContext) {
     // a unit that cannot be loaded is checked no further, so the screens have a flow of their own
     let screens = PAY.replace("shop.pay", "shop.till");
@@ -429,4 +416,17 @@ async fn own_graphs_show_what_delurio_check_finds(cx: &mut TestAppContext) {
     }
     println!("{} files differ; checked at a save alone: {aged:?}", unlike.len());
     assert!(unlike.is_empty(), "{unlike:#?}");
+}
+
+/// Here, as the CLI's own tests run on no Windows.
+#[test]
+#[cfg(windows)]
+fn a_path_with_a_drive_goes_there_and_back() {
+    use delurio_lsp::uri::{path_of, uri_of};
+
+    let uri = uri_of(r"D:\shop\düzenle\flow.yaml");
+    assert_eq!(uri, "file:///D%3A/shop/d%C3%BCzenle/flow.yaml");
+    for uri in [uri.as_str(), "file:///d%3A/shop/d%C3%BCzenle/flow.yaml", "file:///d:/shop/d%C3%BCzenle/flow.yaml"] {
+        assert_eq!(path_of(uri).as_deref(), Some("D:/shop/düzenle/flow.yaml"), "{uri}");
+    }
 }

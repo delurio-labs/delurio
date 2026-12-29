@@ -155,7 +155,6 @@ fn utf8(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[cfg(not(windows))] // delurio-core reads no path with a drive letter yet
 mod tests {
     use super::*;
 

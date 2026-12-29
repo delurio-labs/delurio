@@ -16,13 +16,23 @@ pub fn path_of(uri: &str) -> Option<String> {
         return None;
     }
     let decoded = decode(path)?;
-    Some(delurio_lang::workspace::key(&decoded))
+    // `/D:/shop`: on Windows the slash is the URI's own, before the drive
+    let decoded = match decoded.strip_prefix('/') {
+        Some(from_drive) if cfg!(windows) && from_drive.as_bytes().get(1) == Some(&b':') => from_drive,
+        _ => &decoded,
+    };
+    Some(delurio_lang::workspace::key(decoded))
 }
 
 /// the `file:` URI of an absolute path, its bytes encoded but for the unreserved ones and `/`, as VS Code writes it
 pub fn uri_of(path: &str) -> String {
     let mut out = String::with_capacity(path.len() + 8);
     out.push_str("file://");
+    let path = delurio_core::nodepath::slashed(path);
+    if !path.starts_with('/') {
+        // a drive
+        out.push('/');
+    }
     for b in path.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
             out.push(char::from(b));

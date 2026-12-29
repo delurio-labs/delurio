@@ -100,7 +100,9 @@ impl Desk {
         let words = |path: &Path| path.to_str().expect("a path in Unicode").to_owned();
         let shell = ["-c".to_owned(), wait.to_owned(), words(&hold.file()), words(&path)];
         let args = shell.into_iter().chain(args).collect();
-        (Self::judged_by(Program { path: "/bin/sh".into(), args }, files, cx).await, hold)
+        // Windows has the one that comes with git, where the tests' own shell finds it
+        let shell = if cfg!(windows) { "sh" } else { "/bin/sh" };
+        (Self::judged_by(Program { path: shell.into(), args }, files, cx).await, hold)
     }
 
     /// The same, its checks run by this program.

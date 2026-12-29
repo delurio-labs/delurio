@@ -118,7 +118,7 @@ impl AppFiles {
     }
 
     pub fn abs(&self, path: &str) -> String {
-        if path.starts_with('/') { path.to_string() } else { nodepath::join2(&self.root, path) }
+        if nodepath::is_absolute(path) { path.to_string() } else { nodepath::join2(&self.root, path) }
     }
 
     pub fn kind(&self, path: &str) -> Option<AppKind> {

@@ -34,7 +34,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain, merge_domain};
 use crate::js::{self, Object, Value};
-use crate::nodepath::{basename, dirname, join2, normalize};
+use crate::nodepath::{basename, dirname, is_absolute, join2, normalize};
 use crate::openapi::{read_document, route_parts, template};
 use crate::schemas::{CLAIMS_FILE, SchemaKind, anchors_in, is_binding_name};
 use crate::yaml::{parsing_once, read_yaml};
@@ -493,7 +493,7 @@ fn anchors_of(kind: SchemaKind, file: &str, doc: &Value) -> Vec<Anchor> {
         let Some((path, line)) = anchor_target(&place.value) else { continue };
         let path = normalize(path);
         let path = path.strip_prefix("./").map_or_else(|| path.clone(), str::to_string);
-        if path.starts_with("..") || path.starts_with('/') {
+        if path.starts_with("..") || is_absolute(&path) {
             continue;
         }
         let at = place.path[..place.path.len().saturating_sub(1)].join(".");
@@ -760,7 +760,7 @@ struct Refs<'a> {
 impl Refs<'_> {
     // a path a binding names that reads as a file: neither absolute, nor with a placeholder, nor a bare word
     fn add(&mut self, from_root: bool, p: &str) {
-        if p.starts_with('/') || p.contains('{') || !(p.contains('.') || p.contains('/')) {
+        if is_absolute(p) || p.contains('{') || !(p.contains('.') || p.contains('/')) {
             return;
         }
         let f = normalize(&join2(if from_root { self.root } else { self.dir }, p));

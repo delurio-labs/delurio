@@ -12,7 +12,7 @@ use delurio_core::affected::{
     AFFECTED_USAGE, Change, ChangeStatus, ChangedFile, Hunk, Label, Tree, affected, inside, parse_hunks,
 };
 use delurio_core::js;
-use delurio_core::nodepath::{dirname, join2, normalize, relative, resolve, resolve1};
+use delurio_core::nodepath::{dirname, is_absolute, join2, normalize, relative, resolve, resolve1};
 
 /// `git -C <repo> -c core.quotePath=false <args>`: its output, None when it fails
 pub(crate) fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
@@ -196,7 +196,7 @@ impl Tree for DiskTree {
         if let Some(kept) = self.cache.borrow().get(path) {
             return kept.clone();
         }
-        let within = !path.starts_with('/') && !normalize(path).starts_with("..");
+        let within = !is_absolute(path) && !normalize(path).starts_with("..");
         let abs = join2(&self.repo, path);
         let text = std::fs::metadata(&abs)
             .ok()

@@ -203,7 +203,7 @@ impl Language {
     /// # Errors
     ///
     /// The system's error when it gives no thread or does not start the release, or that the folder's path is one the
-    /// checker cannot read: any on Windows, for now.
+    /// checker cannot read: it is not valid Unicode.
     pub(crate) fn start(folder: &Place, served: &str, judge: &Judge, cx: &mut App) -> io::Result<Option<Entity<Self>>> {
         let Some(Checks(program)) = cx.try_global::<Checks>() else { return Ok(None) };
         let program = program.clone();
