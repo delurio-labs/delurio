@@ -9,8 +9,10 @@ use std::fs;
 use std::io::{self, Read, Write as _};
 use std::net::ToSocketAddrs as _;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use delurio_core::config;
 use delurio_core::release::{self, ATTESTATION, EXE, RELEASES, SUMS};
@@ -86,6 +88,28 @@ impl Origin {
         let address = self.base().parse::<Uri>().ok();
         let host = address.as_ref().and_then(Uri::host);
         host.is_some_and(|host| (host.trim_matches(['[', ']']), 443).to_socket_addrs().is_err())
+    }
+}
+
+/// How long [`start_program`] waits for a program that is still open to be written.
+const BUSY: Duration = Duration::from_secs(2);
+
+/// Starts a program that may have been written a moment ago, as a release that was just fetched. A process this app
+/// starts at that same moment, on another thread, holds the file open until it runs its own program, and until then the
+/// system refuses to run it.
+///
+/// # Errors
+///
+/// The system's error when it does not start.
+pub fn start_program(command: &mut Command) -> io::Result<Child> {
+    let latest = Instant::now() + BUSY;
+    loop {
+        match command.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy && Instant::now() < latest => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            started => return started,
+        }
     }
 }
 
@@ -312,8 +336,8 @@ fn copy(mut from: impl Read, most: u64, mut to: impl FnMut(&[u8]) -> io::Result<
 mod tests {
     use std::io::{BufRead as _, BufReader};
     use std::net::TcpListener;
+    use std::process::Stdio;
     use std::sync::Barrier;
-    use std::thread;
 
     use super::*;
 
@@ -426,11 +450,35 @@ mod tests {
         assert_eq!(server.files(), [PathBuf::from(&kept)], "and nothing beside it");
         #[cfg(unix)]
         {
-            let said = std::process::Command::new(kept).output()?;
+            let said =
+                start_program(Command::new(kept).stdout(Stdio::piped()).stderr(Stdio::piped()))?.wait_with_output()?;
             assert_eq!(said.stdout, b"a release\n");
         }
         // it is not asked for again
         assert_eq!((server.fetch(), server.asked()), (Ok(()), 2));
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_program_still_open_to_be_written_starts_once_it_is_closed() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir()?;
+        let program = dir.path().join("program");
+        fs::write(&program, BINARY)?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+        let open = fs::OpenOptions::new().append(true).open(&program)?;
+        let refused = Command::new(&program).spawn().map_err(|error| error.kind());
+        assert_eq!(refused.err(), Some(io::ErrorKind::ExecutableFileBusy));
+
+        let closing = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(open);
+        });
+        let said = start_program(Command::new(&program).stdout(Stdio::piped()))?.wait_with_output()?;
+        assert_eq!(said.stdout, b"a release\n");
+        closing.join().expect("it only closes the file");
         Ok(())
     }
 
@@ -613,7 +661,8 @@ mod tests {
         assert_eq!(releases.fetch("0.28.0", &Origin::GitHub), Ok(()));
         let kept = release::kept(&releases.cache, "0.28.0").expect("it is kept");
         // the first with a language server says so among its commands
-        let said = std::process::Command::new(kept).output()?;
+        let said =
+            start_program(Command::new(kept).stdout(Stdio::piped()).stderr(Stdio::piped()))?.wait_with_output()?;
         assert!(String::from_utf8_lossy(&said.stderr).contains("delurio lsp"), "{said:?}");
         assert_eq!(releases.fetch("0.99.0", &Origin::GitHub), Err(NotFetched::Unreleased));
         Ok(())

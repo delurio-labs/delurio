@@ -11,6 +11,7 @@ use std::{
 };
 
 use delurio_check::child::{Release, hold_server};
+use delurio_desktop_source::start_program;
 use futures::channel::mpsc::UnboundedSender;
 use lsp_server::Message;
 
@@ -31,7 +32,7 @@ pub(crate) fn serve(release: &Release, tell: UnboundedSender<Message>) -> io::Re
     let mut command = Command::new(&release.binary);
     command.args(&release.args).arg("lsp").stdin(Stdio::piped()).stdout(Stdio::piped());
     hold_server(&mut command, MEMORY_MB);
-    let mut server = command.spawn()?;
+    let mut server = start_program(&mut command)?;
     let (stdin, stdout) = (server.stdin.take(), server.stdout.take());
     // whichever of the two ends first has the process end
     let (ending, ended) = channel::<()>();
