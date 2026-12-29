@@ -32,7 +32,8 @@ fn folder(name: &str) -> String {
 }
 
 fn checks(limits: Limits) -> (Checks, Receiver<Done>) {
-    let script = "req=$(cat); case \"$req\" in *uzun*) sleep 30;; *yava*) sleep 1.5;; *orta*) sleep 0.5;; \
+    // `exec`: a sleep of the shell's own child would outlive a killed shell and hold its output open until it ends
+    let script = "req=$(cat); case \"$req\" in *uzun*) exec sleep 30;; *yava*) sleep 1.5;; *orta*) sleep 0.5;; \
                   *taşkın*) echo 'memory allocation of 8 bytes failed' >&2; exit 134;; esac; echo '{}'";
     let program = Program { path: "/bin/sh".into(), args: vec!["-c".to_string(), script.to_string()] };
     let (tx, rx) = mpsc::channel();
@@ -124,6 +125,9 @@ fn a_part_slower_than_the_bound_runs_on_save_only() {
     std::thread::sleep(Duration::from_millis(1200));
     assert_eq!(c.changed(&format!("{root}/uzun/flow.yaml")), std::slice::from_ref(&uzun));
     assert!(c.took(&uzun).is_some_and(|t| t >= Duration::from_millis(1200)));
+    let killed = next(&rx);
+    assert_eq!((&killed.tier, &killed.outcome), (&Tier::Part(uzun.clone()), &Outcome::Killed));
+    assert_eq!(c.finished(killed), None);
     assert!(matches!(ask(&mut c, &plan, &uzun, &BTreeMap::new(), Why::Paused), Started::SaveOnly(SaveOnly::Slow(_))));
 
     // one that ran out of its memory: on save only, whatever it took
