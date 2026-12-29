@@ -18,8 +18,19 @@ pub const OPENAPI_USAGE: &str = "  delurio openapi <domain folder> [--output <fi
     route that is not planned an operation, every entity a schema; the same domain gives the same bytes";
 
 /// delurio's keywords on a schema, written as `x-delurio-<keyword>` (SPEC.md §5), and the words of a capture
-const OWN: [&str; 10] =
-    ["key", "references", "unique", "sensitivity", "lifecycle", "owner", "editableBy", "matching", "opaque", "note"];
+const OWN: [&str; 11] = [
+    "key",
+    "references",
+    "unique",
+    "sensitivity",
+    "lifecycle",
+    "owner",
+    "editableBy",
+    "matching",
+    "opaque",
+    "note",
+    "planned",
+];
 /// the keywords whose value is a schema, and those whose value is a list or a map of schemas
 const ONE: [&str; 5] = ["items", "additionalProperties", "not", "contains", "propertyNames"];
 const LIST: [&str; 4] = ["allOf", "anyOf", "oneOf", "prefixItems"];
