@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use delurio_core::sources::{LARGEST, read_at_most};
-use tempfile::NamedTempFile;
 
 use crate::Place;
 use crate::file::{File, ReadOnly};
+use crate::spot::Spot;
 
 /// Why a file was not saved. What is on disk is then as it was.
 #[derive(Debug, thiserror::Error)]
@@ -93,7 +93,14 @@ impl Place {
         if let Some(why) = self.read_only(file, &real) {
             return Err(SaveError::ReadOnly(why));
         }
-        match read_at_most(&real, LARGEST) {
+        // all that follows is in the folder as it is opened here
+        let spot = match Spot::open(&self.real, &real) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && known.is_on_disk() => {
+                return Err(SaveError::ChangedOnDisk);
+            }
+            found => found?,
+        };
+        match spot.read() {
             Ok(bytes) if known.is_on_disk() && bytes == known.bytes() => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound && !known.is_on_disk() => {}
             Ok(_) => return Err(SaveError::ChangedOnDisk),
@@ -101,7 +108,7 @@ impl Place {
             Err(error) => return Err(error.into()),
         }
         let bytes = known.with_text(text);
-        match replace(&real, &bytes, known.is_on_disk()) {
+        match spot.replace(&bytes, known.is_on_disk()) {
             // it came back since it was looked for
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(SaveError::ChangedOnDisk),
             Err(error) => Err(error.into()),
@@ -161,45 +168,6 @@ fn may_replace(real: &Path) -> bool {
 #[cfg(not(unix))]
 fn may_replace(real: &Path) -> bool {
     !fs::metadata(real).is_ok_and(|metadata| metadata.permissions().readonly())
-}
-
-/// Puts a file with these bytes at `path`, over the one there or where there is none.
-fn replace(path: &Path, bytes: &[u8], over: bool) -> io::Result<()> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    sweep(folder);
-    let mut name = tempfile::Builder::new();
-    name.prefix(NEW.0).suffix(NEW.1);
-    #[cfg(unix)]
-    if !over {
-        use std::os::unix::fs::PermissionsExt as _;
-        // what any program asks for; the person's umask takes from it
-        name.permissions(fs::Permissions::from_mode(0o666));
-    }
-    let mut new = name.tempfile_in(folder)?;
-    // held while it is written, so that another save does not take it for one left behind; some file systems have none
-    let _ = new.as_file().try_lock();
-    if over {
-        take_after(&new, &fs::metadata(path)?)?;
-    }
-    new.write_all(bytes)?;
-    new.as_file().sync_all()?;
-    if over { new.persist(path) } else { new.persist_noclobber(path) }?;
-    // the rename itself outlives a power cut once its folder is written; the file is whole either way
-    #[cfg(unix)]
-    let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
-    Ok(())
-}
-
-/// Gives the new file the old one's permissions, before it has a byte to read.
-fn take_after(new: &NamedTempFile, old: &fs::Metadata) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt as _, fchown};
-        // only root gives a file away, and a person only to a group of theirs
-        let _ = fchown(new.as_file(), None, Some(old.gid()));
-        let _ = fchown(new.as_file(), Some(old.uid()), None);
-    }
-    new.as_file().set_permissions(old.permissions())
 }
 
 /// How old a file being written must be before it can be one that a dead process left.

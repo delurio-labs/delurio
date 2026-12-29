@@ -16,6 +16,7 @@ mod recent;
 mod releases;
 mod save;
 mod settings;
+mod spot;
 mod usage;
 mod watch;
 
