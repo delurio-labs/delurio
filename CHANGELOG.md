@@ -2,17 +2,9 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## Unreleased
+## 0.31.0 (2026-12-29)
 
-`check`, the language server's checks and `delurio diff` are faster on large flows, and find the same.
-
-- `check` goes on from the first alone of the situations that differ only in values nothing reads any more (SPEC.md §2, A value nothing reads any more): the checks of delurio's own five slowest flows, four at once, went from 151 s to 21, from 97 to 25, from 61 to 27, from 20 to 4.4 and from 156 to 128.
-- `delurio diff` walks as `check` does: the diffs of four of those flows, three of which had not ended after 110 s and at up to 4.2 GB, take 3 to 4 s and under 90 MB; that of the slowest takes 62 s and 720 MB. Its counts of situations, starts and moves are of the configurations it walks, and it says "Situations the check tells apart" for "Situations the model can reach".
-- A named guard that reads more than 10,000 names and values, the guards it names followed each time, is refused (SPEC.md §3): guards that each name the next a dozen times, in a file of under a kilobyte, kept a check running without end.
-- `delurio lsp` takes three settings in `initializationOptions`, for an agent that saves at every edit: `check.onSave: "unit"` checks the saved file's flow alone, `findings.least` (`note`, `warning`, `error`) is the least level published, and `findings.stale: "hide"` takes a finding older than the text back rather than sending it again with its age. Without them it serves as before.
-- What to do on an upgrade: nothing. A guard that is refused is written so that it names each guard once.
-
-`delurio replay --gallery` captures every state of the flows on the running app and holds each capture to a baseline committed in the repository, on a laptop or in a CI job that keeps no secret. The binding's schema takes a new key, `gallery`, so it bumps the minor.
+`delurio replay --gallery` captures every state of the flows on the running app and holds each capture to a baseline committed in the repository, on a laptop or in a CI job that keeps no secret. The binding's schema takes a new key, `gallery` (SPEC.md §7, The gallery), so it bumps the minor.
 
 - `--gallery` captures each state with a screen in each theme and width of the binding's `gallery`, scans it for WCAG 2.2 AA, and exits 0 only when every state is captured and each capture is its baseline's. A state that was not reached, and a capture that failed, changed or is new, is named with its flow and exits 1. `--a11y fail` fails on a finding too; `--a11y off` scans nothing.
 - `--update-baselines` makes the captures the baselines once every flow is walked, takes away those of states, themes and widths that are gone, and says which files it changed. A run that could not finish, was refused or was interrupted changes none.
@@ -20,6 +12,14 @@ While the version is 0.x, a release that can judge the same graphs differently (
 - A baseline folder outside the repository, through a symbolic link too, is neither read nor written: the gallery cannot run (exit 2).
 - `gallery` in a flow's binding (SPEC.md §7, The gallery): `themes`, `widths`, `height`, `fullPage`, `threshold`, `maxDiffRatio` and `baseline`. `check` refused the key before, and now holds it to the schema.
 - What to do on an upgrade: nothing. `delurio replay` without `--gallery` asks for what it asked before.
+
+`check`, the language server's checks and `delurio diff` are faster on large flows, and find the same, but for a guard whose reading would not end.
+
+- `check` goes on from the first alone of the situations that differ only in values nothing reads any more (SPEC.md §2, A value nothing reads any more): the checks of delurio's own five slowest flows, four at once, went from 151 s to 21, from 97 to 25, from 61 to 27, from 20 to 4.4 and from 156 to 128.
+- `delurio diff` walks as `check` does: the diffs of four of those flows, three of which had not ended after 110 s and at up to 4.2 GB, take 3 to 4 s and under 90 MB; that of the slowest takes 62 s and 720 MB. Its counts of situations, starts and moves are of the configurations it walks, and it says "Situations the check tells apart" for "Situations the model can reach".
+- A named guard that reads more than 10,000 names and values, the guards it names followed each time, is refused (SPEC.md §3): guards that each name the next a dozen times, in a file of under a kilobyte, kept a check running without end.
+- `delurio lsp` takes three settings in `initializationOptions`, for an agent that saves at every edit: `check.onSave: "unit"` checks the saved file's flow alone, `findings.least` (`note`, `warning`, `error`) is the least level published, and `findings.stale: "hide"` takes a finding older than the text back rather than sending it again with its age. Without them it serves as before.
+- What to do on an upgrade: nothing. A guard that is refused is written so that it names each guard once.
 
 `delurio <command> --help` and `-h` print that command's usage and exit 0, before `delurio.yaml` is read or the release it pins is fetched. `check --help` checked the whole folder, and `delurio -h` exited 1.
 
