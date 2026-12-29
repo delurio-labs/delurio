@@ -1,6 +1,6 @@
 # delurio (dev): `delurio lsp` in VS Code
 
-A dev extension, run from this folder and never published: it starts `delurio lsp` for each folder VS Code opens and
+A dev extension, run from this folder and never published: it starts `delurio lsp` for each project VS Code opens and
 gives VS Code what it answers, the findings as one types (T0), on a pause (T1, the unit's check) and on save (T2, the
 folder's), with go to definition, references, hover, the outline, completion and rename (F2).
 
@@ -22,10 +22,22 @@ says how to get it (`pnpm dlx @delurio/cli check` in the folder once, or any del
 cache). A release older than `delurio lsp` is not started: its `--help` names no `delurio lsp`, and the extension says
 so. With no pin, the server says on every finding that there is none and which version gave it.
 
-When `delurio.yaml` changes (an edit, a pull, a branch switch), the folder's server is chosen again: one that moves to
-another release is stopped and the new one started. Unsaved text stays.
+When a `delurio.yaml` changes, comes or goes (an edit, a pull, a branch switch), the folder's projects are looked for
+again and their servers chosen again: one that moves to another release is stopped and the new one started. Unsaved text
+stays.
 
 What runs, and from where, is in the output channel **delurio** and on the status bar.
+
+## A folder of several repositories
+
+A folder that is in a project (a `delurio.yaml` at it or above it, up to the repository's root, or a `graphs` folder
+with a flow in it) has one server, for the folder. One that is not, such as the folder a person's repositories are side
+by side in, has a server for each project under it, whose root is the project: up to three levels down, never in
+`node_modules`, `target`, `dist`, `build`, `vendor` or a folder whose name starts with a dot, nor through a symbolic
+link. Each runs the release its own repository pins.
+
+A linked worktree (`git worktree add`) is a second checkout of a repository, and there may be ten: each is served once a
+file of it is opened. The output channel names them.
 
 ## The schemas, with no `delurio init`
 
@@ -60,8 +72,16 @@ code --install-extension redhat.vscode-yaml       # the schemas (Cursor: cursor 
 code --extensionDevelopmentPath="$PWD" <a folder of graphs>
 ```
 
-For every day, link it into VS Code's extensions (`ln -s "$PWD" ~/.vscode/extensions/delurio-labs.delurio-dev`) and
-reload the window.
+For every day, install its package and reload the window. VS Code does not load a folder linked into
+`~/.vscode/extensions`: it reads the extensions it has from its own record.
+
+```sh
+code --install-extension "$(node package.js)" --force     # writes delurio-dev-<version>.vsix here; again after a pull
+```
+
+`package.js` puts the extension's files and the packages `npm ci` installed into the VSIX, fetches nothing and publishes
+nothing. Cursor takes the package too (`cursor --install-extension`), or a link, which follows this folder as it
+changes: `ln -s "$PWD" ~/.cursor/extensions/delurio-labs.delurio-dev`.
 
 A build of the CLI rather than a release: the user setting `delurio.server.path` (`target/debug/delurio`). It is a
 user's setting only: a folder's own settings cannot name a binary to start.
@@ -76,7 +96,7 @@ user's setting only: a folder's own settings cannot name a binary to start.
 ## Tests
 
 ```sh
-npm test                                                                        # which delurio starts; a file's schema
+npm test                                                                        # what starts, for which project; schemas; the package
 DELURIO_TEST_SERVER=../../target/debug/delurio npm test                         # and the schemas that binary writes
 DELURIO_TEST_SERVER=../../target/debug/delurio npm run test:headless            # in VS Code, with no screen
 DELURIO_TEST_SERVER=… DELURIO_TEST_FOLDER=~/delurio/graphs npm run test:headless # on delurio's own graphs
@@ -89,5 +109,6 @@ as the graphs of a repository pinned to the server's release), and holds what th
 transition reaches is found by the unit's check where it was typed, a target goes to its state, a rename of it writes
 every place that names it, a key no flow has is marked by the YAML extension from delurio's own schema with no
 `delurio init`, and the terminals' `delurio` runs the server's binary. Its edits stay in the buffer, which it reverts:
-the folder's files are the same bytes at the end, and nothing is written beside `delurio.yaml`. With no display, VS
-Code draws to Chromium's headless platform.
+the folder's files are the same bytes at the end, and nothing is written beside `delurio.yaml`. It also opens a folder
+of several repositories, where each has its server and a linked worktree gets one once a file of it is opened, and
+installs the package as a person does. With no display, VS Code draws to Chromium's headless platform.

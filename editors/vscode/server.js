@@ -158,4 +158,4 @@ function from(chosen) {
   }[chosen.from];
 }
 
-module.exports = { FILE, findPin, readPin, cacheRoot, cachedRelease, folderInstall, onPath, choose, hasLsp, from };
+module.exports = { FILE, isFile, findPin, readPin, cacheRoot, cachedRelease, folderInstall, onPath, choose, hasLsp, from };

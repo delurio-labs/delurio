@@ -1,6 +1,7 @@
 // The extension in a real VS Code with no screen: it opens a folder of graphs, and the suite (suite.js) holds what the
 // person sees there: a finding as they type, go to definition, and rename. Nothing is written to the folder: the
-// suite's edits stay in the editor's buffer and are reverted.
+// suite's edits stay in the editor's buffer and are reverted. Then a folder that holds several repositories
+// (several.js), and the package `node package.js` makes, installed as a person installs it.
 //
 //   DELURIO_TEST_SERVER=<a delurio that has lsp> [DELURIO_TEST_FOLDER=<a graphs folder>] [DELURIO_TEST_FLOW=<its flow.yaml>] \
 //     node headless/run.js
@@ -61,12 +62,44 @@ function pinnedFolder(folder, serverBinary, profile) {
   return path.join(repo, 'graphs');
 }
 
+/** a folder of repositories side by side with the graphs of `folder`: one pinned, one not, and a linked worktree */
+function severalRepositories(folder, serverBinary, profile) {
+  const { release } = schemas.schemasOf(serverBinary, path.join(profile, 'release'));
+  const root = path.join(profile, 'several');
+  for (const [name, git, pinned] of [
+    ['pinned', null, true],
+    ['unpinned', null, false],
+    ['worktrees/fix', `gitdir: ${path.join(root, 'pinned/.git/worktrees/fix')}\n`, true],
+  ]) {
+    const repo = path.join(root, name);
+    fs.cpSync(folder, path.join(repo, 'graphs'), { recursive: true });
+    if (git) fs.writeFileSync(path.join(repo, '.git'), git);
+    else fs.mkdirSync(path.join(repo, '.git'));
+    if (pinned) fs.writeFileSync(path.join(repo, server.FILE), `delurio: ${release}\ngraphs: [graphs]\n`);
+  }
+  return root;
+}
+
+/** the package installed in a profile of its own: the editor lists it */
+function installPackage(cli, profile) {
+  const vsix = path.join(profile, 'delurio-dev.vsix');
+  const made = spawnSync(process.execPath, [path.join(__dirname, '../package.js'), vsix], { encoding: 'utf8' });
+  if (made.status !== 0) throw new Error(`package.js: ${made.stderr}`);
+  const args = [`--user-data-dir=${path.join(profile, 'installed-user')}`, `--extensions-dir=${path.join(profile, 'installed')}`];
+  const shell = process.platform === 'win32';
+  const install = spawnSync(cli, [...args, '--install-extension', vsix], { encoding: 'utf8', shell });
+  const list = spawnSync(cli, [...args, '--list-extensions', '--show-versions'], { encoding: 'utf8', shell });
+  const listed = list.stdout.split(/\r?\n/).find((l) => l.startsWith('delurio-labs.delurio-dev@'));
+  if (!listed) throw new Error(`the package was not installed: ${install.stderr || install.stdout}\n${list.stdout}`);
+  console.log(`  headless: installed ${listed} from its package`);
+}
+
 async function main() {
-  const server = process.env.DELURIO_TEST_SERVER;
-  if (!server) throw new Error('DELURIO_TEST_SERVER=<a delurio that has lsp> (cargo build -p delurio: target/debug/delurio)');
+  const binary = process.env.DELURIO_TEST_SERVER;
+  if (!binary) throw new Error('DELURIO_TEST_SERVER=<a delurio that has lsp> (cargo build -p delurio: target/debug/delurio)');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'delurio-vscode-'));
   const given = path.resolve(process.env.DELURIO_TEST_FOLDER ?? path.join(__dirname, '../../../examples/notes'));
-  const folder = pinnedFolder(given, path.resolve(server), profile);
+  const folder = pinnedFolder(given, path.resolve(binary), profile);
   // the YAML extension, alone in the profile's extensions
   const code = process.env.DELURIO_TEST_CODE ?? (await downloadAndUnzipVSCode(VSCODE));
   const cli = process.env.DELURIO_TEST_CODE_CLI ?? resolveCliPathFromVSCodeExecutablePath(code);
@@ -87,27 +120,30 @@ async function main() {
   fs.mkdirSync(path.join(profile, 'user/User'), { recursive: true });
   fs.writeFileSync(
     path.join(profile, 'user/User/settings.json'),
-    JSON.stringify({ 'delurio.server.path': path.resolve(server), 'files.autoSave': 'off', 'window.restoreWindows': 'none' }),
+    JSON.stringify({ 'delurio.server.path': path.resolve(binary), 'files.autoSave': 'off', 'window.restoreWindows': 'none' }),
   );
   const display = process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-  try {
-    const exit = await runTests({
+  const open = (at, suite, env) =>
+    runTests({
       vscodeExecutablePath: code,
       extensionDevelopmentPath: path.join(__dirname, '..'),
-      extensionTestsPath: path.join(__dirname, 'suite.js'),
+      extensionTestsPath: path.join(__dirname, suite),
       launchArgs: [
-        folder,
+        at,
         `--user-data-dir=${path.join(profile, 'user')}`,
         `--extensions-dir=${path.join(profile, 'extensions')}`,
         ...(display ? ['--ozone-platform=headless', '--disable-gpu'] : []),
       ],
-      extensionTestsEnv: {
-        DELURIO_TEST_SERVER: path.resolve(server),
-        DELURIO_TEST_FOLDER: folder,
-        ...(process.env.DELURIO_TEST_FLOW ? { DELURIO_TEST_FLOW: process.env.DELURIO_TEST_FLOW } : {}),
-      },
+      extensionTestsEnv: { DELURIO_TEST_SERVER: path.resolve(binary), DELURIO_TEST_FOLDER: at, ...env },
     });
-    process.exitCode = exit;
+  try {
+    installPackage(cli, profile);
+    const flow = process.env.DELURIO_TEST_FLOW;
+    process.exitCode = await open(folder, 'suite.js', flow ? { DELURIO_TEST_FLOW: flow } : {});
+    const notes = path.join(__dirname, '../../../examples/notes');
+    const several = severalRepositories(notes, path.resolve(binary), profile);
+    const exit = await open(several, 'several.js', { DELURIO_TEST_FLOW: 'graphs/archive/flow.yaml' });
+    process.exitCode ||= exit;
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });
   }

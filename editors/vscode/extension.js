@@ -1,12 +1,15 @@
-// delurio (dev): `delurio lsp` in VS Code (F(lsp.serve)), one server for each workspace folder, from the release the
-// folder's repository pins (server.js). A dev extension: it is run from this folder (README.md) and never published.
+// delurio (dev): `delurio lsp` in VS Code (F(lsp.serve)), one server for each project of the workspace's folders, from
+// the release the project's repository pins (server.js). A folder that is in a project is served as it is; one that
+// holds several repositories has a server for each project under it (projects.js). A dev extension: it is run from this
+// folder (README.md) and never published.
 //
 // - What runs, and from where, is said once in the output channel "delurio" and on the status bar.
 // - In a folder VS Code does not trust, only a pinned release from the user's cache runs: never the folder's own
 //   install, which waits for the trust (`onDidGrantWorkspaceTrust`).
-// - When the pin changes (an edit of delurio.yaml, a pull, a branch switch), the folder's server is chosen again: a
-//   change that moves to another release stops the old server and starts the new one; else the server reads the pin
-//   itself (F(lsp.serve) `PIN_CHANGED`). The editor's unsaved text stays either way.
+// - When a delurio.yaml changes, comes or goes (an edit, a pull, a branch switch), the folder's projects are looked for
+//   again and each one's server is chosen again: a change that moves to another release stops the old server and starts
+//   the new one; else the server reads the pin itself (F(lsp.serve) `PIN_CHANGED`). The editor's unsaved text stays
+//   either way.
 // - The YAML extension (redhat.vscode-yaml) takes the graphs' schemas from the delurio that serves the folder
 //   (schemas.js): no `delurio init`, and nothing written into the repository.
 // - Where no `delurio` is on the PATH, the editor's terminals get one: the binary that serves a folder, which runs the
@@ -19,12 +22,21 @@ const vscode = require('vscode');
 const { LanguageClient } = require('vscode-languageclient/node');
 const server = require('./server');
 const schemas = require('./schemas');
+const { projectsOf } = require('./projects');
 
 /** the settings `delurio lsp` takes at `initialize` (crates/delurio-lsp/src/lib.rs `Init`) */
 const CHECK_SETTINGS = ['pauseMs', 'unitMemoryMb', 'folderMemoryMb', 'folderThreads', 'saveOnlyAfterMs'];
 
-/** each workspace folder's server, by the folder's URI: `{ client, command }` */
+/** each project's server, by the project's URI: `{ client, command, folder }`, `folder` the workspace folder's URI */
 const running = new Map();
+/** the projects nothing runs for, by the project's URI: the words that say why, said once */
+const without = new Map();
+/** the linked worktrees left for a file of theirs to be opened, by the workspace folder's URI: their paths */
+const left = new Map();
+/** the linked worktrees a file of which was opened: their paths */
+const opened = new Set();
+/** what is being done with the servers: one thing at a time */
+let turn = Promise.resolve();
 let output;
 let status;
 /** the extension's context: its storage, and the terminals' environment */
@@ -62,46 +74,68 @@ function showStatus() {
     status.hide();
     return;
   }
-  const one = shown[0];
-  status.text = one.label;
+  const labels = new Set(shown.map((r) => r.label));
+  status.text = labels.size === 1 ? shown[0].label : `delurio (${shown.length} projects)`;
   status.tooltip = shown.map((r) => r.tooltip).join('\n');
   status.command = 'delurio.showOutput';
   status.show();
 }
 
-async function start(folder) {
-  const key = folder.uri.toString();
-  const chosen = server.choose({ folder: folder.uri.fsPath, setting: serverPath(folder), trusted: vscode.workspace.isTrusted });
-  const where = folder.name;
+/** the delurio that serves the project at `root` of a workspace folder (server.js) */
+function chooseFor(folder, root) {
+  return server.choose({ folder: root, setting: serverPath(folder), trusted: vscode.workspace.isTrusted });
+}
+
+/** what a project is called in the output: the workspace folder's name, and its path under it */
+function nameOf(folder, root) {
+  const rel = path.relative(folder.uri.fsPath, root);
+  return rel ? path.join(folder.name, rel) : folder.name;
+}
+
+/** a project nothing runs for: the words in the output, and in a message where `warning` is given; once for the same */
+function nothingRuns(key, line, warning) {
+  if (without.get(key) === line) return;
+  without.set(key, line);
+  say(line);
+  if (warning) void vscode.window.showWarningMessage(`delurio: ${warning}`);
+}
+
+async function start(folder, root) {
+  const uri = vscode.Uri.file(root);
+  const key = uri.toString();
+  const chosen = chooseFor(folder, root);
+  const where = nameOf(folder, root);
+  // a message names the project where the folder holds several
+  const named = (words) => (root === folder.uri.fsPath ? words : `${where}: ${words}`);
   const pinned = chosen.pin?.version
     ? `${path.basename(chosen.pin.file)} pins ${chosen.pin.version}`
     : chosen.pin?.error ?? 'no pin';
   if (chosen.waits) {
-    say(`${where}: ${pinned}; the folder's own delurio (${chosen.waits}) runs once VS Code trusts the folder`);
+    nothingRuns(key, `${where}: ${pinned}; the folder's own delurio (${chosen.waits}) runs once VS Code trusts the folder`);
     return;
   }
   if (chosen.missing) {
-    say(`${where}: ${chosen.missing}`);
-    void vscode.window.showWarningMessage(`delurio: ${chosen.missing}`);
+    nothingRuns(key, `${where}: ${chosen.missing}`, named(chosen.missing));
     return;
   }
   const probe = await server.hasLsp(chosen.command);
   if (!probe.lsp) {
     const words = `${chosen.command} (${server.from(chosen)}) has no delurio lsp: the release that has it is newer than the pin`;
-    say(`${where}: ${pinned}; ${words}`);
-    void vscode.window.showWarningMessage(`delurio: ${words}`);
+    nothingRuns(key, `${where}: ${pinned}; ${words}`, named(words));
     return;
   }
+  without.delete(key);
   const client = new LanguageClient(
     'delurio',
     `delurio (${where})`,
-    { command: chosen.command, args: ['lsp', '--stdio'], options: { cwd: folder.uri.fsPath } },
+    { command: chosen.command, args: ['lsp', '--stdio'], options: { cwd: root } },
     {
       documentSelector: [
-        { scheme: 'file', language: 'yaml', pattern: `${folder.uri.fsPath}/**/*` },
-        { scheme: 'file', language: 'json', pattern: `${folder.uri.fsPath}/**/*` },
+        { scheme: 'file', language: 'yaml', pattern: `${uri.fsPath}/**/*` },
+        { scheme: 'file', language: 'json', pattern: `${uri.fsPath}/**/*` },
       ],
-      workspaceFolder: folder,
+      // the server's root (`initialize`'s workspaceFolders)
+      workspaceFolder: { uri, name: path.basename(root), index: folder.index },
       outputChannel: output,
       initializationOptions: initializationOptions(folder),
     },
@@ -109,6 +143,7 @@ async function start(folder) {
   running.set(key, {
     client,
     command: chosen.command,
+    folder: folder.uri.toString(),
     label: chosen.pin?.version ? `delurio ${chosen.pin.version}` : 'delurio (no pin)',
     tooltip: `${where}: ${pinned}; ${chosen.command}, from ${server.from(chosen)}`,
   });
@@ -150,38 +185,77 @@ function giveTerminalCommand(command) {
   say(`the editor's terminals run ${command} as delurio (${shim})`);
 }
 
-async function stop(folder) {
-  const key = folder.uri.toString();
+async function stop(key) {
   const r = running.get(key);
   running.delete(key);
   showStatus();
   if (r) await r.client.stop().catch(() => undefined);
 }
 
-async function restart(folder) {
-  await stop(folder);
-  await start(folder);
+/** `work` once what is being done is done: two changes at once, or two open folders with one project, start it once */
+function inTurn(work) {
+  turn = turn.then(work).catch((e) => say(`the servers were not chosen: ${e?.message ?? e}`));
+  return turn;
 }
 
-async function restartAll() {
-  await Promise.all((vscode.workspace.workspaceFolders ?? []).map(restart));
+/**
+ * A server for each project of the folder, and none for one that is gone: a project whose binary is the one running
+ * keeps its server, unless `again`. A linked worktree waits for a file of it to be opened.
+ */
+function serve(folder, again = false) {
+  return inTurn(async () => {
+    const of = folder.uri.toString();
+    const found = await projectsOf(folder.uri.fsPath);
+    const waits = found.filter((p) => p.linked && !opened.has(p.root)).map((p) => p.root);
+    if (waits.length > 0 && waits.join() !== left.get(of)?.join()) {
+      const names = waits.map((root) => path.relative(folder.uri.fsPath, root)).join(', ');
+      say(`${folder.name}: linked worktrees, each served once a file of it is opened: ${names}`);
+    }
+    left.set(of, waits);
+    const roots = new Map(
+      found.filter((p) => !waits.includes(p.root)).map((p) => [vscode.Uri.file(p.root).toString(), p.root]),
+    );
+    const stays = (key, r) => !again && roots.has(key) && chooseFor(folder, roots.get(key)).command === r.command;
+    const ends = [...running].filter(([key, r]) => r.folder === of && !stays(key, r)).map(([key]) => key);
+    await Promise.all(ends.map(stop));
+    if (again) for (const key of roots.keys()) without.delete(key);
+    await Promise.all([...roots].filter(([key]) => !running.has(key)).map(([, root]) => start(folder, root)));
+  });
 }
 
-/** a project's file changed: each folder it may pin is chosen again, and restarted where another binary would serve */
+/** a workspace folder that is closed: its servers stop */
+function close(folder) {
+  return inTurn(async () => {
+    const of = folder.uri.toString();
+    left.delete(of);
+    await Promise.all([...running].filter(([, r]) => r.folder === of).map(([key]) => stop(key)));
+  });
+}
+
+async function serveAll(again = false) {
+  await Promise.all((vscode.workspace.workspaceFolders ?? []).map((folder) => serve(folder, again)));
+}
+
+const restartAll = () => serveAll(true);
+
+/** a project's file changed, came or went: each folder it may say something of looks again at what serves it */
 async function repinned(uri) {
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
     const file = uri.fsPath;
     const at = folder.uri.fsPath;
     // the file is in the folder, or above it in its repository
-    if (!(file.startsWith(at + path.sep) || at.startsWith(path.dirname(file) + path.sep) || at === path.dirname(file))) {
-      continue;
-    }
-    const chosen = server.choose({ folder: at, setting: serverPath(folder), trusted: vscode.workspace.isTrusted });
-    const now = running.get(folder.uri.toString());
-    if (now?.command !== chosen.command) {
-      say(`${folder.name}: ${server.FILE} changed: the server is chosen again`);
-      await restart(folder);
-    }
+    if (file.startsWith(at + path.sep) || at.startsWith(path.dirname(file) + path.sep)) await serve(folder);
+  }
+}
+
+/** a document was opened: the linked worktree it is in, where that was left for it, is served from now on */
+function openedDocument(document) {
+  if (document.uri.scheme !== 'file' || !['yaml', 'json'].includes(document.languageId)) return;
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    const root = left.get(folder.uri.toString())?.find((r) => document.uri.fsPath.startsWith(r + path.sep));
+    if (!root || opened.has(root)) continue;
+    opened.add(root);
+    void serve(folder);
   }
 }
 
@@ -235,29 +309,33 @@ async function activate(context) {
     watcher.onDidChange(repinned),
     watcher.onDidDelete(repinned),
     vscode.workspace.onDidSaveTextDocument((d) => path.basename(d.uri.fsPath) === server.FILE && repinned(d.uri)),
+    vscode.workspace.onDidOpenTextDocument(openedDocument),
     vscode.commands.registerCommand('delurio.restart', restartAll),
     vscode.commands.registerCommand('delurio.showOutput', () => output.show()),
     vscode.workspace.onDidGrantWorkspaceTrust(restartAll),
     vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration('delurio') && restartAll()),
     vscode.workspace.onDidChangeWorkspaceFolders(async (e) => {
-      await Promise.all(e.removed.map(stop));
-      await Promise.all(e.added.map(start));
+      await Promise.all(e.removed.map(close));
+      // every folder, not the added alone: a project of one that closed may be another's too
+      await serveAll();
     }),
   );
   const schemasGiven = await giveSchemas(context).catch((e) => {
     say(`the YAML extension took no schemas: ${e?.message ?? e}`);
     return false;
   });
-  await Promise.all((vscode.workspace.workspaceFolders ?? []).map(start));
-  // for the headless test (test/headless): what runs for each folder, and whether the YAML extension takes the schemas
+  await serveAll();
+  vscode.workspace.textDocuments.forEach(openedDocument);
+  // for the headless test (headless/): what runs for each project, and whether the YAML extension takes the schemas
   return {
-    running: () => [...running.entries()].map(([folder, r]) => ({ folder, command: r.command, client: r.client })),
+    running: () => [...running.entries()].map(([project, r]) => ({ project, command: r.command, client: r.client })),
     schemasGiven,
     terminalCommand: () => terminalShim,
   };
 }
 
 async function deactivate() {
+  await turn;
   await Promise.all([...running.values()].map((r) => r.client.stop().catch(() => undefined)));
   running.clear();
 }
