@@ -1,7 +1,7 @@
 //! graph.js: `load`, and the readers of a graph's parts (graph.ts).
 
 use delurio_core::graph::{
-    self, CHECKABLE, Graph, OPENER, State, Ui, UiNode, alternatives, focus_after_gone, humanize, is_dialog, shown_in,
+    self, CHECKABLE, Graph, OPENER, State, Ui, UiNode, alternatives, focus_after_walked, humanize, is_dialog, shown_in,
     title_of, transition_path,
 };
 use delurio_core::js::{self, Object, Value};
@@ -227,7 +227,7 @@ pub fn modal_absent_of(
     json(&Value::Object(o))
 }
 
-/// `focusAfter(ui, from, to, pressed, gone)`, as JSON (null when nothing has the focus)
+/// `focusAfter(ui, from, to, pressed, gone, absent)`, as JSON (null when nothing has the focus)
 #[napi]
 pub fn focus_after_step(
     ui: String,
@@ -235,10 +235,12 @@ pub fn focus_after_step(
     to: String,
     pressed: Option<String>,
     gone: Option<Vec<String>>,
+    absent: Option<Vec<String>>,
 ) -> Result<String> {
     let ui = parse(&ui)?;
     let gone: Vec<&str> = gone.iter().flatten().map(String::as_str).collect();
-    match focus_after_gone(Ui(&ui), from.as_deref(), &to, pressed.as_deref(), &gone) {
+    let absent: Vec<&str> = absent.iter().flatten().map(String::as_str).collect();
+    match focus_after_walked(Ui(&ui), from.as_deref(), &to, pressed.as_deref(), &gone, &absent) {
         Some(f) => json(&f),
         None => Ok("null".into()),
     }

@@ -801,7 +801,7 @@ pub struct FocusAfter {
 /// of it that `to` shows; a list of which `to` shows none gives way to the rules after returnsFocus; and OPENER, or a
 /// list of which `to` shows several, gives None. A node is drawn in `to` when `to` shows it, by its `in` and `unless`;
 /// what else takes it away, a `when` that does not hold or a row the step removed, only a walk knows
-/// (`focus_after_gone`).
+/// (`focus_after_gone`, and `focus_after_walked` for the state the flow left).
 pub fn focus_after(ui: Ui<'_>, from: Option<&str>, to: &str, pressed: Option<&str>) -> Option<FocusAfter> {
     focus_after_gone(ui, from, to, pressed, &[])
 }
@@ -825,29 +825,47 @@ pub fn focus_after_gone(
     pressed: Option<&str>,
     gone: &[&str],
 ) -> Option<FocusAfter> {
-    let mut f = focus_by_rules(ui, from, to, pressed, gone)?;
+    focus_after_walked(ui, from, to, pressed, gone, &[])
+}
+
+/// `focus_after_gone`, where the walk found the nodes `absent` not drawn in `from` although `from` shows them by their
+/// `in` and `unless`: a dialog whose `when` did not hold there was not open, so it does not close on the move, and a
+/// page that was not drawn there opens where `to` draws it. A dialog of `gone` closes on the move, as `to` no longer
+/// draws it, and a page of `gone` does not open.
+pub fn focus_after_walked(
+    ui: Ui<'_>,
+    from: Option<&str>,
+    to: &str,
+    pressed: Option<&str>,
+    gone: &[&str],
+    absent: &[&str],
+) -> Option<FocusAfter> {
+    let mut f = focus_by_rules(ui, from, to, pressed, gone, absent)?;
     f.yields = ui.node(&f.node).is_some_and(|n| n.yields_focus());
     Some(f)
 }
 
-/// `focus_after_gone`, by the five rules alone
+/// `focus_after_walked`, by the five rules alone
 fn focus_by_rules(
     ui: Ui<'_>,
     from: Option<&str>,
     to: &str,
     pressed: Option<&str>,
     gone: &[&str],
+    absent: &[&str],
 ) -> Option<FocusAfter> {
     let shown =
         |id: &str, state: Option<&str>| -> bool { state.is_some_and(|s| ui.node(id).is_some_and(|n| shown_in(n, s))) };
     // still drawn where the flow lands: shown there, and not found gone by the walk
     let drawn = |id: &str| shown(id, Some(to)) && !gone.contains(&id);
+    // drawn in the state the flow left: shown there, and not found absent by the walk
+    let was_drawn = |id: &str| shown(id, from) && !absent.contains(&id);
     let first = |targets: Vec<FocusTo>| targets.into_iter().find(|t| drawn(&t.node));
     // the node pressed, where no dialog closes on the move, even into the state it left: its own whenGone where the move
     // took it away, its whenStays where it is still drawn, the first of it drawn (SPEC.md §4, a pressed node that is
     // gone, and one that stays); before a page's initialFocus and focus.<to>, and apart from a dialog's rules, which
     // apply only where a dialog closes
-    let closes = ui.nodes().any(|(id, n)| is_dialog(Some(n)) && shown(id, from) && !shown(id, Some(to)));
+    let closes = from != Some(to) && ui.nodes().any(|(id, n)| is_dialog(Some(n)) && was_drawn(id) && !drawn(id));
     if let Some(p) = pressed.filter(|_| from.is_some() && !closes)
         && let Some(n) = ui.node(p)
         && let Some(t) = first(if drawn(p) { n.when_stays() } else { n.when_gone() })
@@ -870,7 +888,7 @@ fn focus_by_rules(
         if !is_dialog(ui.node(dialog)) {
             continue;
         }
-        if !shown(dialog, from) || shown(dialog, Some(to)) {
+        if !was_drawn(dialog) || drawn(dialog) {
             continue;
         }
         // where the node it names is gone: the edge's own whenGone, the first of it the flow lands where it is drawn
@@ -919,9 +937,7 @@ fn focus_by_rules(
     }
     let opened: Vec<(&str, UiNode<'_>)> = ui
         .nodes()
-        .filter(|(id, n)| {
-            n.kind() == Some("page") && n.0.get("initialFocus").is_some() && shown(id, Some(to)) && !shown(id, from)
-        })
+        .filter(|(id, n)| n.kind() == Some("page") && n.0.get("initialFocus").is_some() && drawn(id) && !was_drawn(id))
         .collect();
     let page = opened.iter().find(|(_, n)| is_dialog(Some(*n))).or(opened.first());
     if let Some((id, n)) = page {

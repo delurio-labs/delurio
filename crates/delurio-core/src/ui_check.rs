@@ -1926,6 +1926,24 @@ edges:
     }
 
     #[test]
+    fn a_dialog_whose_when_did_not_hold_does_not_close() {
+        use crate::graph::{FocusBy, focus_after_walked};
+        let g = resending("[listing, resending, asking]", "resentNote", "{}");
+        let (dialog, _) = (g.ui().nodes())
+            .find(|(_, n)| is_dialog(Some(*n)) && shown_in(*n, "asking") && !shown_in(*n, "listing"))
+            .expect("asking shows a dialog that listing does not");
+        let at = |gone: &[&str], absent: &[&str]| {
+            focus_after_walked(g.ui(), Some("asking"), "listing", Some("sendAgain"), gone, absent)
+                .map(|f| (f.by, f.node))
+        };
+        let own = Some((FocusBy::Focus, "resentNote".to_string()));
+        // open where the press was, the dialog closes on the move, and the node's own whenGone does not say
+        assert_ne!(at(&["sendAgain"], &[]), own);
+        // the walk found it not drawn there: no dialog closes, and the pressed node's whenGone has the focus
+        assert_eq!(at(&["sendAgain"], &[dialog]), own);
+    }
+
+    #[test]
     fn a_pressed_node_s_when_gone_is_shown_where_its_event_leads() {
         let said = |when_gone: &str| -> Vec<(String, String, String)> {
             check_ui(&resending("[listing, resending, asking]", when_gone, "{}"), &mut |_| {})
