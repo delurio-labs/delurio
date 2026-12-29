@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.2.0/schemas/ui.schema.json",
   "title": "delurio UI graph (ui.yaml)",
   "description": "What each state of a flow shows, in delurio-graph/0 (SPEC.md §4): the nodes of the screen, their WAI-ARIA roles, accessible names, visible texts and the events they send. Every word a user sees comes from the catalog, by key.",
   "type": "object",

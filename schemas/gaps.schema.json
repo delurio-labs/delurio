@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.9.0/schemas/gaps.schema.json",
   "title": "delurio gaps of a product (needs.gaps.yaml)",
   "description": "Every need of a product's flows that is missing, by the flow's id and the need's id, in delurio-graph/0 (SPEC.md §13). It sits at the root of the product's graphs and covers the flows under its folder. A need that is missing and not listed here fails the check, and so does an entry whose need is met: the list only shrinks on its own.",
   "type": "object",

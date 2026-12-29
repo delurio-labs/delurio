@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://unpkg.com/@delurio/cli@0.2.0/schemas/flow.schema.json",
   "title": "delurio flow graph (flow.yaml)",
   "description": "The behaviour of one flow in delurio-graph/0 (SPEC.md §2): states, events, transitions, a finite context, and the guarantees the checker proves. Its meaning is a subset of SCXML.",
   "type": "object",
