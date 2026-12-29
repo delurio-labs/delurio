@@ -4,6 +4,7 @@ While the version is 0.x, a release that can judge the same graphs differently (
 
 ## Unreleased
 
+- A release after 0.29.0 that `delurio.yaml` pins is kept, and runs, only once its attestation holds: `attestation.sigstore.json`, which every release since 0.30.0 carries, has to say that this repository's `release.yml` built the binary at the tag of that version. Until now the command checked it against `SHA256SUMS` alone, which comes from the same place as the binary; the desktop editor has checked both since 0.30.0. The check needs no connection beyond fetching that file. What to do on an upgrade: nothing, unless `DELURIO_RELEASES` names a mirror; it then holds `attestation.sigstore.json` beside `SHA256SUMS`. A release already in the cache runs as before.
 - On Windows a path with a drive or a share (`D:\shop`, `\\server\share\shop`) is read as absolute, and is written with `/` (`D:/shop`). `delurio lsp` took one for a path from the working directory and found no graph in the folder it was opened on.
 
 ## 0.31.1 (2026-12-30)

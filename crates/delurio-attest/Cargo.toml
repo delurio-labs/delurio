@@ -1,0 +1,20 @@
+[package]
+name = "delurio-attest"
+description = "Whether a binary is delurio's own release, by its Sigstore attestation: what the CLI and the desktop editor ask before they keep one they fetched"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+sigstore-verify = { version = "0.18.0", default-features = false, features = ["aws-lc-rs"] }
+thiserror = "2.0.21"
+
+[dev-dependencies]
+sha2 = "0.11.3"
+
+# none of its own, and said so: Cargo otherwise asks why the desktop's workspace, which takes this crate by path, does
+# not give it its lints, in every build there
+[lints]

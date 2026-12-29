@@ -14,14 +14,13 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use delurio_attest::NotAttested;
 use delurio_core::config;
 use delurio_core::release::{self, ATTESTATION, EXE, RELEASES, SUMS};
 use sha2::{Digest as _, Sha256};
 use ureq::Agent;
 use ureq::http::Uri;
 use ureq::tls::{RootCerts, TlsConfig};
-
-use crate::attestation::{self, NotAttested};
 
 /// The largest binary taken. A release's is about 13 MB.
 const LARGEST: u64 = 256 * 1024 * 1024;
@@ -254,7 +253,7 @@ impl Releases {
             return Err(Problem::NotVerified);
         }
         if let Some(attestation) = attestation {
-            attestation::verify(digest.into(), version, &attestation)?;
+            delurio_attest::verify(digest.into(), version, &attestation)?;
         }
         #[cfg(unix)]
         {
@@ -371,8 +370,9 @@ mod tests {
     /// The index of the 0.29.0 image: the one small file that delurio's `release.yml` attested at a tag, and with that
     /// attestation, as GitHub gave it (`gh api repos/delurio-labs/delurio/attestations/sha256:<digest>`). It stands for
     /// a binary, which is attested the same way.
-    const ATTESTED: &[u8] = include_bytes!("../tests/attested/v0.29.0-image.json");
-    const ITS_ATTESTATION: &str = include_str!("../tests/attested/v0.29.0-image.sigstore.json");
+    const ATTESTED: &[u8] = include_bytes!("../../../crates/delurio-attest/tests/attested/v0.29.0-image.json");
+    const ITS_ATTESTATION: &str =
+        include_str!("../../../crates/delurio-attest/tests/attested/v0.29.0-image.sigstore.json");
 
     /// A release whose checksums are right, with this attestation, or none.
     fn attested_release(version: &str, binary: &[u8], attestation: Option<&str>) -> Pages {
@@ -524,38 +524,15 @@ mod tests {
 
     #[test]
     fn a_binary_with_a_right_sum_and_no_right_attestation_is_not_kept() -> io::Result<()> {
-        use sigstore_verify::types::{Bundle, PayloadBytes, SignatureContent};
-        // each of these still has the certificate that names delurio's workflow at the tag
-        let changed = |change: &dyn Fn(&mut Bundle)| {
-            let mut bundle = Bundle::from_json(ITS_ATTESTATION).expect("GitHub gave it");
-            change(&mut bundle);
-            bundle.to_json().expect("it is one still")
-        };
-        assert_eq!(attestation::verify(Sha256::digest(ATTESTED).into(), "0.29.0", &changed(&|_| ())).ok(), Some(()));
-        let (its, another) = (hex(&Sha256::digest(ATTESTED)), hex(&Sha256::digest(BINARY)));
-        let forged = changed(&|bundle| {
-            let SignatureContent::DsseEnvelope(envelope) = &mut bundle.content else { panic!("it says something") };
-            let says = String::from_utf8(envelope.payload.as_bytes().to_vec()).expect("it is JSON");
-            assert!(says.contains(&its));
-            envelope.payload = PayloadBytes::from_bytes(says.replace(&its, &another).as_bytes());
-        });
-        let unlogged = changed(&|bundle| bundle.verification_material.tlog_entries.clear());
-        for (what, version, binary, attestation, why) in [
-            ("none", "0.29.0", ATTESTED, None, ""),
-            ("no attestation at all", "0.29.0", ATTESTED, Some("{}"), "cannot be read"),
-            ("that of another binary", "0.29.0", BINARY, Some(ITS_ATTESTATION), "does not match"),
-            ("that of another version", "0.29.1", ATTESTED, Some(ITS_ATTESTATION), "identity mismatch"),
-            ("one changed to name this binary", "0.29.0", BINARY, Some(&forged), "signature invalid"),
-            ("one in no public log", "0.29.0", ATTESTED, Some(&unlogged), "inclusion proof"),
+        for (what, version, binary, attestation) in [
+            ("none", "0.29.0", ATTESTED, None),
+            ("no attestation at all", "0.29.0", ATTESTED, Some("{}")),
+            ("that of another binary", "0.29.0", BINARY, Some(ITS_ATTESTATION)),
+            ("that of another version", "0.29.1", ATTESTED, Some(ITS_ATTESTATION)),
         ] {
             let server = server(attested_release(version, binary, attestation))?;
             let fetched = server.releases.fetch(version, &Origin::GitHub);
             assert_eq!(fetched, Err(NotFetched::NotAttested), "{what}");
-            if let Some(attestation) = attestation {
-                let refused = attestation::verify(Sha256::digest(binary).into(), version, attestation);
-                let refused = refused.expect_err("it is not kept").to_string();
-                assert!(refused.contains(why), "{what}: {refused}");
-            }
             assert_eq!(server.files(), <[PathBuf; 0]>::default(), "{what}");
         }
         Ok(())

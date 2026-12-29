@@ -1,7 +1,8 @@
 //! The project's file, `delurio.yaml` (SPEC.md §14), held against this crate's binary: the release it pins runs the
-//! command, from the cache or a mirror that is a folder (DELURIO_RELEASES), checked against SHA256SUMS; one that cannot
-//! be had runs nothing; --no-switch runs this one, and says so; an older release is given the settings as flags; `init`
-//! writes the file, the schemas and the editor's settings; `check` reads the settings and holds the file to its schema.
+//! command, from the cache or a mirror that is a folder (DELURIO_RELEASES), checked against SHA256SUMS and, after
+//! 0.29.0, its attestation; one that cannot be had runs nothing; --no-switch runs this one, and says so; an older
+//! release is given the settings as flags; `init` writes the file, the schemas and the editor's settings; `check` reads
+//! the settings and holds the file to its schema.
 //! The pinned releases are shell scripts that print what they were given, so these run on Unix.
 #![cfg(unix)]
 
@@ -59,7 +60,7 @@ fn text(b: &[u8]) -> String {
 #[test]
 fn help_prints_the_command_s_usage_and_runs_nothing() {
     // a pin that cannot be had: a command that got as far as the project's file would exit with its refusal
-    let dir = repo("help", &[("delurio.yaml", "delurio: 9.9.9\n"), ("graphs/x/flow.yaml", "")]);
+    let dir = repo("help", &[("delurio.yaml", "delurio: 0.28.9\n"), ("graphs/x/flow.yaml", "")]);
     let commands = [
         "check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite",
         "lsp", "login", "whoami", "logout",
@@ -71,7 +72,7 @@ fn help_prints_the_command_s_usage_and_runs_nothing() {
             assert_eq!(out.status.code(), Some(0), "{args:?}: {err}");
             assert!(err.starts_with("usage:\n  delurio "), "{args:?}: {err}");
             assert!(err.contains(command), "{args:?}: {err}");
-            assert!(!err.contains("9.9.9"), "{args:?}: {err}");
+            assert!(!err.contains("0.28.9"), "{args:?}: {err}");
             assert_eq!(text(&out.stdout), "", "{args:?}");
         }
     }
@@ -86,16 +87,16 @@ fn help_prints_the_command_s_usage_and_runs_nothing() {
 #[test]
 fn the_pinned_release_runs_the_command_and_is_kept() {
     let dir =
-        repo("pinned", &[("delurio.yaml", "delurio: 9.9.9\ncheck: { strict: true }\n"), ("graphs/x/flow.yaml", "")]);
-    release(&dir.join("mirror"), "9.9.9", None);
+        repo("pinned", &[("delurio.yaml", "delurio: 0.28.9\ncheck: { strict: true }\n"), ("graphs/x/flow.yaml", "")]);
+    release(&dir.join("mirror"), "0.28.9", None);
     let out = delurio(&dir, &["check", "graphs", "--format", "sarif"]);
     // the same arguments, the release's exit code; a release that reads the file is given no flags of it
     assert_eq!(out.status.code(), Some(7), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "pinned 9.9.9: check graphs --format sarif\n");
+    assert_eq!(text(&out.stdout), "pinned 0.28.9: check graphs --format sarif\n");
     let err = text(&out.stderr);
-    assert!(err.contains("delurio: fetching delurio 9.9.9 from "), "{err}");
-    assert!(err.contains("pinned run: 9.9.9"), "{err}");
-    let kept = dir.join("cache/cli/9.9.9/delurio");
+    assert!(err.contains("delurio: fetching delurio 0.28.9 from "), "{err}");
+    assert!(err.contains("pinned run: 0.28.9"), "{err}");
+    let kept = dir.join("cache/cli/0.28.9/delurio");
     assert!(kept.is_file());
     // kept: the mirror is not read again
     std::fs::remove_dir_all(dir.join("mirror")).unwrap();
@@ -107,38 +108,62 @@ fn the_pinned_release_runs_the_command_and_is_kept() {
 #[test]
 fn a_release_that_cannot_be_had_runs_nothing() {
     // a checksum that does not match: nothing kept, nothing run
-    let dir = repo("checksum", &[("delurio.yaml", "# pinned\ndelurio: 9.9.8\n")]);
-    let asset = release(&dir.join("mirror"), "9.9.8", Some(&"0".repeat(64)));
+    let dir = repo("checksum", &[("delurio.yaml", "# pinned\ndelurio: 0.28.8\n")]);
+    let asset = release(&dir.join("mirror"), "0.28.8", Some(&"0".repeat(64)));
     let out = delurio(&dir, &["check", "graphs"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     assert!(
-        err.contains(&format!("delurio.yaml:2 pins delurio 9.9.8, which cannot be had: {asset} has the checksum ")),
+        err.contains(&format!("delurio.yaml:2 pins delurio 0.28.8, which cannot be had: {asset} has the checksum ")),
         "{err}"
     );
     assert!(err.contains("Nothing runs in its place"), "{err}");
-    assert!(!err.contains("pinned 9.9.8"), "{err}");
-    assert!(!dir.join("cache/cli/9.9.8/delurio").exists());
+    assert!(!err.contains("pinned 0.28.8"), "{err}");
+    assert!(!dir.join("cache/cli/0.28.8/delurio").exists());
     // no such release
-    let none = repo("none", &[("delurio.yaml", "delurio: 9.9.7\n")]);
+    let none = repo("none", &[("delurio.yaml", "delurio: 0.28.7\n")]);
     let out = delurio(&none, &["page", "graphs"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        text(&out.stderr).contains("delurio.yaml:1 pins delurio 9.9.7, which cannot be had: "),
+        text(&out.stderr).contains("delurio.yaml:1 pins delurio 0.28.7, which cannot be had: "),
         "{}",
         text(&out.stderr)
     );
 }
 
+/// The checksum comes from where the binary does: after 0.29.0 it is not enough.
+#[test]
+fn a_later_release_is_kept_only_with_its_attestation() {
+    // attested for the 0.29.0 image, by delurio's own workflow: right, but not of this binary
+    let another = include_str!("../../delurio-attest/tests/attested/v0.29.0-image.sigstore.json");
+    for (name, attestation, why) in [
+        ("none", None, "its attestation.sigstore.json, which every release after 0.29.0 has, cannot be fetched"),
+        ("unreadable", Some("{}"), "is not attested as delurio's own release (its attestation cannot be read"),
+        ("another", Some(another), "is not attested as delurio's own release ("),
+    ] {
+        let dir = repo(&format!("attestation-{name}"), &[("delurio.yaml", "delurio: 9.9.9\n")]);
+        release(&dir.join("mirror"), "9.9.9", None);
+        if let Some(attestation) = attestation {
+            std::fs::write(dir.join("mirror/v9.9.9/attestation.sigstore.json"), attestation).unwrap();
+        }
+        let out = delurio(&dir, &["check", "graphs"]);
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name}: {err}");
+        assert!(err.contains(why) && err.contains("Nothing runs in its place"), "{name}: {err}");
+        assert_eq!(text(&out.stdout), "", "{name}");
+        assert!(!dir.join("cache/cli").exists(), "{name}");
+    }
+}
+
 #[test]
 fn no_switch_runs_this_release_and_says_so() {
-    let dir = repo("no-switch", &[("delurio.yaml", "delurio: 9.9.9\n")]);
+    let dir = repo("no-switch", &[("delurio.yaml", "delurio: 0.28.9\n")]);
     std::fs::create_dir_all(dir.join("repo/graphs")).unwrap();
     let out = delurio(&dir, &["check", "--no-switch", "graphs", "--no-app"]);
     let err = text(&out.stderr);
     assert!(
         err.contains(&format!(
-            "delurio {VERSION} runs here (--no-switch), but delurio.yaml:1 pins 9.9.9: its graphs are held to 9.9.9's rules"
+            "delurio {VERSION} runs here (--no-switch), but delurio.yaml:1 pins 0.28.9: its graphs are held to 0.28.9's rules"
         )),
         "{err}"
     );
