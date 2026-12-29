@@ -14,8 +14,9 @@ use crate::schemas::EDITOR_SCHEMAS;
 pub const INIT_USAGE: &str = "  delurio init [<graphs folder>...]
     writes delurio.yaml where there is none (this release, the folders, default: graphs; --strict; the baseline found),
     the pinned release's schemas into .delurio/schemas/ (git ignores it), and VS Code's .vscode/settings.json of the
-    working directory (its other settings kept): every YAML file under the folders and every binding, by its kind;
-    every catalog under them; delurio.yaml. The settings name no version, and follow the pin";
+    working directory (its other settings kept, and the patterns a delurio schema has there): every YAML file under the
+    folders and every binding, by its kind; every catalog under them; delurio.yaml. The settings name no version, and
+    follow the pin";
 
 /// the folder of a project's own files, beside `delurio.yaml`; not committed
 pub const OWN_FOLDER: &str = ".delurio";
@@ -24,7 +25,7 @@ pub const OWN_FOLDER: &str = ".delurio";
 const RELEASE_MARK: &str = ".release";
 
 /// whether a schema's address is one of delurio's, from unpkg, from node_modules or from `.delurio/schemas`: the
-/// entries `init` replaces
+/// entries `init` points at `.delurio/schemas`, their patterns kept
 fn is_delurio_schema(url: &str) -> bool {
     url.ends_with(".schema.json")
         && ((url.contains("@delurio/cli") && url.contains("/schemas/")) || url.contains(".delurio/schemas/"))
@@ -32,6 +33,30 @@ fn is_delurio_schema(url: &str) -> bool {
 
 fn strings(xs: &[String]) -> Value {
     Value::Array(xs.iter().map(|x| Value::String(x.clone())).collect())
+}
+
+/// a setting's patterns: a list, or one alone
+fn patterns(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::String(one)) => vec![one.clone()],
+        Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `kept` with each of `own` that it lacks: one it names, or names in any folder (`**/catalog/*.json` has
+/// `graphs/**/catalog/*.json`), is there. Those added come first, so an exclusion (`!graphs/old/**`) still holds.
+fn with_own(own: &[String], kept: Vec<String>) -> Value {
+    let has = |o: &String| {
+        kept.iter().any(|k| k == o || k.strip_prefix("**/").is_some_and(|rest| o.ends_with(&format!("/{rest}"))))
+    };
+    let mut out: Vec<String> = own.iter().filter(|o| !has(o)).cloned().collect();
+    for k in kept {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    strings(&out)
 }
 
 /// Writes this release's schemas into `<dir>/.delurio/schemas/`, and the mark that says it wrote them.
@@ -77,7 +102,8 @@ pub fn ignored(before: Option<&str>) -> Option<String> {
 }
 
 /// The settings `init` writes for the folders, with the schemas at `schemas` (a path from the working directory,
-/// `./.delurio/schemas`), over the settings there were (None: no file).
+/// `./.delurio/schemas`), over the settings there were (None: no file). The patterns the repository gave a delurio schema,
+/// of whichever release, are kept, and `init`'s own are added where they are missing.
 pub fn settings(before: Option<&Object>, schemas: &str, folders: &[String]) -> Object {
     let mut out = before.cloned().unwrap_or_default();
     let mut yaml_globs: Vec<String> = folders.iter().map(|f| format!("{f}/**/*.yaml")).collect();
@@ -88,24 +114,40 @@ pub fn settings(before: Option<&Object>, schemas: &str, folders: &[String]) -> O
         Some(Value::Object(o)) => o.clone(),
         _ => Object::new(),
     };
-    let stale: Vec<String> = yaml.keys().filter(|k| is_delurio_schema(k)).cloned().collect();
-    for k in stale {
-        yaml.remove(&k);
+    let (graph, config) = (format!("{schemas}/graph.schema.json"), format!("{schemas}/config.schema.json"));
+    let (mut graph_kept, mut config_kept) = (Vec::new(), Vec::new());
+    let named: Vec<String> = yaml.keys().filter(|k| is_delurio_schema(k)).cloned().collect();
+    for k in named {
+        // a schema of one kind (`flow.schema.json`): graph.schema.json chooses it by the file's `kind`
+        let kept = if k.ends_with("/config.schema.json") { &mut config_kept } else { &mut graph_kept };
+        kept.extend(patterns(yaml.get(&k)));
+        if k != graph && k != config {
+            yaml.remove(&k);
+        }
     }
-    yaml.insert(format!("{schemas}/graph.schema.json"), strings(&yaml_globs));
-    yaml.insert(format!("{schemas}/config.schema.json"), strings(&[format!("**/{FILE}")]));
+    yaml.insert(graph, with_own(&yaml_globs, graph_kept));
+    yaml.insert(config, with_own(&[format!("**/{FILE}")], config_kept));
     out.insert("yaml.schemas", Value::Object(yaml));
 
-    let mut json: Vec<Value> = match out.get("json.schemas") {
-        Some(Value::Array(a)) => {
-            a.iter().filter(|e| !e.get_str("url").is_some_and(is_delurio_schema)).cloned().collect()
+    let catalog = format!("{schemas}/catalog.schema.json");
+    let mut json: Vec<Value> = Vec::new();
+    let mut catalog_kept = Vec::new();
+    // the place of the catalogs' entry: the first there was, else the end
+    let mut place = None;
+    if let Some(Value::Array(entries)) = out.get("json.schemas") {
+        for e in entries {
+            if e.get_str("url").is_some_and(|u| is_delurio_schema(u) && u.ends_with("/catalog.schema.json")) {
+                place.get_or_insert(json.len());
+                catalog_kept.extend(patterns(e.as_object().and_then(|o| o.get("fileMatch"))));
+            } else if !e.get_str("url").is_some_and(is_delurio_schema) {
+                json.push(e.clone());
+            }
         }
-        _ => Vec::new(),
-    };
-    let mut catalog = Object::new();
-    catalog.insert("fileMatch", strings(&catalog_globs));
-    catalog.insert("url", Value::String(format!("{schemas}/catalog.schema.json")));
-    json.push(Value::Object(catalog));
+    }
+    let mut entry = Object::new();
+    entry.insert("fileMatch", with_own(&catalog_globs, catalog_kept));
+    entry.insert("url", Value::String(catalog));
+    json.insert(place.unwrap_or(json.len()), Value::Object(entry));
     out.insert("json.schemas", Value::Array(json));
     out
 }
@@ -256,7 +298,7 @@ pub fn init_main(args: &[String], no_switch: bool) -> i32 {
                 }
                 let block = stringify_pretty(&Value::Object(settings(None, &schemas, &globs)), 2);
                 eprintln!(
-                    ".vscode/settings.json is not plain JSON (comments or a trailing comma, which VS Code takes), and init does not rewrite what it cannot read whole. Put these keys in it, in place of any other delurio schema:\n{block}"
+                    ".vscode/settings.json is not plain JSON (comments or a trailing comma, which VS Code takes), and init does not rewrite what it cannot read whole. Put these keys in it, in place of any other delurio schema, whose patterns move to them:\n{block}"
                 );
                 return 1;
             }
@@ -273,7 +315,7 @@ pub fn init_main(args: &[String], no_switch: bool) -> i32 {
             return 1;
         }
         said.push(format!(
-            "wrote .vscode/settings.json: VS Code holds {} and every binding to them, graph.schema.json choosing each file's by its kind, and {FILE} to config.schema.json; the settings name no version",
+            "wrote .vscode/settings.json: VS Code holds {} and every binding to them, graph.schema.json choosing each file's by its kind, and {FILE} to config.schema.json; the patterns delurio's schemas had there are kept, and the settings name no version",
             globs.iter().map(|g| format!("{g}/**/*.yaml")).collect::<Vec<_>>().join(", ")
         ));
     }
@@ -326,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn other_settings_are_kept_and_delurio_s_replaced() {
+    fn other_settings_are_kept_and_delurio_s_point_at_the_folder() {
         let before = obj(r#"{
               "editor.formatOnSave": true,
               "yaml.schemas": {
@@ -350,16 +392,69 @@ mod tests {
                 "./.delurio/schemas/config.schema.json"
             ]
         );
+        // the patterns of both releases' entries, after those that were missing
         assert_eq!(
-            yaml.get("./.delurio/schemas/graph.schema.json").unwrap().as_array().unwrap()[..2],
-            [Value::String("graphs/**/*.yaml".into()), Value::String("apps/engine/test/**/*.yaml".into())]
+            patterns(yaml.get("./.delurio/schemas/graph.schema.json")),
+            [
+                "apps/engine/test/**/*.yaml",
+                "**/binding.yaml",
+                "**/binding.*.yaml",
+                "**/*.binding.yaml",
+                "graphs/**/flow.yaml",
+                "graphs/**/*.yaml"
+            ]
         );
         let json = after.get("json.schemas").unwrap().as_array().unwrap();
         assert_eq!(json.len(), 2);
-        assert_eq!(json[0].get_str("url"), Some("https://json.schemastore.org/tsconfig.json"));
-        assert_eq!(json[1].get_str("url"), Some("./.delurio/schemas/catalog.schema.json"));
+        assert_eq!(json[0].get_str("url"), Some("./.delurio/schemas/catalog.schema.json"));
+        assert_eq!(json[1].get_str("url"), Some("https://json.schemastore.org/tsconfig.json"));
         // a second run changes nothing
         assert_eq!(settings(Some(&after), SCHEMAS, &["graphs".into(), "apps/engine/test".into()]), after);
+    }
+
+    #[test]
+    fn the_repository_s_own_patterns_are_kept() {
+        // a repository whose graphs are in more folders than graphs/: nothing is missing, so nothing changes
+        let wide = obj(r#"{
+              "yaml.schemas": {
+                "./.delurio/schemas/graph.schema.json": [
+                  "graphs/**/*.yaml", "**/flow.yaml", "**/binding.yaml", "**/binding.*.yaml", "**/*.binding.yaml",
+                  "apps/engine/test/dev/**/*.yaml"
+                ],
+                "./.delurio/schemas/config.schema.json": ["**/delurio.yaml"],
+                "https://json.schemastore.org/github-workflow.json": ".github/workflows/*.yml"
+              },
+              "json.schemas": [
+                { "fileMatch": ["**/catalog/*.json"], "url": "./.delurio/schemas/catalog.schema.json" },
+                { "fileMatch": ["tsconfig.*.json"], "url": "https://json.schemastore.org/tsconfig.json" }
+              ]
+            }"#);
+        assert_eq!(settings(Some(&wide), SCHEMAS, &["graphs".into()]), wide);
+        // one that is missing is added, before an exclusion; a pattern alone is a list of one
+        let before = obj(r#"{
+              "yaml.schemas": {
+                "./.delurio/schemas/graph.schema.json": ["demo/**/*.yaml", "!graphs/old/**"],
+                "./.delurio/schemas/config.schema.json": "conf/delurio.yaml"
+              }
+            }"#);
+        let after = settings(Some(&before), SCHEMAS, &["graphs".into()]);
+        let yaml = after.get("yaml.schemas").unwrap().as_object().unwrap();
+        assert_eq!(
+            patterns(yaml.get("./.delurio/schemas/graph.schema.json")),
+            [
+                "graphs/**/*.yaml",
+                "**/binding.yaml",
+                "**/binding.*.yaml",
+                "**/*.binding.yaml",
+                "demo/**/*.yaml",
+                "!graphs/old/**"
+            ]
+        );
+        assert_eq!(
+            patterns(yaml.get("./.delurio/schemas/config.schema.json")),
+            ["**/delurio.yaml", "conf/delurio.yaml"]
+        );
+        assert_eq!(settings(Some(&after), SCHEMAS, &["graphs".into()]), after);
     }
 
     #[test]
