@@ -18,6 +18,10 @@
 //   "text": <text> }` or `{ "remove": <file> }` (the editor's own writes, a pull, a branch switch), and last `{ "exit":
 //   <code> }`, the server's exit code once the editor has sent `exit`.
 //
+// A walk whose checks start on a pause (`pauseMs` 50) sets `check.saveOnlyAfterMs` far over what a check takes: a
+// loaded machine's slow check would otherwise wait for a save, and the server say so. The bound itself is held by
+// `delurio-check`'s tests (`a_part_slower_than_the_bound_runs_on_save_only`).
+//
 // The texts say `$ROOT` for the folder's copy and `$VERSION` for this crate's version, and a T1 or T2 finding's age is
 // `checked <age> ago`, so a transcript holds on any machine and through a release.
 //

@@ -37,7 +37,8 @@
           },
           "initializationOptions": {
             "check": {
-              "pauseMs": 50
+              "pauseMs": 50,
+              "saveOnlyAfterMs": 600000
             }
           },
           "processId": null,
