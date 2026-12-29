@@ -12,14 +12,15 @@ pub mod readings;
 use affected::affected_main;
 use cite::{CITE_USAGE, cite_main};
 use claims::{CLAIMS_USAGE, claims_main};
-use delurio_core::check::check_main;
-use delurio_core::coverage::coverage_main;
-use delurio_core::diff::diff_main;
-use delurio_core::init::{init_main, keep_schemas};
-use delurio_core::openapi_export::openapi_main;
+use delurio_core::affected::AFFECTED_USAGE;
+use delurio_core::check::{CHECK_USAGE, check_main};
+use delurio_core::coverage::{COVERAGE_USAGE, coverage_main};
+use delurio_core::diff::{DIFF_USAGE, diff_main};
+use delurio_core::init::{INIT_USAGE, init_main, keep_schemas};
+use delurio_core::openapi_export::{OPENAPI_USAGE, openapi_main};
 use delurio_core::pin::package_note;
 use delurio_extract::{EXTRACT_USAGE, extract_main};
-use delurio_page::command::{page_main, usage};
+use delurio_page::command::{PAGE_USAGE, page_main, usage};
 use delurio_replay::{LOGIN_USAGE, REPLAY_USAGE, login_main, replay_main};
 use project::{Before, NO_SWITCH, before, not_run, with_settings};
 
@@ -37,6 +38,31 @@ const SIGN_IN: [&str; 3] = ["login", "whoami", "logout"];
 const COMMANDS: [&str; 11] =
     ["check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite"];
 
+/// whether the arguments ask for help and not for a run
+fn asks_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--help" || a == "-h")
+}
+
+/// the usage of one command, `None` for a name that is no command
+fn usage_of(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "check" => CHECK_USAGE,
+        "diff" => DIFF_USAGE,
+        "affected" => AFFECTED_USAGE,
+        "claims" => CLAIMS_USAGE,
+        "coverage" => COVERAGE_USAGE,
+        "openapi" => OPENAPI_USAGE,
+        "extract" => EXTRACT_USAGE,
+        "page" => PAGE_USAGE,
+        "init" => INIT_USAGE,
+        "replay" => REPLAY_USAGE,
+        "cite" => CITE_USAGE,
+        LSP => delurio_lsp::LSP_USAGE,
+        c if SIGN_IN.contains(&c) => LOGIN_USAGE,
+        _ => return None,
+    })
+}
+
 /// `delurio <args>`: the exit code. A command first reads the project's file, `delurio.yaml` (SPEC.md §14): where it
 /// pins another release, that release runs the command; where it pins this one, the command runs here, `check` and
 /// `page` with its settings where no flag gives them, and `.delurio/schemas/` is kept this release's.
@@ -45,6 +71,11 @@ pub fn run(args: &[String]) -> i32 {
     // that starts it has read that already
     if args.first().map(String::as_str) == Some(CHILD_CHECK) {
         return delurio_check::request::child_main();
+    }
+    // help is answered before anything is read, fetched or run: the project's file and the release it pins too
+    if let Some(usage) = args.first().and_then(|c| usage_of(c)).filter(|_| asks_help(&args[1..])) {
+        eprintln!("usage:\n{usage}");
+        return 0;
     }
     if args.first().map(String::as_str) == Some(LSP) {
         return delurio_lsp::lsp_main(&args[1..], delurio_lsp::check_program(args));
@@ -58,7 +89,7 @@ pub fn run(args: &[String]) -> i32 {
             usage(),
             delurio_lsp::LSP_USAGE
         );
-        return if args.is_empty() || args.iter().any(|a| a == "--help") { 0 } else { 1 };
+        return if args.is_empty() || asks_help(args) { 0 } else { 1 };
     };
     let no_switch = args.iter().any(|a| a == NO_SWITCH);
     let rest: Vec<String> = args[1..].iter().filter(|a| *a != NO_SWITCH).cloned().collect();

@@ -57,6 +57,33 @@ fn text(b: &[u8]) -> String {
 }
 
 #[test]
+fn help_prints_the_command_s_usage_and_runs_nothing() {
+    // a pin that cannot be had: a command that got as far as the project's file would exit with its refusal
+    let dir = repo("help", &[("delurio.yaml", "delurio: 9.9.9\n"), ("graphs/x/flow.yaml", "")]);
+    let commands = [
+        "check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite",
+        "lsp", "login", "whoami", "logout",
+    ];
+    for command in commands {
+        for args in [vec![command, "--help"], vec![command, "-h"], vec![command, "graphs", "--help"]] {
+            let out = delurio(&dir, &args);
+            let err = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {err}");
+            assert!(err.starts_with("usage:\n  delurio "), "{args:?}: {err}");
+            assert!(err.contains(command), "{args:?}: {err}");
+            assert!(!err.contains("9.9.9"), "{args:?}: {err}");
+            assert_eq!(text(&out.stdout), "", "{args:?}");
+        }
+    }
+    assert!(!dir.join("cache").exists() && !dir.join("repo/.delurio").exists());
+    for flag in ["--help", "-h"] {
+        let out = delurio(&dir, &[flag]);
+        assert_eq!(out.status.code(), Some(0));
+        assert!(text(&out.stderr).starts_with("usage:\n"));
+    }
+}
+
+#[test]
 fn the_pinned_release_runs_the_command_and_is_kept() {
     let dir =
         repo("pinned", &[("delurio.yaml", "delurio: 9.9.9\ncheck: { strict: true }\n"), ("graphs/x/flow.yaml", "")]);
