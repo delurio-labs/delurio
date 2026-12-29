@@ -19,3 +19,7 @@ libc = "0.2.191"
 [dev-dependencies]
 # tests/sarif.rs places the findings read back as an editor does
 delurio-lang = { path = "../delurio-lang" }
+
+# none of its own, and said so: Cargo otherwise asks why the desktop's workspace, which takes this crate by path, does
+# not give it its lints, in every build there
+[lints]
