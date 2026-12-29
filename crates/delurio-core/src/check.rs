@@ -17,7 +17,7 @@ use crate::anchors::check_anchors;
 use crate::changes::{Domain, DomainsSeen, check_changes, flow_domain, writing_actions};
 use crate::cite::hold::{Held, check_citations};
 use crate::claims::check_claims;
-use crate::domain::{DomainPart, MergedDomain, in_reading_order, merge_domain};
+use crate::domain::{DomainPart, GENERATED_HEADER, MergedDomain, in_reading_order, merge_domain};
 use crate::domain_names::{EntityPlace, check_domain_names};
 use crate::error::{At, Error, ErrorPlace, Result};
 use crate::graph::{Graph, Transition, alternatives, load, read_error};
@@ -32,7 +32,7 @@ use crate::nav::{LoadedNav, check_goals, findings, load_nav, view_of};
 use crate::needs::{check_needs, planned, read_needs};
 use crate::nodepath::{self, basename, dirname, join2, relative, resolve1};
 use crate::openapi::check_openapi;
-use crate::schemas::{SchemaKind, is_binding_name, schema_kind_of, validate_file};
+use crate::schemas::{SchemaKind, distance, is_binding_name, schema_kind_of, validate_file};
 use crate::screen_only::{screen_only, screen_only_groups};
 use crate::sources;
 use crate::starts::check_starts_walk;
@@ -146,6 +146,7 @@ const RULES: &[Rule] = &[
     rule("server-fn-http", "A server function is given a route, a query or an operationId, which only an HTTP operation has (SPEC.md §5)", E),
     rule("entity-unknown", "An action's returns, a references or a ref's target names an entity its domain does not have (SPEC.md §5)", E),
     rule("field-unknown", "An entity's key, required, refs or indexes names a field the entity does not have (SPEC.md §5)", E),
+    rule("field-not-generated", "A file written by hand gives an entity that delurio extract writes a field its table does not have, and does not say it is planned (SPEC.md §5)", E),
     rule("schema-unknown", "A $ref to #/schemas/<name> names a schema its domain does not have (SPEC.md §5)", E),
     rule("assertion-violated", "A guarantee of the flow is broken by a reachable situation", E),
     rule("main-story-unwalkable", "The declared main story cannot be walked", E),
@@ -201,7 +202,7 @@ const RULES: &[Rule] = &[
     rule("policy-unknown", "A policy names an action or an entity its domain does not have, or an actor where its domain gives actors (SPEC.md §5)", E),
     rule("actor-unknown", "A by names neither human, ai, agent nor ci, nor an actor of its flow's domain (SPEC.md §2, §5)", E),
     rule("actor-not-allowed", "A step by an actor calls an action that no policy for the actor lists in do (SPEC.md §5)", E),
-    rule("planned-built", "A planned entity or action names its code (SPEC.md §5)", E),
+    rule("planned-built", "A planned entity or action names its code, or a planned field is in the file delurio extract writes (SPEC.md §5)", E),
     rule("openapi-unreadable", "An OpenAPI document a domain names is not there, not JSON or YAML, or not OpenAPI 3.0 or 3.1 (SPEC.md §5)", E),
     rule("openapi-route", "An action's route is no operation of the app's OpenAPI documents, or names its path parameters otherwise (SPEC.md §5)", E),
     rule("openapi-planned-built", "A planned action's route is an operation of the app's OpenAPI documents already (SPEC.md §5)", E),
@@ -1176,6 +1177,81 @@ struct ReadDomain {
 }
 
 impl ReadDomain {
+/// Each entity that `delurio extract` writes has the fields of its table (SPEC.md §5, Generated from the code). A file
+/// written by hand adds to those: a field of its own there is a name mistyped or one the code no longer has, whose
+/// marks, a `sensitivity` among them, are on nothing; unless it says it is `planned`. A field that says so and that the
+/// generated file has is built.
+fn check_generated_fields(parts: &[DomainPart], doc: &Object, id: &str) -> Vec<CheckResult> {
+    let mut out = Vec::new();
+    let read = parts_read(parts);
+    let of_domain = |i: usize| -> Option<&Object> {
+        let d = read[i].as_ref()?;
+        // a file of another domain (domain-place) is no part of this one
+        let own = d.get_str("id").is_none_or(|own| own == id);
+        d.get_object("entities").filter(|_| own)
+    };
+    let generated: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].text.starts_with(GENERATED_HEADER)).collect();
+    let mut tables: IndexMap<&str, (usize, &Object)> = IndexMap::new();
+    for &i in &generated {
+        for (entity, e) in of_domain(i).into_iter().flat_map(Object::iter) {
+            if let Some(fields) = e.get_object("fields") {
+                tables.entry(entity.as_str()).or_insert((i, fields));
+            }
+        }
+    }
+    let merged = |entity: &str, field: &str| {
+        doc.get("entities").and_then(|e| e.get(entity)).and_then(|e| e.get("fields")).and_then(|f| f.get(field))
+    };
+    for i in (0..parts.len()).filter(|i| !generated.contains(i)) {
+        for (entity, e) in of_domain(i).into_iter().flat_map(Object::iter) {
+            let Some(&(table, there)) = tables.get(entity.as_str()) else { continue };
+            let at = |i: usize, path: &[&str]| key_at(&parts[i].text, path);
+            for (field, given) in e.get_object("fields").into_iter().flat_map(Object::iter) {
+                let path = ["entities", entity, "fields", field, "planned"];
+                let (rule, place, message, note) = match (there.contains_key(field), given.get_str("planned")) {
+                    (true, Some(planned)) => (
+                        "planned-built",
+                        at(i, &path),
+                        format!(
+                            "the field {entity}.{field} says it is planned ({planned}), and the code has it: once it is built, take out planned (SPEC.md §5)"
+                        ),
+                        (at(table, &path[..4]), "the field is generated here"),
+                    ),
+                    (false, _) if merged(entity, field).and_then(|f| f.get_str("planned")).is_none() => {
+                        let near = there
+                            .iter()
+                            .map(|(name, _)| (distance(name, field), name))
+                            .min_by_key(|(d, _)| *d)
+                            .filter(|(d, _)| *d <= 2 && *d * 2 < field.chars().count());
+                        let near = near.map_or(String::new(), |(_, name)| format!(" (did you mean {name}?)"));
+                        (
+                            "field-not-generated",
+                            at(i, &path[..4]),
+                            format!(
+                                "the field {entity}.{field} is not one of the fields generated from the entity's table{near}: name one of them, or say why the code does not have it yet (planned: <why>) (SPEC.md §5)"
+                            ),
+                            (at(table, &path[..2]), "the entity is generated here"),
+                        )
+                    }
+                    _ => continue,
+                };
+                let element = format!(
+                    "entities/{entity}/fields/{field}{}",
+                    if rule == "planned-built" { "/planned" } else { "" }
+                );
+                let notes = vec![Note {
+                    file: rel(&parts[table].file),
+                    line: note.0.line,
+                    column: note.0.column,
+                    message: note.1.to_string(),
+                }];
+                out.push(result_with(rule, &parts[i].file, place, message, id, element, notes));
+            }
+        }
+    }
+    out
+}
+
     /// `merged.id ?? rel(dir)`
     fn id(&self) -> String {
         self.merged.id.clone().unwrap_or_else(|| rel(&self.dir))
@@ -1252,6 +1328,7 @@ fn check_domains(files: &[String]) -> Vec<CheckResult> {
             dirs_of.entry(mid.clone()).or_default().push(d.dir.clone());
         }
     }
+        out.extend(check_generated_fields(&d.parts, &d.merged.doc, &id));
     for (id, dirs) in &dirs_of {
         for dir in dirs.iter().skip(1) {
             let Some(file) = in_reading_order(by_dir.get(dir).map_or(&[][..], Vec::as_slice)).into_iter().next() else {

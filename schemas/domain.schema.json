@@ -175,8 +175,13 @@
       }
     },
     "field": {
-      "description": "A field: a JSON Schema (2020-12) with delurio's keywords (`references`, `unique`, `sensitivity`, `column`). `null` is a type like any other: an optional time is `{ type: [string, \"null\"], format: date-time }`.",
-      "$ref": "#/$defs/schemaObject"
+      "description": "A field: a JSON Schema (2020-12) with delurio's keywords (`references`, `unique`, `sensitivity`, `column`, `planned`). `null` is a type like any other: an optional time is `{ type: [string, \"null\"], format: date-time }`.",
+      "type": "object",
+      "$ref": "#/$defs/keywords",
+      "properties": {
+        "planned": { "type": "string", "minLength": 1, "description": "The field is written before its code: no column holds it yet. Why, or where that is tracked: words, an issue. A field that a file written by hand adds to an entity `delurio extract` writes says so (SPEC.md §5).", "examples": ["the second phase stores it (#12)"] }
+      },
+      "unevaluatedProperties": false
     },
     "schema": {
       "description": "A JSON Schema (2020-12) with delurio's keywords, or `true` (any value) or `false` (none).",
