@@ -55,8 +55,22 @@ pub fn version() -> &'static str {
 /// own stdout and stderr, flushed before it returns (nothing of Rust's runs after, to flush them at exit).
 #[napi]
 pub fn run_cli(args: Vec<String>) -> i32 {
+    #[cfg(unix)]
+    signals_as_a_program_has_them();
     let code = delurio::run(&args);
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     code
+}
+
+/// SIGINT and SIGTERM do what they do in a program of its own, and not what Node set for them. Node's handler restores
+/// the terminal and raises the signal again, counting on the kernel to have taken the handler away by then
+/// (SA_RESETHAND). tokio's handler, which `delurio replay` sets, calls the one it found: the signal raised came back to
+/// it, and to Node's again, without end. The command never ended, and the app it had started stayed up.
+#[cfg(unix)]
+fn signals_as_a_program_has_them() {
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: SIG_DFL is a valid disposition of both signals, and no code of ours runs in it
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
 }

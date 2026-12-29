@@ -5,6 +5,7 @@ While the version is 0.x, a release that can judge the same graphs differently (
 ## Unreleased
 
 - `delurio init` keeps the patterns `.vscode/settings.json` already gives a delurio schema, in `yaml.schemas` and for the catalogs in `json.schemas`, and adds only its own that are missing. It replaced them with its own shorter list, so a repository with graphs outside `graphs/` lost them at each run. What to do on an upgrade: nothing; a list restored by hand after `init` stays as it is.
+- From the npm package, Ctrl+C (SIGINT) and a CI's cancel (SIGTERM) end `delurio replay` and what `--start` started, with exit code 130, as they do from a release's binary. Before, the command took a whole core and never ended, and the app stayed up: the command line runs in Node's process, whose handler of the two signals and the command's own called each other without end. What to do on an upgrade: nothing.
 
 ## 0.31.0 (2026-12-29)
 
