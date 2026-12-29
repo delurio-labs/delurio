@@ -21,6 +21,8 @@ While the version is 0.x, a release that can judge the same graphs differently (
 - `gallery` in a flow's binding (SPEC.md §7, The gallery): `themes`, `widths`, `height`, `fullPage`, `threshold`, `maxDiffRatio` and `baseline`. `check` refused the key before, and now holds it to the schema.
 - What to do on an upgrade: nothing. `delurio replay` without `--gallery` asks for what it asked before.
 
+`delurio <command> --help` and `-h` print that command's usage and exit 0, before `delurio.yaml` is read or the release it pins is fetched. `check --help` checked the whole folder, and `delurio -h` exited 1.
+
 ## 0.30.0 (2026-12-28)
 
 Code names the part of a graph it rests on, by its name, and `delurio cite` gives that part as the graph has it now (SPEC.md §16, new). `check` holds those names, which are new warnings in a graph's own words, so it bumps the minor.
