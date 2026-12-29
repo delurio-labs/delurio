@@ -1,9 +1,9 @@
 //! `changes:` in ui.yaml (SPEC.md §4): a flow whose steps write something tells its users, in its own note, what it
 //! changes and what follows, or says why it has none yet (`missing`, a gap; decided on 16 Nov 2026, d-1116-11). An
-//! action writes when its route or its server function is not a GET, when a policy lets someone `write` with it, or
+//! action writes when its route or its server function is not a method that reads (`reads`: GET, HEAD, OPTIONS, TRACE), when a policy lets someone `write` with it, or
 //! when it is a step inside the service (neither a route nor a server function) that returns an entity; all three are
 //! read from the flow's domain, looked up by id among the graphs beside this one, all its files read as one (SPEC.md
-//! §5). A GET that a policy lists is held to what it does: it writes only when one of its `sideEffects` is more than an
+//! §5). A call by such a method that a policy lists is held to what it does: it writes only when one of its `sideEffects` is more than an
 //! audit record of the call (`audit:<event>`), as a policy names reads and writes together (SPEC.md §4, decided on 16
 //! Nov 2026, d-1116-12). A flow with no screens, or whose domain is not found, is not checked. The port of changes.ts.
 
@@ -183,15 +183,20 @@ fn method_of(a: Option<DomainAction<'_>>) -> Option<String> {
     Some(first.to_uppercase())
 }
 
+/// a method that only reads: the safe methods of RFC 9110 §9.2.1 (SPEC.md §5)
+fn reads(method: &str) -> bool {
+    matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE")
+}
+
 /// a side effect that records the call and changes nothing the flow's users are told of: `audit:<event>` (SPEC.md §5)
 fn is_audit(s: &Value) -> bool {
     s.as_str().is_some_and(|s| s.trim_start_matches(js::is_js_space).starts_with("audit:"))
 }
 
-/// a GET that a writing policy lists writes only when it does more than record that it was called: a policy names its
-/// actor's reads and writes together, and a GET reads (SPEC.md §4)
+/// a call that reads by its method, such as a GET, and that a writing policy lists writes only when it does more than
+/// record that it was called: a policy names its actor's reads and writes together (SPEC.md §4)
 fn writes_through_policy(a: Option<DomainAction<'_>>) -> bool {
-    method_of(a).as_deref() != Some("GET")
+    !method_of(a).as_deref().is_some_and(reads)
         || a.and_then(|a| a.side_effects()).is_some_and(|effects| effects.iter().any(|s| !is_audit(s)))
 }
 
@@ -216,7 +221,7 @@ fn basename_without(p: &str, ext: &str) -> String {
     }
 }
 
-/// the actions of a domain that write: whose route or server function is not a GET, that are a step inside the service
+/// the actions of a domain that write: whose route or server function is not a method that reads, that are a step inside the service
 /// returning an entity, or that a policy lets someone `write` with (SPEC.md §4)
 pub fn writing_actions(domain: &Domain) -> IndexSet<String> {
     let mut writing: IndexSet<String> = IndexSet::new();
@@ -224,7 +229,7 @@ pub fn writing_actions(domain: &Domain) -> IndexSet<String> {
         let a = DomainAction(a);
         let method = method_of(Some(a));
         let writes = match &method {
-            Some(m) => m != "GET",
+            Some(m) => !reads(m),
             None => a.returns().is_some(),
         };
         if writes {
@@ -369,6 +374,20 @@ pub(crate) mod tests {
             r#"{"actions":{"readNote":{"serverFn":"GET","sideEffects":["audit:x"]},"restoreNote":{"serverFn":"GET"}},"policies":[{"write":["Note"],"do":["readNote"]}]}"#,
         );
         assert_eq!(check_changes(&g, || Some(audited)).map(|c| c.writes), Some(vec![]));
+
+        // the safe methods read (RFC 9110 §9.2.1), and a policy that writes makes one write only by what it does more
+        for method in ["GET", "HEAD", "OPTIONS", "TRACE"] {
+            let asked = |more: &str, policies: &str| {
+                let text = format!(
+                    r#"{{"actions":{{"restoreNote":{{"route":"{method} /x"{more}}}}},"policies":[{policies}]}}"#
+                );
+                writing_actions(&domain(&text)).len()
+            };
+            let lists = r#"{"write":["Note"],"do":["restoreNote"]}"#;
+            assert_eq!(asked("", ""), 0, "{method}");
+            assert_eq!(asked("", lists), 0, "{method}, listed by a policy that writes");
+            assert_eq!(asked(r#","sideEffects":["a session"]"#, lists), 1, "{method}, with a side effect");
+        }
 
         let deleting = || Some(domain(r#"{"actions":{"restoreNote":{"route":"DELETE /x"}}}"#));
         let changes = |g: &mut Graph, json: &str| {
