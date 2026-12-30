@@ -107,6 +107,7 @@
   "Problems.fromOwnCopy": "bu klasörün kendi {version} kopyasından",
   "Problems.none": "Bulgu yok: {version} çalışmıyor.",
   "Problems.notChecked": "Bu klasör denetlenmiyor.",
+  "Problems.notCheckedYet": "Henüz denetlenmedi. Her kaydedişte klasörün tamamı denetlenir.",
   "Problems.thisNotChecked": "Bu klasör denetlenmiyor: {why}. Denetlemek için yeniden açın.",
   "Problems.title": "Sorunlar",
   "Problems.unpinned": "Bu depo hiçbir delurio sürümünü sabitlemiyor, bu yüzden bu bulgular bu uygulamanın {own} sürümünün. Her editör, CLI ve panel aynı sürümle denetlesin diye bir sürüm sabitleyin.",

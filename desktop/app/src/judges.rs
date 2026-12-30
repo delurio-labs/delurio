@@ -157,6 +157,8 @@ pub(crate) struct Judges {
     known: BTreeMap<String, Pin>,
     reading: bool,
     read_again: bool,
+    /// A pin file saved while the pins were read: what judges it may be another once they are.
+    saved: Option<SharedString>,
 }
 
 impl Judges {
@@ -307,10 +309,21 @@ impl MainView {
                 view.follow_pins(pins, cx);
                 if std::mem::take(&mut view.judges.read_again) {
                     view.read_pins(cx);
+                } else if let Some(file) = view.judges.saved.take() {
+                    view.tell_saved(file, cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Tells what judges a file that it was saved.
+    pub(crate) fn tell_saved(&mut self, file: SharedString, cx: &mut Context<'_, Self>) {
+        if self.judges.reading && is_pin_file(&file) {
+            self.judges.saved = Some(file);
+        } else if let Some(language) = self.judges.of(&file).cloned() {
+            language.update(cx, |language, _| language.saved(&file));
+        }
     }
 
     /// The same, when this file is one that pins a version.

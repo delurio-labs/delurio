@@ -75,7 +75,7 @@ fn caret_to(desk: &mut Desk, line: usize, character: usize) {
 #[gpui_kit::test]
 async fn the_problems_of_every_file_are_listed_and_lead_to_their_place(cx: &mut TestAppContext) {
     let mut desk = shop(cx).await;
-    assert!(desk.tree().contains("No findings. The whole folder is checked each time a file is saved."));
+    assert!(desk.tree().contains("Not checked yet. The whole folder is checked each time a file is saved."));
 
     // the file on screen has no part in what is listed of the others
     desk.open_path("delurio.yaml").await;
@@ -379,4 +379,36 @@ async fn the_2000_problems_scroll_at_50_frames_a_second(cx: &mut TestAppContext)
     took.sort();
     println!("a frame: half within {:?}, 95 % within {:?}, the longest {:?}", took[100], took[190], took[199]);
     assert!(took[190] <= Duration::from_millis(20));
+}
+
+#[gpui_kit::test]
+async fn a_folder_is_said_to_have_no_findings_only_once_it_was_checked(cx: &mut TestAppContext) {
+    let reached = PAY.replace("PAY: { target: paid }", "PAY: { target: paid }, WAIT: { target: alone }");
+    let mut desk = Desk::judged(&[("delurio.yaml", &pinned()), (FLOW, &reached)], cx).await;
+    desk.open_path("delurio.yaml").await;
+    let said = |desk: &mut Desk| {
+        let tree = desk.tree();
+        (tree.contains("Not checked yet. The whole folder"), tree.contains("No findings. The whole folder"))
+    };
+    desk.when(said, |said| *said == (true, false));
+    desk.press(FILE_END);
+    desk.press("#");
+    desk.press(&main_key("s"));
+    desk.when(said, |said| *said == (false, true));
+}
+
+#[gpui_kit::test]
+async fn a_pin_that_is_put_right_and_saved_has_the_folder_checked(cx: &mut TestAppContext) {
+    // the graphs are in a folder of their own, so the pin is not among them
+    let pin = |version: &str| format!("delurio: {version}\ngraphs: [öde]\n");
+    let mut desk = Desk::judged(&[("delurio.yaml", &pin("0.28.0")), (FLOW, PAY)], cx).await;
+    desk.open_path("delurio.yaml").await;
+    desk.press("end backspace backspace backspace backspace");
+    for key in VERSION.strip_prefix("0.").expect("this version is 0.something").chars() {
+        desk.press(&key.to_string());
+    }
+    // at once, while the pins are read
+    desk.press(&main_key("s"));
+    assert_eq!(desk.text(), pin(VERSION));
+    desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(|row| row.starts_with("T2: state alone")));
 }

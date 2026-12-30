@@ -107,6 +107,7 @@
   "Problems.fromOwnCopy": "from this folder's own copy of {version}",
   "Problems.none": "No findings: {version} isn't running.",
   "Problems.notChecked": "This folder isn't checked.",
+  "Problems.notCheckedYet": "Not checked yet. The whole folder is checked each time a file is saved.",
   "Problems.thisNotChecked": "This folder isn't checked: {why}. Open it again to check it.",
   "Problems.title": "Problems",
   "Problems.unpinned": "This repository pins no version of delurio, so these findings are this app's {own}. Pin a version, so every editor, the CLI and the panel check with the same one.",
