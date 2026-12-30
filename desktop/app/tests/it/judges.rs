@@ -340,6 +340,25 @@ async fn a_server_that_dies_leaves_the_window_and_its_text(cx: &mut TestAppConte
     desk.marks_when(|marks| marks == judged_by("0.28.1", "shop"));
 }
 
+/// Only Linux holds a process to its memory (delurio-check's `child`).
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+async fn a_server_that_outgrows_its_memory_leaves_the_window_and_its_text(cx: &mut TestAppContext) {
+    let cache = Cache::of(&["0.28.0"], cx);
+    let mut desk = cache.open(&[("delurio.yaml", &pin("0.28.0")), ("flow.yaml", FLOW)], cx).await;
+    desk.open_path("flow.yaml").await;
+    desk.marks_when(|marks| marks == judged_by("0.28.0", "shop"));
+    desk.press("^");
+    let stopped = alert("0.28.0, which this repository pins, stopped. No findings until it runs again.");
+    desk.when(said, |said| *said == stopped);
+    let refused = fs::read_to_string(Path::new(&cache.folder("0.28.0")).join("refused")).expect("it said so");
+    assert!(refused.contains("memory"), "it ended of its memory: {refused}");
+    assert!(desk.is_open());
+    desk.press("x");
+    assert!(desk.text().starts_with("^x"), "the text is edited on: {}", desk.text());
+    assert_eq!(cache.ran("0.28.0").len(), 1, "it is not started again by itself");
+}
+
 #[gpui_kit::test]
 async fn a_release_that_comes_into_the_cache_judges_from_then_on(cx: &mut TestAppContext) {
     let cache = Cache::of(&["0.28.0"], cx);
