@@ -412,3 +412,21 @@ async fn a_pin_that_is_put_right_and_saved_has_the_folder_checked(cx: &mut TestA
     assert_eq!(desk.text(), pin(VERSION));
     desk.when(|desk| desk.rows("Problems"), |rows| rows.iter().any(|row| row.starts_with("T2: state alone")));
 }
+
+#[gpui_kit::test]
+async fn the_line_of_a_problem_one_goes_to_stays_above_what_is_said_of_it(cx: &mut TestAppContext) {
+    let mut desk = many(cx).await;
+    let last = ALONE - 1;
+    for nth in [300, 1000, last] {
+        let node = desk.node("ListBoxOption", &alone(nth));
+        desk.ask(Action::Click, node);
+        let line = nth + 8;
+        desk.when(Desk::caret, |caret| caret.0 == line);
+        desk.when(|desk| desk.tree_of("TabPanel"), |tree| tree.contains(&format!("state alone{nth} is reached")));
+        desk.draw();
+        let view = desk.view.clone();
+        let is_seen =
+            desk.cx.update(|_, cx| view.read(cx).front_file().expect("a file is open").read(cx).is_on_screen(line, cx));
+        assert!(is_seen, "line {line}");
+    }
+}
