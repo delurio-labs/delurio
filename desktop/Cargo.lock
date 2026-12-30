@@ -1493,7 +1493,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "delurio-attest"
-version = "0.32.0"
+version = "0.32.1"
 dependencies = [
  "sigstore-verify",
  "thiserror 2.0.21",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-check"
-version = "0.32.0"
+version = "0.32.1"
 dependencies = [
  "delurio-core",
  "libc",
@@ -1511,7 +1511,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-core"
-version = "0.32.0"
+version = "0.32.1"
 dependencies = [
  "fixed_decimal",
  "icu_collator",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-lang"
-version = "0.32.0"
+version = "0.32.1"
 dependencies = [
  "delurio-core",
  "serde",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-lsp"
-version = "0.32.0"
+version = "0.32.1"
 dependencies = [
  "crossbeam-channel",
  "delurio-check",
