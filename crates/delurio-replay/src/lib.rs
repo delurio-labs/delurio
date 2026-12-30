@@ -8,6 +8,7 @@ pub mod app;
 pub mod binding;
 pub mod ci;
 pub mod command;
+pub mod engine;
 pub mod gallery;
 pub mod home;
 pub mod keep;

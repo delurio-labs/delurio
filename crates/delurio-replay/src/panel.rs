@@ -139,6 +139,29 @@ impl Panel {
         Self::answered(url, ask.call())
     }
 
+    /// PUT of JSON with a bearer token.
+    ///
+    /// # Errors
+    /// When nothing answered.
+    pub fn put_json(&self, url: &str, bearer: &str, body: &serde_json::Value) -> Result<Answer, NoAnswer> {
+        let ask = self.agent.put(url).header("accept", "application/json");
+        let ask = ask.header("authorization", format!("Bearer {bearer}")).header("content-type", "application/json");
+        Self::answered(url, ask.send(body.to_string()))
+    }
+
+    /// GET of a file of at most `most` bytes, whole, with a bearer token. It is given ten minutes.
+    ///
+    /// # Errors
+    /// When it did not come, or is larger.
+    pub fn download(&self, url: &str, bearer: &str, most: u64) -> Result<Vec<u8>, String> {
+        let ask = self.agent.get(url).config().timeout_global(Some(Duration::from_secs(600))).build();
+        let mut got = ask.header("authorization", format!("Bearer {bearer}")).call().map_err(|e| e.to_string())?;
+        if !got.status().is_success() {
+            return Err(format!("the panel answered {}", got.status().as_u16()));
+        }
+        crate::engine::read_whole(got.body_mut().as_reader(), most).map_err(|e| e.to_string())
+    }
+
     /// POST of a form, as an OAuth endpoint takes it.
     ///
     /// # Errors

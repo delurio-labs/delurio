@@ -24,6 +24,7 @@ use crate::app::{READY_WITHIN, ready_address, start};
 use crate::binding::{Binding, normal};
 use crate::ci;
 use crate::command::Group;
+use crate::engine;
 use crate::gallery::{Baselines, Gallery, Out};
 use crate::home::{Event, FlowResult, Home, Outcome, RunState};
 use crate::keep::Keep;
@@ -37,16 +38,21 @@ const MAX_FILES: usize = 6 * 1024 * 1024;
 /// the most one of them weighs
 const MAX_FILE: usize = 1024 * 1024;
 
+mod here;
+
 /// `delurio replay`'s usage
 pub const REPLAY_USAGE: &str =
     "  delurio replay [flow]... --project <id> [--start \"<command>\"] [--ready <address>]... [--allow <host:port>]...
                  [--bindings <folder>]... [--out <folder>] [--queue-timeout <seconds>] [--no-pictures]
-                 [--gallery [--update-baselines] [--a11y report|fail|off]]
+                 [--here [--pictures]] [--gallery [--update-baselines] [--a11y report|fail|off]]
     have delurio's engine walk the app that runs here, through one connection this machine opens, and hold it to the
     graphs; every flow with a binding, or the ones named. The engine reaches the bindings' apps and each --allow,
     nothing else. --project (or DELURIO_PROJECT) is the panel's project. --start brings the app up first and takes it
     down after, once each --ready address (the bindings' apps unless given) answers. A person signs in once with
     delurio login; a CI job needs no secret. Reports go to .delurio/replay unless --out says otherwise.
+    --here walks the app on this machine instead, in its own Chromium: the engine's program is fetched once and its
+    signature checked, no connection to delurio's is opened, and the report alone goes to the panel, with the pictures of
+    failed steps only where --pictures asks for them.
     --gallery captures every state of the flows with a screen instead, in each theme and width of the binding's gallery,
     scans each for WCAG 2.2 AA, and holds each capture to its baseline, a file of this checkout; its page and pictures go
     to .delurio/gallery. --update-baselines makes the captures the baselines once every flow is walked. --a11y fail fails
@@ -87,6 +93,8 @@ struct Asked {
     out: Option<String>,
     queue: Duration,
     pictures: bool,
+    /// walked on this machine, and not through the tunnel
+    here: bool,
     gallery: Option<AskedGallery>,
 }
 
@@ -110,9 +118,10 @@ fn asked(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Asked,
         out: None,
         queue: Duration::from_secs(1800),
         pictures: true,
+        here: false,
         gallery: None,
     };
-    let (mut gallery, mut update, mut a11y) = (false, false, None);
+    let (mut gallery, mut update, mut a11y, mut pictures) = (false, false, None, None);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().cloned().ok_or_else(|| format!("{arg} takes a value"));
@@ -138,7 +147,9 @@ fn asked(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Asked,
                     seconds.ok_or_else(|| format!("--queue-timeout {v} is not a number of seconds"))?,
                 );
             }
-            "--no-pictures" => a.pictures = false,
+            "--no-pictures" => pictures = Some(false),
+            "--pictures" => pictures = Some(true),
+            "--here" => a.here = true,
             "--gallery" => gallery = true,
             "--update-baselines" => update = true,
             "--a11y" => {
@@ -151,6 +162,11 @@ fn asked(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Asked,
             flag if flag.starts_with('-') => return Err(format!("{flag} is not known here")),
             flow => a.flows.push(flow.to_string()),
         }
+    }
+    // from a run walked here no picture of a page leaves this machine unless it is asked for
+    a.pictures = pictures.unwrap_or(!a.here);
+    if gallery && a.here {
+        return Err("--gallery is not taken on this machine yet: leave out --here".into());
     }
     if gallery {
         a.gallery = Some(AskedGallery { update, a11y: a11y.unwrap_or_else(|| "report".into()) });
@@ -203,6 +219,8 @@ struct Sent {
     bindings: HashMap<String, Binding>,
     /// the name each binding's report goes by: its flow, or its own file's name where a flow has several
     names: BTreeMap<String, String>,
+    /// the flows replayed, each with its folder and its bindings
+    flows: Vec<engine::Flow>,
     /// what of the checkout is left out, and why
     notes: Vec<String>,
 }
@@ -299,8 +317,14 @@ fn gather(
         let name = if several { format!("{} ({own})", binding.flow) } else { binding.flow.clone() };
         named.insert(in_checkout(root, &binding.file)?, name);
     }
+    let mut walked: BTreeMap<String, engine::Flow> = BTreeMap::new();
+    for binding in chosen.values() {
+        let dir = in_checkout(root, &at_flow[&binding.flow])?;
+        let new = || engine::Flow { flow: binding.flow.clone(), dir, bindings: Vec::new() };
+        walked.entry(binding.flow.clone()).or_insert_with(new).bindings.push(in_checkout(root, &binding.file)?);
+    }
     let bindings = chosen.into_values().map(|b| Ok((in_checkout(root, &b.file)?, b))).collect::<Result<_, String>>()?;
-    Ok(Sent { files, bindings, names: named, notes })
+    Ok(Sent { files, bindings, names: named, flows: walked.into_values().collect(), notes })
 }
 
 /// Leaves of the bindings those a gallery is captured through: of each flow with a screen, the first by its path that no
@@ -369,9 +393,19 @@ fn allowed(sent: &Sent, more: &[Address]) -> Result<Allowed, String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Run {
+    id: String,
     /// its page in the panel
     url: String,
-    tunnel: Tunnel,
+    /// of a run our cloud's engine walks
+    tunnel: Option<Tunnel>,
+    /// of a run walked here
+    report: Option<Reporting>,
+}
+
+/// what a run walked here is reported with: a token of this run alone
+#[derive(Deserialize)]
+struct Reporting {
+    token: String,
 }
 
 #[derive(Deserialize)]
@@ -398,6 +432,7 @@ fn refusal(answer: &Answer, in_ci: bool) -> String {
         "GRAPHS_INVALID" => "the graphs do not load: run delurio check",
         "NOT_BOUND" => "no flow to replay has a binding",
         "LIMIT_REACHED" => "the workspace has as many replays at work, or has started as many this hour, as it may",
+        "ENGINE_NOT_GIVEN" => "delurio does not give its engine to this project's workspace yet: leave out --here",
         "REPLAY_UNAVAILABLE" => "delurio cannot take a replay now: try again later",
         _ if answer.status == 401 && !in_ci => "nobody is signed in: run delurio login",
         _ if answer.status == 404 => "there is no such project, or this panel takes no replay from a command line yet",
@@ -472,6 +507,7 @@ impl Interrupts {
 struct Job {
     asked: Asked,
     panel: Panel,
+    root: PathBuf,
     commit: String,
     sent: Sent,
     allowed: Allowed,
@@ -512,20 +548,24 @@ fn prepare(args: &[String], config: Option<&Config>) -> Result<Job, String> {
         }),
     };
     let out = asked.out.as_ref().map_or_else(|| root.join(".delurio").join("replay"), |o| here.join(o));
-    Ok(Job { asked, panel, commit, sent, allowed, out, gallery })
+    Ok(Job { asked, panel, root, commit, sent, allowed, out, gallery })
+}
+
+/// what proves who asks: the CI job's own token, or the person's
+fn proof(panel: &Panel) -> Result<String, String> {
+    let env = |n: &str| std::env::var(n).ok();
+    match ci::detect(env) {
+        Some(ci) => ci::token(ci, panel, env),
+        None => access_token(panel, &Keep::of_environment()).map_err(|e| e.to_string()),
+    }
 }
 
 /// asks the panel for the run (F(cli.replay) `asking`)
 fn ask(panel: &Panel, body: &serde_json::Value) -> Result<Run, String> {
-    let env = |n: &str| std::env::var(n).ok();
-    let ci = ci::detect(env);
-    let token = match ci {
-        Some(ci) => ci::token(ci, panel, env)?,
-        None => access_token(panel, &Keep::of_environment()).map_err(|e| e.to_string())?,
-    };
+    let token = proof(panel)?;
     let answer = panel.post_json(&format!("{}/cli/replays", panel.origin), &token, body).map_err(|e| e.to_string())?;
     if !answer.is_ok() {
-        return Err(refusal(&answer, ci.is_some()));
+        return Err(refusal(&answer, ci::detect(|n| std::env::var(n).ok()).is_some()));
     }
     answer.read().ok_or_else(|| "the panel's answer cannot be read: this delurio may be too old".into())
 }
@@ -614,7 +654,8 @@ fn print(text: &str) {
 
 /// Follows the run through the tunnel until it ends (F(cli.replay) `connecting`, `replaying`).
 async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
-    let edge = match edge(&run.tunnel.address) {
+    let Some(given) = &run.tunnel else { return End::Not("the panel gave the run no tunnel".into()) };
+    let edge = match edge(&given.address) {
         Ok(e) => e,
         Err(why) => return End::Not(why),
     };
@@ -629,7 +670,7 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
         is_up.store(true, Ordering::Relaxed);
         eprintln!("{}", if again { "the tunnel is open again" } else { "the tunnel is open" });
     };
-    let mut tunnel = tokio::spawn(keep_open(home, edge, run.tunnel.ticket.clone(), stop.clone(), opened));
+    let mut tunnel = tokio::spawn(keep_open(home, edge, given.ticket.clone(), stop.clone(), opened));
     let give_up = tokio::time::sleep_until(Instant::now() + job.asked.queue);
     tokio::pin!(give_up);
     let (mut waiting, mut ahead, mut tunnel_over) = (true, None, false);
@@ -700,7 +741,24 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
 
 async fn replayed(job: &mut Job) -> End {
     let mut interrupts = Interrupts::listen();
-    print(&format!("delurio's engine may reach, through this machine, only:\n{}\n", {
+    let program = if job.asked.here {
+        let (panel, project) = (job.panel.clone(), job.asked.project.clone());
+        let given = std::env::var("DELURIO_ENGINE").ok();
+        let fetched = aside(move || engine::program(&panel, &project, given, || proof(&panel))).await;
+        match fetched {
+            Some(Ok(program)) => Some(program),
+            Some(Err(why)) => return End::Not(format!("{why}; without --here delurio's cloud walks it")),
+            None => return End::Not("the engine could not be fetched".into()),
+        }
+    } else {
+        None
+    };
+    let reaches = if program.is_some() {
+        "delurio's engine, on this machine, may reach only"
+    } else {
+        "delurio's engine may reach, through this machine, only"
+    };
+    print(&format!("{reaches}:\n{}\n", {
         let lines: Vec<String> = job.allowed.list().iter().map(|a| format!("  {a}")).collect();
         lines.join("\n")
     }));
@@ -735,7 +793,6 @@ async fn replayed(job: &mut Job) -> End {
         "project": job.asked.project,
         "commit": job.commit,
         "files": job.sent.files,
-        "allow": job.allowed.list(),
         "pictures": job.asked.pictures,
     });
     // said only for a gallery: a panel from before them knows none of the three
@@ -744,11 +801,20 @@ async fn replayed(job: &mut Job) -> End {
         body["update"] = g.asked.update.into();
         body["a11y"] = g.asked.a11y.clone().into();
     }
+    if program.is_some() {
+        // where the app is stays on this machine: the panel is told of no address
+        body["where"] = "here".into();
+    } else {
+        body["allow"] = job.allowed.list().into();
+    }
     let panel = job.panel.clone();
     // not cut by an interrupt: a refresh token spent and its next one not kept would sign the person out
     let end = match aside(move || ask(&panel, &body)).await {
         Some(Ok(run)) => {
-            let end = follow(job, &run, &mut interrupts).await;
+            let end = match &program {
+                Some(program) => here::walk(job, program, &run, &mut interrupts).await,
+                None => follow(job, &run, &mut interrupts).await,
+            };
             print(&format!("{}\n", report::plain(&run.url)));
             end
         }
@@ -813,9 +879,23 @@ mod tests {
             (vec!["shop.pay".to_string()], "p1", 1, false, 5)
         );
         assert_eq!(asked(&[], |n| (n == "DELURIO_PROJECT").then(|| "p2".into())).unwrap().project, "p2");
-        for bad in
-            ["", "--project", "--project p --alow a:1", "--project p --allow http://a", "--project p --queue-timeout 0"]
-        {
+        for (line, here, pictures) in [
+            ("--project p", false, true),
+            ("--project p --here", true, false),
+            ("--project p --here --pictures", true, true),
+            ("--project p --no-pictures --here", true, false),
+        ] {
+            let a = asked(&words(line), |_| None).unwrap();
+            assert_eq!((a.here, a.pictures), (here, pictures), "{line}");
+        }
+        for bad in [
+            "",
+            "--project",
+            "--project p --alow a:1",
+            "--project p --allow http://a",
+            "--project p --queue-timeout 0",
+            "--project p --here --gallery",
+        ] {
             assert!(asked(&words(bad), |_| None).is_err(), "{bad}");
         }
     }
