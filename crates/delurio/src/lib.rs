@@ -11,7 +11,7 @@ pub mod claims;
 pub mod project;
 pub mod steps;
 
-use act::{ACT_USAGE, act_main};
+use act::{ACT_USAGE, HOOK, act_main};
 use acts::{ACTS_USAGE, acts_main};
 use affected::affected_main;
 use cite::{CITE_USAGE, cite_main};
@@ -102,8 +102,12 @@ pub fn run(args: &[String]) -> i32 {
     let no_switch = args.iter().any(|a| a == NO_SWITCH);
     let rest: Vec<String> = args[1..].iter().filter(|a| *a != NO_SWITCH).cloned().collect();
     let mut file = None;
+    // an agent program takes a failure of its hook for its agent's to mend: what keeps it from running is said, no more
+    let is_hook = command == "act" && rest.first().is_some_and(|a| a == HOOK);
     let rest = match before(command, &rest, no_switch) {
+        Before::Broken if is_hook => return 0,
         Before::Broken => return not_run(command),
+        Before::Ran(_) if is_hook => return 0,
         Before::Ran(code) => return code,
         Before::NoFile => rest,
         Before::Here(config) => {

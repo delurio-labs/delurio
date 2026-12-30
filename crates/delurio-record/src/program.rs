@@ -23,6 +23,21 @@ impl Program {
         Some(Self { pid, start: start_of(pid)?, boot: boot(), space: space() })
     }
 
+    /// The nearest program above this process that has one of these names, as an agent's is above the commands it runs.
+    #[must_use]
+    pub fn above(names: &[&str]) -> Option<Self> {
+        let mut pid = std::process::id();
+        // no tree of processes is deeper, but one whose numbers were used again while it was read
+        for _ in 0..32 {
+            let (parent, name) = parent_and_name(pid)?;
+            if pid != std::process::id() && names.contains(&name.as_str()) {
+                return Self::of(pid);
+            }
+            pid = parent;
+        }
+        None
+    }
+
     /// Whether it still runs; `None` when that cannot be told from here.
     #[must_use]
     pub fn runs(&self) -> Option<bool> {
@@ -41,6 +56,27 @@ fn start_of(pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // the name, in parentheses, may hold anything: the fields are counted after it. The start is the 22nd of them all
     stat.rsplit_once(')')?.1.split_whitespace().nth(19).map(str::to_string)
+}
+
+/// a process's parent and its own name
+#[cfg(target_os = "linux")]
+fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (before, after) = stat.rsplit_once(')')?;
+    Some((after.split_whitespace().nth(1)?.parse().ok()?, before.split_once('(')?.1.to_string()))
+}
+
+#[cfg(target_os = "macos")]
+fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    let ps = std::process::Command::new("/bin/ps").args(["-o", "ppid=,comm=", "-p", &pid.to_string()]).output().ok()?;
+    let line = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+    let (parent, path) = line.split_once(' ')?;
+    Some((parent.parse().ok()?, path.trim().rsplit('/').next()?.to_string()))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn parent_and_name(_pid: u32) -> Option<(u32, String)> {
+    None
 }
 
 #[cfg(target_os = "macos")]

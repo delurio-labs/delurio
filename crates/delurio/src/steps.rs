@@ -11,17 +11,18 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use delurio_core::affected::{Change, ChangeStatus, ChangedFile, GraphKind, Hunk, Known, Tree, inside, may_touch};
-use delurio_core::cite::at::parts_at;
+use delurio_core::cite::at::{Written, parts_at, written};
 use delurio_core::cite::graphs::{Graphs, Miss, Named};
 use delurio_core::cite::{Cited, Space, argument, clause, mentions};
 use delurio_core::nodepath::{basename, dirname, join2};
 use delurio_core::schemas::{SchemaKind, is_binding_name, schema_kind_of};
 use delurio_core::sources::{self, Overlay, Sources};
 use delurio_core::yaml::parsing_once;
-use delurio_record::{Clause, How, Kind, Link, NewEvidence, Place, Rests, Touch};
+use delurio_record::{Clause, How, Kind, Link, NewEvidence, Place, Read, Rests, Touch};
+use regex::Regex;
 
 use crate::affected::{DiskTree, git_text, under};
 use crate::cite::commit_of;
@@ -69,6 +70,47 @@ impl Worktree {
     /// delurio's own tools write beside a graph (`viz/`, `video/`, the anchors' lock) is no piece.
     pub fn pieces(&self, changed: &[ChangedFile], before: &dyn Tree) -> Vec<Piece> {
         parsing_once(|| changed.iter().flat_map(|file| self.of_file(file, before)).collect())
+    }
+
+    /// The clauses whose whole text is in `shown`, as an agent was shown it of these files (absolute), with or without the
+    /// numbers a program puts before each line. Only of a graph's own files: a binding names the steps and has not
+    /// their text.
+    pub fn shown(&self, files: &[String], shown: &str) -> Vec<Read> {
+        let shown = Shown::of(shown);
+        let mut out: Vec<Read> = Vec::new();
+        parsing_once(|| {
+            for file in files {
+                let kind = schema_kind_of(file);
+                let has_clauses = matches!(
+                    kind,
+                    Some(SchemaKind::Flow | SchemaKind::Ui | SchemaKind::Needs | SchemaKind::Domain)
+                );
+                let (Some(kind), true, Ok(text)) = (kind, has_clauses, sources::read_text(file)) else { continue };
+                let lines: Vec<&str> = text.lines().collect();
+                let is_there = |w: &Written| {
+                    lines.get(w.lines.start() - 1..*w.lines.end()).is_some_and(|own| shown.has(own.iter().copied()))
+                };
+                let names: Vec<String> = written(kind, &text).into_iter().filter(is_there).map(|w| w.name).collect();
+                for named in self.graphs.parts_named(file, &text, &names) {
+                    // a clause may be written in several places, and was read where all of them were
+                    let is_whole = || clause::places(&named).iter().all(|p| shown.has(p.text.lines()));
+                    if named.hit.kind.is_index() || !is_whole() {
+                        continue;
+                    }
+                    let read = Read { clause: clause_of(&named), digest: clause::digest(&named) };
+                    if !out.contains(&read) {
+                        out.push(read);
+                    }
+                }
+            }
+        });
+        out
+    }
+
+    /// whether a file, by its absolute path, is in one of the graphs' folders
+    pub fn has_graph_file(&self, file: &str) -> bool {
+        let own = under(&self.root, file);
+        !own.starts_with("..") && self.folders.iter().any(|f| inside(f, &own))
     }
 
     fn of_file(&self, file: &ChangedFile, before: &dyn Tree) -> Vec<Piece> {
@@ -338,6 +380,36 @@ impl Worktree {
             }
             Ok((touches, evidence))
         })
+    }
+}
+
+/// Lines an agent was shown, to look for others in.
+struct Shown<'t> {
+    lines: Vec<&'t str>,
+    at: HashMap<&'t str, Vec<usize>>,
+}
+
+impl<'t> Shown<'t> {
+    fn of(text: &'t str) -> Shown<'t> {
+        // `grep -n`, `cat -n` and the agent programs write a number first
+        static NUMBER: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^\s*\d+(?:[:\-\t]|→)").expect("the pattern compiles"));
+        let lines = || text.lines().map(str::trim_end).filter(|l| !l.is_empty());
+        let bare = lines().map(|l| NUMBER.find(l).map_or(l, |n| &l[n.end()..]));
+        // both ways, one after the other: a line of a graph may begin with a number too
+        let lines: Vec<&str> = lines().chain([""]).chain(bare.filter(|l| !l.is_empty())).collect();
+        let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, line) in lines.iter().enumerate() {
+            at.entry(line).or_default().push(i);
+        }
+        Shown { lines, at }
+    }
+
+    /// whether these lines were shown one after another, but for the empty ones
+    fn has<'l>(&self, own: impl Iterator<Item = &'l str>) -> bool {
+        let own: Vec<&str> = own.map(str::trim_end).filter(|l| !l.is_empty()).collect();
+        let Some(starts) = own.first().and_then(|first| self.at.get(first)) else { return false };
+        starts.iter().any(|&i| self.lines[i..].starts_with(&own))
     }
 }
 

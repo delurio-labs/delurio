@@ -278,6 +278,27 @@ impl Record {
         self.write(at, || Ok(Event::End { act: self.its_own(act, session)?.id, by: EndedBy::Session }))
     }
 
+    /// Ends every act of the session that goes on, as the session says when it is over. Their ids.
+    ///
+    /// # Errors
+    /// When the record cannot be read or written.
+    pub fn end_session(&self, session: &str) -> Result<Vec<String>, NotKept> {
+        let is_its = |_: &Acts, act: &Act| act.who.session == session && act.ended.is_none();
+        self.end_all(Time::now(), EndedBy::Session, is_its)
+    }
+
+    /// Whether the session began an act of this kind since then: what is long to say is said once a while, and not at
+    /// every act. A record that cannot be read tells none.
+    #[must_use]
+    pub fn began_since(&self, session: &str, kind: Kind, since: Time) -> bool {
+        let Ok(bytes) = self.bytes() else { return false };
+        // from the end, as far back as the time goes
+        let lines = bytes.rsplit(|b| *b == b'\n').filter_map(|line| serde_json::from_slice::<Line>(line).ok());
+        lines.take_while(|line| line.at >= since).any(|line| {
+            matches!(line.event, Event::Act(act) if act.who.session == session && act.kind == kind)
+        })
+    }
+
     /// Ends the acts whose session is over without a word: its program is gone or, where that cannot be told, nothing
     /// was heard of it for a day. How many there were.
     ///
@@ -288,19 +309,24 @@ impl Record {
     }
 
     pub(crate) fn end_abandoned_at(&self, at: Time) -> Result<usize, NotKept> {
+        Ok(self.end_all(at, EndedBy::Delurio, |acts, act| acts.is_left(act, at))?.len())
+    }
+
+    fn end_all(&self, at: Time, by: EndedBy, is_over: impl Fn(&Acts, &Act) -> bool) -> Result<Vec<String>, NotKept> {
         if !self.file().exists() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let _held = self.hold()?;
         let mut acts = Acts::default();
         acts.take(&self.bytes()?);
-        let over: Vec<&Act> = acts.all().iter().filter(|act| acts.is_left(act, at)).collect();
-        let line = |act: &&Act| Line::new(at, Event::End { act: act.id.clone(), by: EndedBy::Delurio }).written();
+        let over: Vec<String> =
+            acts.all().iter().filter(|act| is_over(&acts, act)).map(|act| act.id.clone()).collect();
+        let line = |act: &String| Line::new(at, Event::End { act: act.clone(), by }).written();
         let lines: io::Result<String> = over.iter().map(line).collect();
         if !over.is_empty() {
             lines.and_then(|lines| self.append(&lines, at)).map_err(|e| self.unwritable(e))?;
         }
-        Ok(over.len())
+        Ok(over)
     }
 
     /// Erases what ended 90 days ago or longer, where there is a record. Each write does it too.
