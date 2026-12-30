@@ -165,6 +165,7 @@
   "Start.title": "Bir klasör açın",
   "Trust.body": "{version} delurio'nun sürümlerinden alınamıyor ve bu klasörde kendi kopyası kurulu. O kopya klasörden gelen koddur ve klasörün paketleri gibi bu bilgisayarda Node ile çalışır. Yalnız bu klasörün nereden geldiğine güveniyorsanız çalıştırın. Güveninizi Ayarlar'dan geri alabilirsiniz.",
   "Trust.dont": "Çalıştırma",
+  "Trust.folder": "Kopya {path} klasöründe kurulu. Güveniniz o klasör için saklanır.",
   "Trust.run": "Güven ve çalıştır",
   "Trust.title": "Bu klasörün kendi delurio kopyası çalıştırılsın mı?",
   "Undo.cannot": "Bu geri alınamıyor: {why}",

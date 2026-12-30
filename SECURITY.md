@@ -38,6 +38,7 @@ program, change a file outside it, or leave the computer. Where that does not ho
   the answer the keyboard starts on.
   - The trust is for the folder whose `node_modules` it is, by its path. That is the pinned folder or one above it, up
     to its repository's root. It covers what that folder holds later too, after a pull, say.
+    The question names that folder by its whole path, which may not be the one you opened.
   - It is kept in the settings. A trusted folder's copy still runs only when you ask for it, each time you open the folder.
   - When you take the trust back in Settings, the copy is told to end, and is killed after two seconds. A program that
     the copy started and left behind is not found.
