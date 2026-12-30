@@ -2,6 +2,15 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## 0.32.1 (2026-12-30)
+
+`delurio replay` takes the states an exit names with its cause, and `--here` walks the flows with no screen and reads `{env.NAME}`. It judges nothing differently, so it bumps the patch.
+
+- `--gallery` captures a flow whose exits are named `<error>.<cause>` (`invalid_token.dpop_bound`): the captures and the baselines of such a state are in a folder of its name. Until now the command refused them with "the engine named no capture of a gallery".
+- `--here` runs the engine 0.1.1, which is fetched once in place of 0.1.0. A flow with no screen is walked whether or not a Chromium is installed; before, one on the `PATH` had it refused with "--chrome: … has no screen".
+- `--here` reads `{env.NAME}` from the environment of the command, as a replay through the tunnel does. The value is sent to the app and to the binding's commands, and is written as `•••` in the output, the reports and what goes to the panel; a name that is not set is said. Before, the walk ended with "is not a scenario var, an account field, …".
+- What to do on an upgrade: nothing.
+
 ## 0.32.0 (2026-12-30)
 
 `delurio replay --here` walks the app on the machine that asks, for the workspaces delurio gives its engine to.

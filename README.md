@@ -57,7 +57,7 @@ Each of them can be checked against the release that built it:
 repeat it. `delurio init` writes it where there is none:
 
 ```yaml
-delurio: 0.32.0          # the exact release this repository's graphs are held to
+delurio: 0.32.1          # the exact release this repository's graphs are held to
 graphs: [graphs]         # what check and page read when they are given no folder
 check:
   strict: true           # as --strict

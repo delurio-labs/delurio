@@ -22,7 +22,7 @@ use crate::panel::{Answer, Panel};
 use crate::report::plain;
 
 /// the engine this release walks with
-pub const VERSION: &str = "0.1.0";
+pub const VERSION: &str = "0.1.1";
 /// what delurio signs its programs with: an Ed25519 public key
 const KEY: [u8; 32] = [
     0x58, 0x23, 0xc7, 0x21, 0x7d, 0xf3, 0xc9, 0xfb, 0x57, 0x21, 0xee, 0xf8, 0x3c, 0xbc, 0xc1, 0x36, 0xc5, 0xab, 0x8c,
