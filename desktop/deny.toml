@@ -6,11 +6,6 @@ all-features = false
 [advisories]
 yanked = "deny"
 unmaintained = "workspace"
-ignore = [
-  # Fixed in both zbus versions of the lockfile, 5.19.1 and 6.9.0, but the advisory names only 6.9.0 as patched. Take
-  # it out once https://github.com/rustsec/advisory-db/pull/3841 is merged; until then keep zbus at 5.19.1 or later.
-  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19.1 has the fix; the advisory does not list it yet" },
-]
 
 [licenses]
 # All permissive but one. MPL-2.0 is copyleft by the file: its crates are taken unmodified from crates.io, which asks
