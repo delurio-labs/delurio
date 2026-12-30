@@ -52,6 +52,7 @@ accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
 gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

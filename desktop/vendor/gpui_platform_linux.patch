@@ -1,0 +1,46 @@
+diff --git a/src/linux/wayland/window.rs b/src/linux/wayland/window.rs
+index d3df641..03a1270 100644
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -795,6 +795,10 @@ impl Drop for WaylandWindow {
+ 
+         state.renderer.take();
+ 
++        // A window opened from this one holds its state as its parent's, and the
++        // tree a screen reader sees would keep this window for as long.
++        let accesskit_adapter = state.accesskit_adapter.take();
++
+         // Destroy blur first, this has no dependencies.
+         if let Some(blur) = &state.kde_blur {
+             blur.release();
+@@ -834,6 +838,7 @@ impl Drop for WaylandWindow {
+             })
+             .detach();
+         drop(state);
++        drop(accesskit_adapter);
+     }
+ }
+ 
+diff --git a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+index f86d609..d61f5dd 100644
+--- a/src/linux/x11/window.rs
++++ b/src/linux/x11/window.rs
+@@ -895,6 +895,10 @@ impl Drop for X11Window {
+         // connection once no window is left in the client's window map, so both go now.
+         state.renderer.take();
+ 
++        // A dialog opened from this window holds its state as its parent's, and the
++        // tree a screen reader sees would keep this window for as long.
++        let accesskit_adapter = state.accesskit_adapter.take();
++
+         maybe!({
+             check_reply(
+                 || "X11 DestroyWindow failure.",
+@@ -908,6 +912,7 @@ impl Drop for X11Window {
+         let client = state.client.clone();
+         let executor = state.executor.clone();
+         drop(state);
++        drop(accesskit_adapter);
+ 
+         client.drop_window(self.0.x_window);
+         let this_ptr = self.0.clone();
