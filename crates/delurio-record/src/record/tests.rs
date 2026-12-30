@@ -198,7 +198,7 @@ fn a_step_is_never_told_without_what_led_to_it() {
     let (_dir, r) = record();
     let wrong = [
         ("a known step of affected", Kind::ChangesCode, touch("f", Some("a"), How::Affected)),
-        ("an unknown step of a citation", Kind::ChangesCode, touch("f", None, How::Citation)),
+        ("an unknown step of edited lines", Kind::EditsGraph, touch("f", None, How::EditedLines)),
         ("lines of a graph in code", Kind::ChangesCode, touch("f", Some("a"), How::EditedLines)),
         ("evidence nobody gave yet", Kind::ChangesCode, touch("f", Some("a"), How::Evidence)),
         ("a scenario in a review", Kind::Reviews, touch("f", Some("a"), How::Scenario)),
@@ -211,6 +211,10 @@ fn a_step_is_never_told_without_what_led_to_it() {
     let act = r.act(new("s", Kind::ChangesCode)).unwrap();
     assert_eq!(act.touches, []);
     assert!(!only(&r).step_is_known());
+    // a cited flow, or a part of one that leads to no step, is a graph that is known
+    let mut whole = new("s", Kind::ChangesCode);
+    whole.touches = vec![touch("f", None, How::Citation)];
+    assert!(!r.act(whole).unwrap().step_is_known());
 }
 
 #[test]

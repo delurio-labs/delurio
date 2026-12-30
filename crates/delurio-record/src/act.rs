@@ -81,7 +81,8 @@ pub enum How {
 }
 
 /// A step an act is about: its end in the graphs. A step nobody told is unknown, and never a likely one
-/// (D:act-step-never-invented): `step` is `None` when `how` is [`How::Affected`], and only then.
+/// (D:act-step-never-invented). `step` is always `None` when `how` is [`How::Affected`], and may be when it is
+/// [`How::Citation`] or [`How::Comparison`]: the part leads to no step, or is the whole flow, and tells only that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Touch {
     /// The flow's id.

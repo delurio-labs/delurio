@@ -101,7 +101,7 @@ fn head_of(file: &str) -> Option<String> {
 }
 
 /// the commit the checkout is at, where the part is the same in it, whatever else of its files changed
-fn commit_of(named: &Named, graphs: &Graphs) -> Option<String> {
+pub(crate) fn commit_of(named: &Named, graphs: &Graphs) -> Option<String> {
     let files = named.graph.files();
     let head = head_of(files.first()?)?;
     let mut then = Overlay::on_disk();

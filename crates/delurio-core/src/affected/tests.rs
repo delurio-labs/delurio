@@ -261,7 +261,20 @@ fn changed(edit: impl FnOnce(&mut BTreeMap<String, String>)) -> Affected {
     edit(&mut head);
     let files = diff(&base, &head);
     let (h, b) = (MapTree::new(head), MapTree::new(base));
+    // what is told without reading the graphs never rules out a file that touches one
+    for file in &files {
+        let alone = affected(&Change::new("graphs", &h, Some(&b), Some(vec![file.clone()])));
+        let may = std::iter::once(&file.path).chain(&file.from).any(|p| may_touch(&h, "graphs", p));
+        assert!(may || alone.graphs.is_empty(), "{}", file.path);
+    }
     affected(&Change::new("graphs", &h, Some(&b), Some(files)))
+}
+
+#[test]
+fn a_file_no_graph_names_is_told_without_reading_them() {
+    let tree = MapTree::new(shop());
+    assert!(!may_touch(&tree, "graphs", "docs/elsewhere/nobody-names-this.ts"));
+    assert!(may_touch(&tree, "graphs", "graphs/anything.yaml"));
 }
 
 /// rewrites line `line` (1-based) of a file

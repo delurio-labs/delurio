@@ -524,6 +524,7 @@ dependencies = [
  "libmimalloc-sys2",
  "lsp-server",
  "mimalloc-safe",
+ "regex",
  "serde_json",
 ]
 

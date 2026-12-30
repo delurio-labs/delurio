@@ -1133,19 +1133,58 @@ impl Run<'_> {
 /// Which graphs `change` touches, and why. Pure: everything it reads comes through the change's trees, each text
 /// parsed once however often a side reads it.
 pub fn affected(change: &Change<'_>) -> Affected {
-    parsing_once(|| select(change))
+    parsing_once(|| select(change, &Known::of(change.head, &change.graphs)))
 }
 
-fn select(change: &Change<'_>) -> Affected {
-    let graphs_dir = trim_graphs(&change.graphs);
-    for tree in std::iter::once(change.head).chain(change.base) {
-        preload(tree, &graphs_dir);
+/// The graphs and the bindings of one side, read: for a caller that asks of several changes of the same files, as each
+/// reading takes most of the time of an answer.
+pub struct Known {
+    model: Model,
+    bindings: Vec<BindingInfo>,
+}
+
+impl Known {
+    /// those of `head`, with the graphs in the folder `graphs`
+    pub fn of(head: &dyn Tree, graphs: &str) -> Known {
+        let graphs_dir = trim_graphs(graphs);
+        parsing_once(|| {
+            preload(head, &graphs_dir);
+            Known { model: load_model(head, &graphs_dir), bindings: load_bindings(head) }
+        })
     }
-    let model = load_model(change.head, &graphs_dir);
-    let bindings = load_bindings(change.head);
+
+    /// as `affected`, for a change whose head and graphs folder are those read
+    pub fn affected(&self, change: &Change<'_>) -> Affected {
+        parsing_once(|| select(change, self))
+    }
+}
+
+/// Whether a changed file outside the graphs folder may touch a graph at all, told without reading the graphs as YAML,
+/// which takes most of the time of an answer: a graph or a binding writes its name, or a binding is beside it or runs
+/// its commands there. False is certain; true is `affected`'s to answer.
+pub fn may_touch(head: &dyn Tree, graphs: &str, path: &str) -> bool {
+    let graphs_dir = trim_graphs(graphs);
+    let name = basename(path);
+    if inside(&graphs_dir, path) || is_binding_name(&name) {
+        return true;
+    }
+    let files = head.files(&graphs_dir).into_iter().filter(|f| f.ends_with(".yaml") && !skipped_path(&graphs_dir, f));
+    if files.into_iter().any(|f| head.read(&f).is_some_and(|text| text.contains(&name))) {
+        return true;
+    }
+    let dir = dirname(path);
+    parsing_once(|| load_bindings(head)).iter().any(|b| b.refs.contains(path) || b.dir == dir || b.root == dir)
+}
+
+fn select(change: &Change<'_>, known: &Known) -> Affected {
+    let graphs_dir = trim_graphs(&change.graphs);
+    if let Some(base) = change.base {
+        preload(base, &graphs_dir);
+    }
+    let Known { model, bindings } = known;
     let mut run = Run {
-        model: &model,
-        bindings: &bindings,
+        model,
+        bindings,
         touched: HashMap::new(),
         unmapped: Vec::new(),
         label: change.label.clone().unwrap_or(Label { base: None, head: "the working tree".to_string() }),
@@ -1262,7 +1301,7 @@ fn select(change: &Change<'_>) -> Affected {
 
         // bindings, wherever they are (one inside its graph's folder is that graph's own file, above)
         for &p in paths.iter().filter(|p| is_binding_name(&basename(p))) {
-            for b in users_of(&bindings, p) {
+            for b in users_of(bindings, p) {
                 let Some(g) = graph_of(b.graph.as_deref()) else { continue };
                 if b.file == p && inside(&model.graphs[g].dir, p) {
                     continue;
@@ -1286,7 +1325,7 @@ fn select(change: &Change<'_>) -> Affected {
         if !helper.is_empty() {
             // per graph, only the closest tie: a file its binding names, else one beside it, else one where it runs
             let mut ties: IndexMap<&str, (u8, Vec<String>)> = IndexMap::new();
-            for b in &bindings {
+            for b in bindings {
                 let (strength, why) = if helper.iter().any(|p| b.refs.contains(*p)) {
                     (0, format!("its binding {} names {}", b.file, f.path))
                 } else if helper.iter().any(|p| dirname(p) == b.dir) {
@@ -1296,7 +1335,7 @@ fn select(change: &Change<'_>) -> Affected {
                 } else {
                     continue;
                 };
-                for user in users_of(&bindings, &b.file) {
+                for user in users_of(bindings, &b.file) {
                     let Some(id) = user.graph.as_deref() else { continue };
                     match ties.get_mut(id) {
                         None => {
@@ -1396,7 +1435,7 @@ fn select(change: &Change<'_>) -> Affected {
 
     // a binding that enters through a graph whose own files changed walks those files too, and one whose node draws
     // a flow's screen checks that flow's nodes
-    for b in &bindings {
+    for b in bindings {
         let Some(g) = graph_of(b.graph.as_deref()) else { continue };
         let ties = b
             .enters
