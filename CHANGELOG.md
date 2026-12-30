@@ -6,8 +6,10 @@ While the version is 0.x, a release that can judge the same graphs differently (
 
 - `delurio act` keeps what an agent did in a repository that has graphs, on the person's machine: `change` the files it changed, `review` the parts of the graphs it compared, `evidence` what an act rests on, `judge` whether the repository does it, `end`. It tells the steps an act is about from the changed lines and from what the code cites, and says that a step is unknown rather than guess one. A record that cannot be written stops nothing (exit 0).
 - `delurio acts` reads them: the acts of a repository in all its worktrees, `show` one with four answers under what it rests on (is it there, was it read before, is it still the same, does the repository do it), `on` every act that rests on a part of a graph, `shares` how many have a known step and evidence that holds, and `erase`. All but `erase` take `--json` (README.md, Keep what agents did, and what it rests on).
+- `delurio act hook` keeps the acts from what Claude Code and Codex tell their hooks: each edit as an act of its own, the parts of the graphs the agent was shown as read, and the end of a session. It asks the agent once for the evidence an act lacks, and always exits 0 (README.md, Let the agent program tell it).
+- `delurio replay`, run by an agent, keeps its own act: the states it walked, and whether the app was as the graph says at each. Run by a person or a CI it keeps nothing.
 - The record is `acts.jsonl` in the person's state folder, readable by their account alone, sent nowhere, and erased 90 days after an act ended. It holds no file's content, no diff, no command and no conversation.
-- What to do on an upgrade: nothing. Nothing is kept unless `delurio act` is run.
+- What to do on an upgrade: nothing. Nothing is kept unless `delurio act` is run, or an agent runs `delurio replay`.
 
 ## 0.32.1 (2026-12-30)
 

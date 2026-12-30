@@ -380,8 +380,44 @@ nowhere. `read before` is yes only where the session asked `delurio cite` for th
 
 **What is kept** is in `acts.jsonl`, beside the readings of `cite`: names, places, digests, times, and the words given as a
 job, a reason or evidence. No file's content, no diff, no command and no conversation is in it. It is readable by your
-account alone, delurio sends it nowhere, and an act is erased 90 days after it ended. Nothing is kept unless `delurio act`
-is run. `--json` writes `delurio-act/0`, `delurio-acts/0` and `delurio-acts-shares/0`.
+account alone, delurio sends it nowhere, and an act is erased 90 days after it ended. Nothing is kept unless `delurio act` is
+run, or an agent runs `delurio replay`. `--json` writes `delurio-act/0`, `delurio-acts/0` and `delurio-acts-shares/0`.
+
+### Let the agent program tell it
+
+An agent need not run `delurio act change` itself: Claude Code and Codex run a command of yours as their agent works, and
+`delurio act hook` keeps what they tell it. For Claude Code, in the project's `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash|Read",
+        "hooks": [{ "type": "command", "command": "delurio act hook", "timeout": 10 }]
+      }
+    ],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "delurio act hook" }] }]
+  }
+}
+```
+
+For Codex, the same in the project's `.codex/hooks.json`, with the matcher `apply_patch|Bash`; Codex runs it once you have
+trusted it (`/hooks`). Where `delurio` is not on the agent's `PATH`, write how it is run in both places:
+`npx delurio act hook --command "npx delurio"`. The options that say who acts, such as `--for`, are taken too.
+
+| The agent | The record |
+|---|---|
+| edits a file of a repository with graphs | an act of that edit alone, whatever else the file has uncommitted, in the worktree the file is in. A file that git ignores is left out |
+| changes files with a shell command | an act of what Claude Code found the command changed: always where your own or your organization's settings turn on `bashEditDiffEnabled` (a project's cannot), else only in some of its modes. A command that brings a commit's files (`git pull`, `git checkout`) is nobody's edit. Codex tells no such changes |
+| opens a graph, with its own tool or a shell command | that it read each part of the graph whose whole text it was shown |
+| runs `delurio replay`, with the hook or without | an act of its own, ended with the replay: the states it walked, and at each whether the app was as the graph says |
+| ends its session | the end of its acts. Those of a session that died are ended by the next one that writes |
+
+An act that lacks evidence, or a step, is asked for it once, in the answer to the edit: how it is given is said in full
+once an hour, and in a line after that. The hook always exits 0. What keeps it from its work it says on stderr, which the
+agent is not shown, and the agent's work goes on. A subagent's acts are its session's, unless it was started with a
+`DELURIO_SESSION` of its own.
 
 ## What the tests reached
 

@@ -121,7 +121,7 @@ fn chromium() -> Option<String> {
 }
 
 /// Walks the app until the engine's program is done.
-pub(super) async fn walk(job: &Job, program: &Path, run: &Run, interrupts: &mut Interrupts) -> End {
+pub(super) async fn walk(job: &Job<'_>, program: &Path, run: &Run, interrupts: &mut Interrupts) -> End {
     let Some(reporting) = &run.report else {
         return End::Not("the panel takes no run walked on this machine yet: leave out --here".into());
     };

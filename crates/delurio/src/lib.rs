@@ -11,6 +11,7 @@ pub mod claims;
 pub mod project;
 pub mod steps;
 
+use act::replayed::TestActs;
 use act::{ACT_USAGE, HOOK, act_main};
 use acts::{ACTS_USAGE, acts_main};
 use affected::affected_main;
@@ -144,7 +145,7 @@ pub fn run(args: &[String]) -> i32 {
         "cite" => cite_main(&rest),
         "act" => act_main(&rest),
         "acts" => acts_main(&rest),
-        "replay" => replay_main(&rest, file.as_deref()),
+        "replay" => replay_main(&rest, file.as_deref(), &TestActs::default()),
         _ => init_main(&rest, no_switch),
     }
 }

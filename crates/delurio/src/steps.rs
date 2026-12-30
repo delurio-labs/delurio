@@ -81,10 +81,8 @@ impl Worktree {
         parsing_once(|| {
             for file in files {
                 let kind = schema_kind_of(file);
-                let has_clauses = matches!(
-                    kind,
-                    Some(SchemaKind::Flow | SchemaKind::Ui | SchemaKind::Needs | SchemaKind::Domain)
-                );
+                let has_clauses =
+                    matches!(kind, Some(SchemaKind::Flow | SchemaKind::Ui | SchemaKind::Needs | SchemaKind::Domain));
                 let (Some(kind), true, Ok(text)) = (kind, has_clauses, sources::read_text(file)) else { continue };
                 let lines: Vec<&str> = text.lines().collect();
                 let is_there = |w: &Written| {

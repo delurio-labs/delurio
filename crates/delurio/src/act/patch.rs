@@ -63,9 +63,10 @@ pub fn placed(now: &str, pieces: &[Piece]) -> Option<Placed> {
             }
             _ if stands.is_empty() => return None,
             _ => {
-                let after = piece.after.as_deref().and_then(|a| {
-                    lines.iter().skip(next).position(|l| l.trim() == a.trim()).map(|i| next + i + 1)
-                });
+                let after = piece
+                    .after
+                    .as_deref()
+                    .and_then(|a| lines.iter().skip(next).position(|l| l.trim() == a.trim()).map(|i| next + i + 1));
                 only_place(&lines, &stands, after.unwrap_or(next))?
             }
         };

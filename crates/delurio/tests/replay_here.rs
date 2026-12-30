@@ -208,3 +208,45 @@ fn an_interrupted_replay_ends_its_engine_and_its_run() {
     let (line, _, body) = asked.last().unwrap();
     assert_eq!((line.as_str(), &body["failure"]), ("POST /cli/replays/r1/finish", &json!("APP_UNREACHABLE")));
 }
+
+#[test]
+fn a_replay_that_an_agent_runs_is_its_act() {
+    let (origin, _) = panel(None);
+    let step = |state: &str, status: &str| json!({ "state": state, "status": status });
+    let report = json!({ "walks": [{ "steps": [step("cart", "pass"), step("paying", "mismatch"), step("done", "not reached")] }] });
+    let result = json!({ "result": {
+        "binding": "graphs/pay/binding.yaml", "outcome": "mismatch", "walks": 1, "steps": 2, "problems": [],
+        "reports": { "replay.json": report.to_string() }, "pictures": [],
+    } });
+    let dir = checkout("act", &format!("cat <<'LINES'\n{result}\n{}\nLINES", json!({ "end": {} })));
+    let flow = "schema: delurio-graph/0\nkind: flow\nid: shop.pay\ntitle: Pay\ninitial: cart\nstates:\n  \
+                cart: { title: Cart, on: { PAY: paying } }\n  paying: { title: Paying, on: { OK: done } }\n  \
+                done: { type: final, title: Paid }\n";
+    std::fs::write(dir.join("app/graphs/pay/flow.yaml"), flow).unwrap();
+    let acts = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_delurio"));
+        command.args(["acts", "--json"]).current_dir(dir.join("app")).env_clear().env("HOME", &dir);
+        let out = command.env("PATH", std::env::var_os("PATH").unwrap()).output().unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["acts"].as_array().unwrap().clone()
+    };
+    // a person's, or a CI's, is no agent's
+    assert_eq!(replay(&dir, &origin, &[]).output().unwrap().status.code(), Some(1));
+    assert_eq!(acts(), Vec::<Value>::new());
+
+    let mut command = replay(&dir, &origin, &[]);
+    let output = command.env("DELURIO_SESSION", "s1").env("DELURIO_AGENT", "Robot").output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output).1);
+    let acts = acts();
+    let act = &acts[0];
+    assert_eq!((acts.len(), &act["kind"], &act["status"]), (1, &json!("tests"), &json!("ended")));
+    let touch = |step: &str| json!({ "flow": "shop.pay", "step": step, "how": "scenario" });
+    assert_eq!(act["touches"], json!([touch("cart"), touch("paying")]));
+    let found: Vec<(&Value, &Value, &Value)> = act["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (&e["clause"]["name"], &e["result"], &e["judgedBy"]))
+        .collect();
+    let (replay, agrees, differs) = (json!("replay"), json!("agrees"), json!("differs"));
+    assert_eq!(found, [(&json!("cart"), &agrees, &replay), (&json!("paying"), &differs, &replay)]);
+}

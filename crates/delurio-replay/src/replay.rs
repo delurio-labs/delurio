@@ -28,6 +28,7 @@ use crate::engine;
 use crate::gallery::{Baselines, Gallery, Out};
 use crate::home::{Event, FlowResult, Home, Outcome, RunState};
 use crate::keep::Keep;
+use crate::kept::{Keeps, steps_of};
 use crate::login::access_token;
 use crate::panel::{Answer, Panel, is_loopback};
 use crate::report;
@@ -504,7 +505,9 @@ impl Interrupts {
 }
 
 /// everything `delurio replay` works from once its arguments and the checkout are read
-struct Job {
+struct Job<'k> {
+    /// who keeps what is walked
+    keeps: &'k dyn Keeps,
     asked: Asked,
     panel: Panel,
     root: PathBuf,
@@ -522,7 +525,7 @@ struct GalleryJob {
     out: Out,
 }
 
-fn prepare(args: &[String], config: Option<&Config>) -> Result<Job, String> {
+fn prepare<'k>(args: &[String], config: Option<&Config>, keeps: &'k dyn Keeps) -> Result<Job<'k>, String> {
     let asked = asked(args, |n| std::env::var(n).ok())?;
     let panel = Panel::of_environment()?;
     let (root, commit) = checkout(config.map_or(".", |c| &c.dir))?;
@@ -548,7 +551,7 @@ fn prepare(args: &[String], config: Option<&Config>) -> Result<Job, String> {
         }),
     };
     let out = asked.out.as_ref().map_or_else(|| root.join(".delurio").join("replay"), |o| here.join(o));
-    Ok(Job { asked, panel, root, commit, sent, allowed, out, gallery })
+    Ok(Job { keeps, asked, panel, root, commit, sent, allowed, out, gallery })
 }
 
 /// what proves who asks: the CI job's own token, or the person's
@@ -616,7 +619,7 @@ fn gallery_verdict(
 }
 
 /// Makes a whole gallery's captures the baselines, where that was asked for, and says which changed.
-fn updated(job: &Job, galleries: &BTreeMap<String, Gallery>, end: End) -> End {
+fn updated(job: &Job<'_>, galleries: &BTreeMap<String, Gallery>, end: End) -> End {
     let Some(g) = job.gallery.as_ref().filter(|g| g.asked.update) else { return end };
     if !matches!(end, End::Matched | End::Mismatch) {
         return end;
@@ -630,8 +633,11 @@ fn updated(job: &Job, galleries: &BTreeMap<String, Gallery>, end: End) -> End {
     }
 }
 
-fn said(result: &FlowResult, job: &Job) {
+fn said(result: &FlowResult, job: &Job<'_>) {
     let name = &job.sent.names[&result.binding];
+    if let Some(flow) = job.sent.flows.iter().find(|f| f.bindings.contains(&result.binding)) {
+        job.keeps.walked(&flow.flow, &steps_of(result));
+    }
     print(&report::lines(name, result));
     if let Some(g) = &job.gallery {
         match g.out.reports(name, &result.reports) {
@@ -653,7 +659,7 @@ fn print(text: &str) {
 }
 
 /// Follows the run through the tunnel until it ends (F(cli.replay) `connecting`, `replaying`).
-async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
+async fn follow(job: &mut Job<'_>, run: &Run, interrupts: &mut Interrupts) -> End {
     let Some(given) = &run.tunnel else { return End::Not("the panel gave the run no tunnel".into()) };
     let edge = match edge(&given.address) {
         Ok(e) => e,
@@ -739,7 +745,7 @@ async fn follow(job: &mut Job, run: &Run, interrupts: &mut Interrupts) -> End {
     end
 }
 
-async fn replayed(job: &mut Job) -> End {
+async fn replayed(job: &mut Job<'_>) -> End {
     let mut interrupts = Interrupts::listen();
     let program = if job.asked.here {
         let (panel, project) = (job.panel.clone(), job.asked.project.clone());
@@ -811,10 +817,12 @@ async fn replayed(job: &mut Job) -> End {
     // not cut by an interrupt: a refresh token spent and its next one not kept would sign the person out
     let end = match aside(move || ask(&panel, &body)).await {
         Some(Ok(run)) => {
+            job.keeps.begins(&job.root, &job.sent.flows.iter().map(|f| f.flow.as_str()).collect::<Vec<_>>());
             let end = match &program {
                 Some(program) => here::walk(job, program, &run, &mut interrupts).await,
                 None => follow(job, &run, &mut interrupts).await,
             };
+            job.keeps.ends();
             print(&format!("{}\n", report::plain(&run.url)));
             end
         }
@@ -827,10 +835,10 @@ async fn replayed(job: &mut Job) -> End {
     end
 }
 
-/// `delurio replay`: the exit code. `config` is the project's file, when it has one.
-pub fn replay_main(args: &[String], config: Option<&Config>) -> i32 {
+/// `delurio replay`: the exit code. `config` is the project's file, when it has one, and `keeps` is told what is walked.
+pub fn replay_main(args: &[String], config: Option<&Config>, keeps: &dyn Keeps) -> i32 {
     let mut gallery = None;
-    let end = match prepare(args, config) {
+    let end = match prepare(args, config, keeps) {
         Err(why) => End::Not(why),
         Ok(mut job) => match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
             Err(e) => End::Not(e.to_string()),
