@@ -1,0 +1,256 @@
+diff --git a/locales/ui.yml b/locales/ui.yml
+index 9ef6bc4..e9bedf6 100644
+--- a/locales/ui.yml
++++ b/locales/ui.yml
+@@ -664,8 +664,30 @@ Copy:
+   zh-HK: 複製
+   zh-TW: 複製
+ Input:
++  Find:
++    en: Find
++    tr: "Bul"
++  Replace With:
++    en: Replace with
++    tr: "Yerine"
++  Match Case:
++    en: Match Case
++    tr: "Büyük/küçük harfe duyarlı"
++  Show Replace:
++    en: Show Replace
++    tr: "Değiştirmeyi göster"
++  Previous Match:
++    en: Previous Match
++    tr: "Önceki eşleşme"
++  Next Match:
++    en: Next Match
++    tr: "Sonraki eşleşme"
++  Close Find:
++    en: Close
++    tr: "Kapat"
+   Decrement:
+     en: Decrement
++    tr: "Azalt"
+     ar: "إنقاص"
+     da: "Mindre"
+     es: "Disminuir"
+@@ -679,6 +701,7 @@ Input:
+     zh-TW: 減少
+   Increment:
+     en: Increment
++    tr: "Artır"
+     ar: "زيادة"
+     da: "Mere"
+     es: "Aumentar"
+@@ -692,6 +715,7 @@ Input:
+     zh-TW: 增加
+   Replace:
+     en: Replace
++    tr: "Değiştir"
+     ar: "استبدال"
+     da: "Erstat"
+     es: "Reemplazar"
+@@ -705,6 +729,7 @@ Input:
+     zh-TW: 取代
+   Replace All:
+     en: Replace All
++    tr: "Tümünü değiştir"
+     ar: "استبدال الكل"
+     da: "Erstat alle"
+     es: "Reemplazar todo"
+@@ -718,10 +743,12 @@ Input:
+     zh-TW: 全部取代
+   Whole Word:
+     en: Whole Word
++    tr: "Tam sözcük"
+     zh-CN: 全字匹配
+     zh-HK: 全字匹配
+   Clear:
+     en: Clear
++    tr: "Temizle"
+     ar: "مسح"
+     da: "Ryd"
+     es: "Borrar"
+@@ -735,6 +762,7 @@ Input:
+     zh-TW: 清除
+   Cut:
+     en: Cut
++    tr: "Kes"
+     ar: "قص"
+     da: "Klip"
+     es: "Cortar"
+@@ -748,6 +776,7 @@ Input:
+     zh-TW: 剪下
+   Copy:
+     en: Copy
++    tr: "Kopyala"
+     ar: "نسخ"
+     da: "Kopiér"
+     es: "Copiar"
+@@ -761,6 +790,7 @@ Input:
+     zh-TW: 複製
+   Paste:
+     en: Paste
++    tr: "Yapıştır"
+     ar: "لصق"
+     da: "Sæt ind"
+     es: "Pegar"
+@@ -774,6 +804,7 @@ Input:
+     zh-TW: 貼上
+   Select All:
+     en: Select All
++    tr: "Tümünü seç"
+     ar: "تحديد الكل"
+     da: "Markér alt"
+     es: "Seleccionar todo"
+@@ -787,6 +818,7 @@ Input:
+     zh-TW: 全選
+   No Guesses Found:
+     en: No Guesses Found
++    tr: "Öneri yok"
+     ar: "لا توجد اقتراحات"
+     da: "Ingen forslag"
+     es: "No hay sugerencias"
+@@ -800,6 +832,7 @@ Input:
+     zh-TW: 找不到建議
+   Learn Spelling:
+     en: Learn Spelling
++    tr: "Yazımı öğren"
+     ar: "تعلُّم التهجئة"
+     da: "Lær stavemåden"
+     es: "Aprender ortografía"
+@@ -813,6 +846,7 @@ Input:
+     zh-TW: 學習拼字
+   Go to Definition:
+     en: Go to Definition
++    tr: "Tanımına git"
+     ar: "الانتقال إلى التعريف"
+     da: "Gå til definition"
+     es: "Ir a la definición"
+@@ -826,6 +860,7 @@ Input:
+     zh-TW: 前往定義
+   Show Code Actions:
+     en: Show Code Actions
++    tr: "Kod eylemlerini göster"
+     ar: "إظهار إجراءات الكود"
+     da: "Vis kodehandlinger"
+     es: "Mostrar acciones de código"
+@@ -839,6 +874,7 @@ Input:
+     zh-TW: 顯示程式碼動作
+   Show Password:
+     en: Show password
++    tr: "Parolayı göster"
+     ar: "إظهار كلمة المرور"
+     da: "Vis adgangskode"
+     es: "Mostrar contraseña"
+@@ -852,6 +888,7 @@ Input:
+     zh-TW: 顯示密碼
+   Hide Password:
+     en: Hide password
++    tr: "Parolayı gizle"
+     ar: "إخفاء كلمة المرور"
+     da: "Skjul adgangskode"
+     es: "Ocultar contraseña"
+diff --git a/src/input/search.rs b/src/input/search.rs
+index f0d4603..e3881a5 100644
+--- a/src/input/search.rs
++++ b/src/input/search.rs
+@@ -385,6 +385,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                             .gap_1()
+                             .child(
+                                 Input::new(&self.search_input)
++                                    .aria_label(t!("Input.Find"))
+                                     .focus_bordered(false)
+                                     .suffix(
+                                         h_flex()
+@@ -397,6 +398,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                                                     .compact()
+                                                     .text()
+                                                     .icon(IconName::CaseSensitive)
++                                                    .tooltip(t!("Input.Match Case"))
+                                                     .on_click(cx.listener(|this, _, _, cx| {
+                                                         this.session.case_insensitive =
+                                                             !this.session.case_insensitive;
+@@ -435,6 +437,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                                 .xsmall()
+                                 .ghost()
+                                 .icon(IconName::Replace)
++                                .tooltip(t!("Input.Show Replace"))
+                                 .selected(self.session.replace_mode)
+                                 .toggled(self.session.replace_mode)
+                                 .on_click(cx.listener(|this, _, window, cx| {
+@@ -447,6 +450,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                             .xsmall()
+                             .ghost()
+                             .icon(IconName::ChevronLeft)
++                            .tooltip(t!("Input.Previous Match"))
+                             .disabled(!has_matches)
+                             .on_click(cx.listener(|this, _, window, cx| {
+                                 this.prev(window, cx);
+@@ -457,6 +461,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                             .xsmall()
+                             .ghost()
+                             .icon(IconName::ChevronRight)
++                            .tooltip(t!("Input.Next Match"))
+                             .disabled(!has_matches)
+                             .on_click(cx.listener(|this, _, window, cx| {
+                                 this.next(window, cx);
+@@ -476,6 +481,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                             .xsmall()
+                             .ghost()
+                             .icon(IconName::Close)
++                            .tooltip(t!("Input.Close Find"))
+                             .on_click(cx.listener(|this, _, window, cx| {
+                                 this.on_action_escape(&Escape, window, cx);
+                             })),
+@@ -488,6 +494,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+                         .gap_2()
+                         .child(
+                             Input::new(&self.replace_input)
++                                .aria_label(t!("Input.Replace With"))
+                                 .focus_bordered(false)
+                                 .small()
+                                 .w(self.input_width)
+diff --git a/src/list/list.rs b/src/list/list.rs
+index fa97ef0..322f895 100644
+--- a/src/list/list.rs
++++ b/src/list/list.rs
+@@ -626,7 +626,8 @@ where
+             .test_support()
+             .role(Role::ListItem)
+             .when_some(accessibility_label, |this, label| this.aria_label(label))
+-            .aria_position_in_set(position_in_set)
++            // AccessKit counts from 0, and says one more
++            .aria_position_in_set(position_in_set.saturating_sub(1))
+             .aria_size_of_set(total_items)
+             .aria_selected(selected)
+             .w_full()
+@@ -1373,10 +1374,10 @@ mod measurement_tests {
+                 list.update(cx, |list, cx| {
+                     list.prepare_items_if_needed(window, cx);
+                     for (index, position) in [
+-                        (IndexPath::new(0), 1),
+-                        (IndexPath::new(1), 2),
+-                        (IndexPath::new(0).section(1), 3),
+-                        (IndexPath::new(2).section(1), 5),
++                        (IndexPath::new(0), 0),
++                        (IndexPath::new(1), 1),
++                        (IndexPath::new(0).section(1), 2),
++                        (IndexPath::new(2).section(1), 4),
+                     ] {
+                         let element = list.render_list_item(index, window, cx).into_element();
+                         let mut node = gpui::accesskit::Node::new(element.a11y_role().unwrap());
+diff --git a/src/menu/menu_item.rs b/src/menu/menu_item.rs
+index 6e6c468..cd5db57 100644
+--- a/src/menu/menu_item.rs
++++ b/src/menu/menu_item.rs
+@@ -136,7 +136,9 @@ impl RenderOnce for MenuItemElement {
+             .when_some(self.role, |this, role| this.role(role))
+             .when_some(self.aria_label, |this, label| this.aria_label(label))
+             .when_some(self.position, |this, (position, size)| {
+-                this.aria_position_in_set(position).aria_size_of_set(size)
++                // AccessKit counts from 0, and says one more
++                this.aria_position_in_set(position.saturating_sub(1))
++                    .aria_size_of_set(size)
+             })
+             .aria_selected(self.selected)
+             .when_some(self.checked, |this, checked| {
