@@ -381,3 +381,33 @@ fn a_citation_in_code_is_under_approot_in_sarif() {
     let base = run.get("originalUriBaseIds").and_then(|b| b.get("APPROOT")).unwrap();
     assert_eq!(base.get_str("uriBaseId"), Some("SRCROOT"));
 }
+
+#[test]
+fn a_clause_that_was_kept_is_found_again_by_its_names() {
+    let dir = project("kept", &[]);
+    let g = graphs(&dir);
+    let citations = [
+        "F(pay) cart",
+        "F(pay) cart/PAY",
+        "F(pay) PAY",
+        "F(pay) byCard",
+        "F(pay) never-paid-locked",
+        "F(pay) context/method",
+        "F(pay) method/cash",
+        "F(pay) effects/method",
+        "F(pay) nodes/payButton",
+        "D:pay",
+        "D:pay.DECLINED",
+        "D:pay.policy",
+        "N:till",
+    ];
+    for citation in citations {
+        let named = named(&g, citation);
+        let (id, kind) = (named.graph.id.as_str(), named.hit.kind.as_str());
+        let again =
+            g.clause(id, kind, &named.hit.name).unwrap().unwrap_or_else(|| panic!("{citation} is not found again"));
+        assert_eq!((&again.hit, digest(&again)), (&named.hit, digest(&named)), "{citation}");
+        assert!(g.clause(id, kind, "gone").unwrap().is_none());
+        assert!(g.clause("shop.gone", kind, &named.hit.name).unwrap().is_none());
+    }
+}

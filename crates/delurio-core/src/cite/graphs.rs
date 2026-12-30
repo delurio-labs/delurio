@@ -425,17 +425,27 @@ impl Graphs {
             Space::Nav => load_navigation(listed, false),
         }
         .ok()?;
-        let value = &again.doc.value;
-        let found = match (g.space, hit.kind) {
-            (Space::Flow, Kind::Flow) => vec![whole(&again)],
-            (Space::Flow, Kind::Section) => {
-                again.doc.parts.iter().filter_map(|p| section(&p.value, &hit.name)).collect()
+        part_of(&again, hit.kind.as_str(), &hit.name)
+    }
+
+    /// The part that a clause kept earlier names, by its graph's whole id, its kind (`Kind::as_str`) and its name;
+    /// `Ok(None)` where it is not there any more.
+    ///
+    /// # Errors
+    /// A line for its graph, where that does not load: whether the part is there is then not known.
+    pub fn clause(&self, graph: &str, kind: &str, name: &str) -> Result<Option<Named>, String> {
+        let mut unread = None;
+        for listed in [&self.flows, &self.domains, &self.navs].into_iter().flatten().filter(|l| l.id == graph) {
+            match self.load(listed) {
+                Ok(graph) => {
+                    if let Some(hit) = part_of(&graph, kind, name) {
+                        return Ok(Some(Named { graph, hit }));
+                    }
+                }
+                Err(why) => unread = Some(why),
             }
-            (Space::Flow, _) => FLOW_KEYS.iter().filter_map(|key| under(&again, key, &hit.name)).collect(),
-            (Space::Domain, _) => domain_parts(value, &hit.name),
-            (Space::Nav, _) => nav_parts(value, &hit.name),
-        };
-        found.into_iter().find(|h| h.kind == hit.kind)
+        }
+        unread.map_or(Ok(None), Err)
     }
 
     /// the graphs `name` names: the one whose id it is, or else each whose id ends with it after a dot
@@ -601,6 +611,20 @@ impl Graphs {
         };
         Err(Miss::Unknown { why, nearest })
     }
+}
+
+/// the part of a graph of this kind and name
+fn part_of(g: &Loaded, kind: &str, name: &str) -> Option<Hit> {
+    let found = match g.space {
+        Space::Flow if kind == Kind::Flow.as_str() => vec![whole(g)],
+        Space::Flow if kind == Kind::Section.as_str() => {
+            g.doc.parts.iter().filter_map(|p| section(&p.value, name)).collect()
+        }
+        Space::Flow => FLOW_KEYS.iter().filter_map(|key| under(g, key, name)).collect(),
+        Space::Domain => domain_parts(&g.doc.value, name),
+        Space::Nav => nav_parts(&g.doc.value, name),
+    };
+    found.into_iter().find(|h| h.kind.as_str() == kind)
 }
 
 /// the most names given as nearest

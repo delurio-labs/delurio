@@ -63,7 +63,7 @@ fn help_prints_the_command_s_usage_and_runs_nothing() {
     let dir = repo("help", &[("delurio.yaml", "delurio: 0.28.9\n"), ("graphs/x/flow.yaml", "")]);
     let commands = [
         "check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite",
-        "lsp", "login", "whoami", "logout",
+        "act", "acts", "lsp", "login", "whoami", "logout",
     ];
     for command in commands {
         for args in [vec![command, "--help"], vec![command, "-h"], vec![command, "graphs", "--help"]] {

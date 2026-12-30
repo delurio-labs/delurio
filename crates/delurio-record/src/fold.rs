@@ -14,6 +14,9 @@ use crate::time::Time;
 /// know. It rises when an older reader would tell an act wrongly.
 pub(crate) const VERSION: u32 = 1;
 
+/// How long a session whose program cannot be looked for may be silent before it is taken for over.
+const SILENCE_MILLIS: u64 = 24 * 60 * 60 * 1000;
+
 /// What happened. An event's name, `act` and `at`, and an act's `repository` and `gitCommonDir`, are where they are in
 /// every version, so that an older release erases what a newer one wrote ([`Envelope`]).
 #[derive(Debug, Serialize, Deserialize)]
@@ -131,6 +134,16 @@ impl Acts {
     #[must_use]
     pub fn broken(&self) -> usize {
         self.broken
+    }
+
+    /// Whether an act was left without an end by a session that is over: its program is gone or, where that cannot be
+    /// told, nothing was heard of it for a day. [`crate::Record::end_abandoned`] ends such an act; who only reads the
+    /// record writes nothing, and says it so.
+    #[must_use]
+    pub fn is_left(&self, act: &Act, now: Time) -> bool {
+        let silent = || self.last_seen(&act.who.session).is_none_or(|last| last.0 + SILENCE_MILLIS < now.0);
+        let runs = act.who.program.as_ref().and_then(crate::Program::runs);
+        act.ended.is_none() && runs.map_or_else(silent, |runs| !runs)
     }
 
     /// when the session last did or told anything
