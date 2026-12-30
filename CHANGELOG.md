@@ -2,7 +2,9 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
-## Unreleased
+## 0.32.0 (2026-12-30)
+
+`delurio replay --here` walks the app on the machine that asks, for the workspaces delurio gives its engine to.
 
 - `delurio replay --here` walks the app on the machine that asks, in its own Chromium, with no tunnel: the engine's program is fetched once from the panel, its signature is checked at every start, and only the report goes to the panel, with the pictures of failed steps where `--pictures` asks for them. It is for Linux on x86-64 and for the workspaces delurio gives the engine to; without `--here` nothing changes.
 - A release after 0.29.0 that `delurio.yaml` pins is kept, and runs, only once its attestation holds: `attestation.sigstore.json`, which every release since 0.30.0 carries, has to say that this repository's `release.yml` built the binary at the tag of that version. Until now the command checked it against `SHA256SUMS` alone, which comes from the same place as the binary; the desktop editor has checked both since 0.30.0. The check needs no connection beyond fetching that file. What to do on an upgrade: nothing, unless `DELURIO_RELEASES` names a mirror; it then holds `attestation.sigstore.json` beside `SHA256SUMS`. A release already in the cache runs as before.
