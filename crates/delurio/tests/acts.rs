@@ -1,6 +1,5 @@
 //! `delurio act` and `delurio acts` on the built binary: a made-up shop in a git repository of its own, agents that work
 //! in it, and the person who reads what they did. The record is in a state folder of the test's.
-#![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -67,11 +66,12 @@ impl Shop {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("acts-command").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("repo")).unwrap();
-        let shop = Shop { dir: std::fs::canonicalize(dir).unwrap() };
+        let shop = Shop { dir };
         shop.write("graphs/pay/flow.yaml", FLOW);
         shop.write("graphs/pay/needs.yaml", NEEDS);
         shop.write("src/pay.ts", CODE);
         shop.git(&["init", "--quiet"]);
+        shop.git(&["config", "core.autocrlf", "false"]);
         shop.commit();
         shop
     }
@@ -106,12 +106,20 @@ impl Shop {
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(BIN);
-        command.args(args).current_dir(self.dir.join("repo")).env("XDG_STATE_HOME", self.dir.join("state"));
+        command.args(args).current_dir(self.dir.join("repo"));
+        let state = self.dir.join("state");
+        command.env("XDG_STATE_HOME", &state).env("LOCALAPPDATA", &state).env("HOME", &state);
         for name in ["DELURIO_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "DELURIO_AGENT", "DELURIO_FOR"] {
             command.env_remove(name);
         }
         command.env_remove("DELURIO_JOB").env_remove("DELURIO_PARENT_SESSION").env("TZ", "UTC");
         command
+    }
+
+    /// where the record is, in the folder that this system's environment names
+    fn state(&self) -> PathBuf {
+        let of_mac = if cfg!(target_os = "macos") { "Library/Application Support" } else { "" };
+        self.dir.join("state").join(of_mac).join("delurio")
     }
 
     /// as an agent of this session runs it
@@ -327,7 +335,7 @@ fn nothing_stops_the_agent_s_work() {
     assert_eq!(shop.told("s1", &["act", "change", "graphs"], 0)["refused"][0]["code"], "NOTHING_CHANGED");
     std::fs::remove_dir_all(shop.dir.join("repo/graphs")).unwrap();
     assert_eq!(shop.told("s1", &["act", "change", "src"], 0)["refused"][0]["code"], "NO_GRAPHS");
-    assert!(!shop.dir.join("state/delurio/acts.jsonl").exists());
+    assert!(!shop.state().join("acts.jsonl").exists());
     // who acts is said, never supposed
     for (args, missing) in [(&["--agent", "Robot"], "no session"), (&["--session", "s1"], "no agent")] {
         let out = shop.person(&[&["act", "change", "src/pay.ts"][..], args].concat());
@@ -352,6 +360,22 @@ fn the_shares_count_steps_and_evidence() {
 }
 
 #[test]
+fn an_act_is_shown_from_anywhere_by_its_own_graphs() {
+    let shop = Shop::new("anywhere");
+    let act = shop.changed("s1");
+    let shown = |args: &[&str], at: &Path| {
+        let out = shop.command(&[&["acts", "show", &act, "--json"], args].concat()).current_dir(at).output().unwrap();
+        let read: Value = serde_json::from_slice(&out.stdout).unwrap();
+        read["acts"][0]["evidence"][0]["answers"]["exists"].clone()
+    };
+    let nowhere = std::env::temp_dir();
+    assert_eq!(shown(&[], &nowhere), "yes");
+    std::fs::remove_dir_all(shop.dir.join("repo")).unwrap();
+    // no graphs to ask: that is not that the clause is gone
+    assert_eq!(shown(&[], &nowhere), "unknown");
+}
+
+#[test]
 fn only_the_person_erases() {
     let shop = Shop::new("erase");
     let act = shop.changed("s1");
@@ -361,7 +385,7 @@ fn only_the_person_erases() {
     assert_eq!(shop.person(&["acts", "erase"]).status.code(), Some(1));
     assert_eq!(shop.person(&["acts", "erase", "--all", "--repository"]).status.code(), Some(1));
     let erased = |args: &[&str]| text(&shop.person(&[&["acts", "erase"], args].concat()).stdout);
-    assert_eq!(erased(&["--folder", "/nowhere"]), "0 acts erased\n");
+    assert_eq!(erased(&["--folder", "../nowhere"]), "0 acts erased\n");
     // a folder in the worktree stands for it
     assert_eq!(erased(&["--folder", "src"]), "1 act erased\n");
     assert_eq!(shop.person(&["acts", "show", &act]).status.code(), Some(2));

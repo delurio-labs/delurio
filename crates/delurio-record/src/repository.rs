@@ -57,7 +57,12 @@ pub(crate) fn written(folder: &Path) -> String {
         let rest = whole.strip_prefix(above).ok()?;
         Some(if rest.as_os_str().is_empty() { real } else { real.join(rest) })
     });
-    spelled.unwrap_or(whole).to_string_lossy().into_owned()
+    let spelled = spelled.unwrap_or(whole).to_string_lossy().into_owned();
+    // Windows spells a real path `\\?\C:\shop`, in which `/` parts nothing: nobody else writes it so
+    match spelled.strip_prefix(r"\\?\") {
+        Some(plain) if cfg!(windows) && plain.as_bytes().get(1) == Some(&b':') => plain.to_string(),
+        _ => spelled,
+    }
 }
 
 fn git(folder: &Path, args: &[&str]) -> Option<String> {

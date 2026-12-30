@@ -70,6 +70,8 @@ impl<'a> Answerer<'a> {
     pub fn answers(&mut self, act: &Act) -> (Vec<Answers>, String) {
         let from = if act.checkout.is_there() { act.checkout.folder.as_str() } else { self.here };
         let folders = &self.folders;
+        // where no graphs are asked of, whether they have a clause is not known, and it is not said to be gone
+        let is_asked = !folders.is_empty();
         let graphs = self
             .graphs
             .entry(from.to_string())
@@ -80,8 +82,8 @@ impl<'a> Answerer<'a> {
             let yes = |is: bool| if is { Answer::Yes } else { Answer::No };
             let (exists, same) = match graphs.clause(&clause.graph, &clause.kind, &clause.name) {
                 Ok(Some(named)) => (Answer::Yes, yes(digest(&named) == *clause_digest)),
-                Ok(None) => (Answer::No, Answer::Unknown),
-                Err(_) => (Answer::Unknown, Answer::Unknown),
+                Ok(None) if is_asked => (Answer::No, Answer::Unknown),
+                Ok(None) | Err(_) => (Answer::Unknown, Answer::Unknown),
             };
             let reading =
                 evidence.read_id.as_ref().and_then(|id| self.readings.get(&(act.who.session.clone(), id.clone())));
