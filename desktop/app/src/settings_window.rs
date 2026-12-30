@@ -133,7 +133,7 @@ fn downloads(now: &Settings, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// A button that can be given an accessibility action, which gpui-kit's own cannot.
-struct Reached(Button);
+pub(crate) struct Reached(pub(crate) Button);
 
 impl InteractiveElement for Reached {
     fn interactivity(&mut self) -> &mut Interactivity {

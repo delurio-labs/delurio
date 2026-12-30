@@ -3,7 +3,7 @@
 //! A node says its place in the drawing, and the one they are under says where the drawing is: to move or zoom it
 //! then changes one node, not a thousand.
 
-use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use delurio_desktop_layout::Rect;
 use gpui_kit::{
@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    scene::{Named, Part, Scene},
+    scene::{Flag, Named, Part, Scene},
     viewport::{Size, Viewport},
 };
 
@@ -21,6 +21,10 @@ pub(crate) struct Told<'a> {
     pub(crate) scene: &'a Rc<Scene>,
     /// What goes on at a step, by its id.
     pub(crate) marks: &'a BTreeMap<String, SharedString>,
+    /// What was found at a part.
+    pub(crate) flags: &'a BTreeMap<Part, Flag>,
+    /// The language the flow is written in.
+    pub(crate) tongue: &'a str,
     pub(crate) chosen: Option<Part>,
     /// Where the keyboard is, among the named parts.
     pub(crate) keyboard: usize,
@@ -57,8 +61,8 @@ impl Steps {
                 .named
                 .iter()
                 .map(|named| {
-                    let id = builder.synthetic_node_id((matches!(named.part, Part::Box(_)), &named.key));
-                    let node = node_of(named);
+                    let id = builder.synthetic_node_id(("part", named.number));
+                    let node = node_of(named, told.tongue);
                     // the tree takes the very node it has as no change
                     let kept = before.remove(&id).filter(|was| **was == node);
                     (id, kept.unwrap_or_else(|| Arc::new(node)))
@@ -67,14 +71,16 @@ impl Steps {
             self.of = Some(scene.clone());
         }
         for (named, (_, node)) in scene.named.iter().zip(&mut self.nodes) {
-            let name = match scene.step_of(named.part).and_then(|step| told.marks.get(step)) {
-                Some(mark) => format!("{}. {mark}", named.name),
-                None => named.name.clone(),
-            };
+            let (name, description) = said_of(named, told);
             let is_chosen = Toggled::from(told.chosen == Some(named.part));
-            if node.label() != Some(&name) || node.toggled() != Some(is_chosen) {
+            let is_same = node.label() == Some(&*name) && node.description() == description.as_deref();
+            if !is_same || node.toggled() != Some(is_chosen) {
                 let node = Arc::make_mut(node);
-                node.set_label(name);
+                node.set_label(name.into_owned());
+                match description {
+                    Some(description) => node.set_description(description.into_owned()),
+                    None => node.clear_description(),
+                }
                 node.set_toggled(is_chosen);
             }
         }
@@ -87,9 +93,10 @@ impl Steps {
         place(builder.parent_node(), told.scale, at);
     }
 
-    /// Which of the drawing's named parts a node is of.
-    pub(crate) fn named(&self, node: NodeId) -> Option<usize> {
-        self.nodes.iter().position(|(id, _)| *id == node)
+    /// The number of the part a node is of.
+    pub(crate) fn named(&self, node: NodeId) -> Option<u64> {
+        let at = self.nodes.iter().position(|(id, _)| *id == node)?;
+        Some(self.of.as_ref()?.named.get(at)?.number)
     }
 }
 
@@ -107,7 +114,22 @@ fn rect(place: Rect) -> accesskit::Rect {
     accesskit::Rect { x0: place.x, y0: place.y, x1: place.x + place.width, y1: place.y + place.height }
 }
 
-fn node_of(named: &Named) -> Node {
+/// A part's name with how much was found at it and what goes on there, and its description with each finding.
+fn said_of<'a>(named: &'a Named, told: &Told<'_>) -> (Cow<'a, str>, Option<Cow<'a, str>>) {
+    let mut name = Cow::Borrowed(&*named.name);
+    let mut description = named.description.as_deref().map(Cow::Borrowed);
+    if let Some(flag) = told.flags.get(&named.part) {
+        name = format!("{name}, {}", flag.count).into();
+        let lines = description.iter().map(|words| &**words).chain(flag.found.iter().map(|words| &**words));
+        description = Some(lines.collect::<Vec<_>>().join("\n").into());
+    }
+    if let Some(mark) = told.scene.step_of(named.part).and_then(|step| told.marks.get(step)) {
+        name = format!("{name}. {mark}").into();
+    }
+    (name, description)
+}
+
+fn node_of(named: &Named, tongue: &str) -> Node {
     let mut node = Node::new(Role::Button);
     node.set_label(named.name.clone());
     if let Some(description) = &named.description {
@@ -115,6 +137,7 @@ fn node_of(named: &Named) -> Node {
     }
     node.set_author_id(named.key.clone());
     node.set_toggled(Toggled::False);
+    node.set_language(tongue);
     node.set_bounds(rect(named.place));
     for action in [Action::Click, Action::Focus, Action::ScrollIntoView] {
         node.add_action(action);

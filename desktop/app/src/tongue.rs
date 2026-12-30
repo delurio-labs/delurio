@@ -17,7 +17,7 @@ pub(crate) fn own() -> SharedString {
 pub(crate) const CHECKER: SharedString = SharedString::new_static("en");
 
 /// A language nobody named.
-const UNKNOWN: SharedString = SharedString::new_static("und");
+pub(crate) const UNKNOWN: SharedString = SharedString::new_static("und");
 
 /// The language a file says it is in: a catalog in its name (`catalog/tr.json`), another in its `locale`. A flow or a
 /// domain says none, and is not taken for English.

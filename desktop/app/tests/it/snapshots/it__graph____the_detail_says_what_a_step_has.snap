@@ -1,0 +1,35 @@
+---
+source: app/tests/it/graph.rs
+expression: "[step, transition, end].join(\"\\n\\n\")"
+---
+Complementary "Detail" on_action=["Focus"]
+  Label value="Step, asking"
+  Button "Close the detail" on_action=["Click","Focus"]
+  Heading "Ask for the card" on_action=["Focus"] level=2
+  Button "Show in the text" on_action=["Click","Focus"]
+  Label value="The shop asks once."
+  Label value="Who does it: human"
+  Label value="The flow starts here"
+  Heading "Transitions" level=3
+  Button "PAY → Paid, asked, they pay" on_action=["Click","Focus"]
+  Button "PAY → Ask for the card, ask, they are asked first" on_action=["Click","Focus"]
+
+Complementary "Detail" on_action=["Focus"]
+  Label value="Transition"
+  Button "Close the detail" on_action=["Click","Focus"]
+  Heading "PAY, Ask for the card → Paid" on_action=["Focus"] level=2
+  Button "Show in the text" on_action=["Click","Focus"]
+  Label value="they pay"
+  Label value="Guard: asked"
+  Button "Ask for the card" on_action=["Click","Focus"]
+  Button "Paid" on_action=["Click","Focus"]
+
+Complementary "Detail" on_action=["Focus"]
+  Label value="Step, paid"
+  Button "Close the detail" on_action=["Click","Focus"]
+  Heading "Paid" on_action=["Focus"] level=2
+  Button "Show in the text" on_action=["Click","Focus"]
+  Label value="The flow ends here"
+  Label value="The flow is for this"
+  Heading "Transitions" level=3
+  Label value="No transitions."
