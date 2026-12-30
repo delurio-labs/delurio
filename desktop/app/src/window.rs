@@ -32,7 +32,8 @@ use crate::{
     closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, FindReferences, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems,
-        GoToReferences, HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Rename, Save,
+        GoToReferences, HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Rename, Save, ShowGraph,
+        ShowText,
     },
     disk,
     docks::Docks,
@@ -46,6 +47,7 @@ use crate::{
     panels::{self, Chosen, Did, FilePanel, Folded, Side, SidePanel},
     pinned::{self, Standing},
     places, rename, rows, saving, theme, tongue,
+    views::{Asked, View},
     words::words,
 };
 
@@ -102,6 +104,9 @@ pub struct MainView {
     /// The file in front, by its place in `files`; past the end when none is open.
     front: usize,
     no_file: Rc<Cell<bool>>,
+    /// What the open files are shown as.
+    pub(crate) view: View,
+    pub(crate) flow_asked: Asked,
     /// What the person did to the files' texts.
     history: History,
     outline: Outline,
@@ -183,6 +188,8 @@ impl MainView {
             files: Vec::new(),
             front: 0,
             no_file,
+            view: View::default(),
+            flow_asked: Asked::default(),
             history: History::default(),
             outline: Outline::default(),
             editing: false,
@@ -408,6 +415,7 @@ impl MainView {
         self.list_found(cx);
         self.outline.of = None;
         self.read_outline(cx);
+        self.read_flow(cx);
     }
 
     /// Takes back what a server said, which holds no more.
@@ -425,7 +433,10 @@ impl MainView {
                 }
                 self.list_found(cx);
             }
-            News::Checked => self.list_found(cx),
+            News::Checked => {
+                self.list_found(cx);
+                self.read_flow(cx);
+            }
             News::Said(words) => {
                 self.say(words.clone(), cx);
                 self.said_by = Some(language.entity_id());
@@ -455,6 +466,7 @@ impl MainView {
         // what is said of the findings is said of this file's pin
         self.list_found(cx);
         self.read_outline(cx);
+        self.show_view_of_front(cx);
         cx.notify();
         true
     }
@@ -511,6 +523,7 @@ impl MainView {
         self.docks.update(cx, |_, cx| cx.notify());
         self.mark_unsaved(cx);
         self.read_outline(cx);
+        self.show_view_of_front(cx);
         cx.notify();
     }
 
@@ -670,7 +683,7 @@ impl MainView {
     }
 
     /// The folder whose pin the file in front is held to, and what that comes to.
-    fn standing(&self, cx: &App) -> (&str, Standing) {
+    pub(crate) fn standing(&self, cx: &App) -> (&str, Standing) {
         self.judges.standing(self.front_file().map(|file| file.read(cx).path().as_ref()))
     }
 
@@ -1155,7 +1168,8 @@ impl MainView {
 
     /// Sends an Edit command to the file in front, when it was given from outside its text.
     fn edit(&mut self, action: &dyn gpui_kit::Action, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.editing {
+        // what is not on screen is not edited unseen
+        if self.editing || self.view != View::Text {
             return;
         }
         let Some(text) = self.front_file().map(|file| file.read(cx).content(cx)) else { return };
@@ -1193,6 +1207,8 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &NextPart, window, cx| this.step_part(Way::Next, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousPart, window, cx| this.step_part(Way::Previous, window, cx)))
             .on_action(cx.listener(|this, _: &GoToFile, window, cx| this.go_to_file(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowText, window, cx| this.show_view(View::Text, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowGraph, window, cx| this.show_view(View::Graph, window, cx)))
             .on_action(cx.listener(|this, _: &GoToFiles, window, cx| this.go_to(Side::Files, window, cx)))
             .on_action(cx.listener(|this, _: &GoToOutline, window, cx| this.go_to(Side::Outline, window, cx)))
             .on_action(cx.listener(|this, _: &GoToReferences, window, cx| this.go_to(Side::References, window, cx)))
@@ -1228,8 +1244,18 @@ impl Render for MainView {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            // a Mac has them in its own bar
-            .children((!cfg!(target_os = "macos")).then(|| self.menu_bar.clone()))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().title_bar)
+                    // a Mac has the menus in its own bar
+                    .child(div().flex_1().children((!cfg!(target_os = "macos")).then(|| self.menu_bar.clone())))
+                    .child(self.view_tabs(cx)),
+            )
             .children(self.not_saved.as_ref().map(|text| closing::not_saved(text, cx)))
             .children(
                 self.files.iter().filter(|file| file.read(cx).is_in_question()).map(|file| disk::question(file, cx)),

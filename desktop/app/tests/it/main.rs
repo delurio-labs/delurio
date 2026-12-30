@@ -9,6 +9,7 @@ mod closing;
 mod disk;
 mod drawing;
 mod files;
+mod graph;
 mod instance;
 mod journal;
 mod judges;

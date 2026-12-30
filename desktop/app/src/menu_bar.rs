@@ -163,8 +163,6 @@ impl Render for MenuBar {
             .gap_1()
             .px_1()
             .py(px(2.))
-            .border_b_1()
-            .border_color(cx.theme().border)
             .bg(cx.theme().title_bar)
             .children((self.menus)(cx).into_iter().map(|menu| menu.name).zip(&self.names).enumerate().map(
                 |(menu, (name, handle))| {

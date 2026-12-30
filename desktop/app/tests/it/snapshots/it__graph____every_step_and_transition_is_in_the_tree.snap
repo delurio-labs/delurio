@@ -1,0 +1,20 @@
+---
+source: app/tests/it/graph.rs
+expression: "desk.tree_of(\"TabPanel\")"
+---
+TabPanel "pay/flow.yaml"
+  Application "Graph of Pay" on_action=["Focus"] description="Tab moves between steps and transitions. Enter selects. Plus and minus zoom, arrow keys pan, Shift and 1 fits the diagram."
+    Button "Ask for the card, start, human" on_action=["Click","Focus","ScrollIntoView"] description="asking" toggled="False" <- keyboard
+    Button "PAY, Ask for the card → Charge it, hasCard" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+    Button "LEAVE, Ask for the card → Left" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+    Button "Charge it, runs on the server" on_action=["Click","Focus","ScrollIntoView"] description="charging\nThe bank is asked." toggled="False"
+    Button "CHARGED, Charge it → Paid" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+    Button "REFUSED, Charge it → refused" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+    Button "Paid, final" on_action=["Click","Focus","ScrollIntoView"] description="paid" toggled="False"
+    Button "Left, final" on_action=["Click","Focus","ScrollIntoView"] description="left" toggled="False"
+    Button "refused, Missing state" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+  Toolbar "Zoom"
+    Button "Zoom out" on_action=["Click","Focus"]
+    Button "88%, show in actual size" on_action=["Click","Focus"]
+    Button "Zoom in" on_action=["Click","Focus"]
+    Button "Fit" on_action=["Click","Focus"]

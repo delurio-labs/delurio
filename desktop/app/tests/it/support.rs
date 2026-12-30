@@ -11,10 +11,13 @@ use std::{
 
 use delurio_check::child::Program;
 use delurio_desktop::{
-    folders, language,
+    folders,
+    graph_view::GraphView,
+    language,
     start::{Notice, StartView},
     window::MainView,
 };
+use delurio_desktop_layout::Flow;
 use delurio_desktop_source::Place;
 use gpui_kit::{
     AnyWindowHandle, ElementId, Entity, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
@@ -155,32 +158,6 @@ impl Desk {
         self.when(Self::marks, |marks| are_so(marks))
     }
 
-    /// Looks again until what is seen is as it should be: another thread or process has a part in it.
-    #[track_caller]
-    pub fn when<T: std::fmt::Debug>(&mut self, look: impl Fn(&mut Self) -> T, is_so: impl Fn(&T) -> bool) -> T {
-        self.when_within(Duration::from_secs(20), look, is_so)
-    }
-
-    /// The same, for what takes longer than most.
-    #[track_caller]
-    pub fn when_within<T: std::fmt::Debug>(
-        &mut self,
-        limit: Duration,
-        look: impl Fn(&mut Self) -> T,
-        is_so: impl Fn(&T) -> bool,
-    ) -> T {
-        let deadline = Instant::now() + limit;
-        loop {
-            self.draw();
-            let seen = look(self);
-            if is_so(&seen) {
-                return seen;
-            }
-            assert!(Instant::now() < deadline, "after {limit:?} it is still {seen:#?}");
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
-
     /// The same, with these files open and the last of them in front.
     pub async fn with_files(files: &[&str], cx: &mut TestAppContext) -> Self {
         let mut desk = Self::open(cx).await;
@@ -239,10 +216,12 @@ impl Desk {
         rows.map(name).collect()
     }
 
-    /// The name on each tab, and which one is in front.
+    /// The name on each file's tab, and which one is in front.
     pub fn tabs(&mut self) -> Vec<(String, bool)> {
         let tree = self.tree();
-        tree.lines()
+        let views = self.tree_of("TabList \"Views\"").lines().count();
+        let files = tree.lines().skip_while(|line| !line.trim_start().starts_with("TabList \"Views\"")).skip(views);
+        files
             .map(str::trim_start)
             .filter_map(|line| line.strip_prefix("Tab \""))
             .map(|line| (line.split('"').next().unwrap_or_default().to_owned(), line.contains("selected=true")))
@@ -270,6 +249,19 @@ impl Desk<()> {
     }
 }
 
+impl Desk<GraphView> {
+    /// Shows a flow small, in a window that has nothing else, in an app that is ready.
+    pub fn small_graph(flow: Flow, cx: &mut TestAppContext) -> Self {
+        let window = cx.add_window(|_, cx| {
+            let mut graph = GraphView::small(cx);
+            graph.show(flow, cx);
+            graph
+        });
+        let view = window.root(cx).expect("the window has it");
+        Self::of(window.into(), view, cx)
+    }
+}
+
 impl<V: 'static> Desk<V> {
     fn of(window: AnyWindowHandle, view: Entity<V>, cx: &TestAppContext) -> Self {
         let mut cx = VisualTestContext::from_window(window, cx);
@@ -278,6 +270,32 @@ impl<V: 'static> Desk<V> {
         let mut desk = Self { window, view, cx, dir: None };
         desk.draw();
         desk
+    }
+
+    /// Looks again until what is seen is as it should be: another thread or process has a part in it.
+    #[track_caller]
+    pub fn when<T: std::fmt::Debug>(&mut self, look: impl Fn(&mut Self) -> T, is_so: impl Fn(&T) -> bool) -> T {
+        self.when_within(Duration::from_secs(20), look, is_so)
+    }
+
+    /// The same, for what takes longer than most.
+    #[track_caller]
+    pub fn when_within<T: std::fmt::Debug>(
+        &mut self,
+        limit: Duration,
+        look: impl Fn(&mut Self) -> T,
+        is_so: impl Fn(&T) -> bool,
+    ) -> T {
+        let deadline = Instant::now() + limit;
+        loop {
+            self.draw();
+            let seen = look(self);
+            if is_so(&seen) {
+                return seen;
+            }
+            assert!(Instant::now() < deadline, "after {limit:?} it is still {seen:#?}");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Clicks once what has this id.

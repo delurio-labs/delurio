@@ -77,6 +77,14 @@ impl Standing {
         }
     }
 
+    /// The version that judges in this app's place.
+    pub(crate) fn version(&self) -> Option<&str> {
+        match self {
+            Self::Other(version) | Self::OwnCopy(version) => Some(version),
+            _ => None,
+        }
+    }
+
     /// What the status bar says.
     fn status(&self) -> Option<SharedString> {
         Some(match self {

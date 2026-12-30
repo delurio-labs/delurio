@@ -11,6 +11,7 @@ use crate::{
     panels::Side,
     settings, settings_window,
     theme::{self, Choice},
+    views::View,
     words::words,
 };
 
@@ -37,6 +38,10 @@ actions!(
         PreviousPart,
         /// Moves the keyboard to the file in front.
         GoToFile,
+        /// Shows the files' text (F(desktop.local.edit) `showText`), and moves the keyboard there.
+        ShowText,
+        /// Shows the graph of the flow in front (F(desktop.local.edit) `showGraph`), and moves the keyboard there.
+        ShowGraph,
         /// Shows the files, and moves the keyboard there.
         GoToFiles,
         /// Shows the outline, and moves the keyboard there.
@@ -90,6 +95,8 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("f6", NextPart, here),
         KeyBinding::new("shift-f6", PreviousPart, here),
         KeyBinding::new(main_key!("1"), GoToFile, here),
+        KeyBinding::new(main_key!("shift-t"), ShowText, here),
+        KeyBinding::new(main_key!("shift-g"), ShowGraph, here),
         KeyBinding::new(main_key!("shift-e"), GoToFiles, here),
         KeyBinding::new(main_key!("shift-o"), GoToOutline, here),
         KeyBinding::new(main_key!("shift-r"), GoToReferences, here),
@@ -195,6 +202,9 @@ pub(crate) fn start_menus(cx: &App) -> Vec<MenuModel> {
 /// The menus of a folder's window as they are now.
 pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
     let mut view = vec![
+        command(View::Text.name(), ShowText),
+        command(View::Graph.name(), ShowGraph),
+        Entry::Separator,
         command(words!("Menu.fileInFront"), GoToFile),
         command(Side::Files.name(), GoToFiles),
         command(Side::Outline.name(), GoToOutline),

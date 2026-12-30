@@ -42,6 +42,7 @@ mod tongue;
 mod trust;
 pub mod usage;
 mod viewport;
+pub mod views;
 pub mod window;
 pub mod words;
 
