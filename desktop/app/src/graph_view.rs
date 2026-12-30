@@ -7,9 +7,10 @@ use std::{
     collections::BTreeMap,
     rc::Rc,
     sync::Arc,
+    time::{Duration, SystemTime},
 };
 
-use delurio_desktop_layout::{Flow, Graph, Kind, Point, Rect};
+use delurio_desktop_layout::{Flow, Graph, Point, Rect};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels,
@@ -20,6 +21,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, IconName, Sizable as _,
         button::{Button, ButtonVariants as _},
+        input::Rope,
         live_region::LiveRegion,
     },
     div,
@@ -29,9 +31,13 @@ use gpui_kit::{
 use lsp_types::Location;
 
 use crate::{
+    detail::{self, Detail},
     drawing,
-    scene::{Look, Part, Scene, size_of},
+    language::age,
+    scene::{Flag, Level, Look, Part, Scene, size_of},
+    spans::Spans,
     steps::{Steps, Told},
+    tongue,
     viewport::{PAN, STEP, Size, Viewport},
     words::words,
 };
@@ -43,6 +49,14 @@ actions!(
         NextStep,
         /// Moves it to the one before, and from the first one out of the drawing.
         PreviousStep,
+        /// Moves it along a transition: from a step to the first one that leaves it, and from that to the step it goes to.
+        GoAlong,
+        /// Moves it back along one: from a step to the first one that comes to it, and from that to the step it leaves.
+        GoBack,
+        /// Moves it to the transition before this one, of those that leave the same step or come to it.
+        PreviousBeside,
+        /// Moves it to the one after.
+        NextBeside,
         /// Chooses the one the keyboard is on.
         ChooseStep,
         /// Chooses none.
@@ -76,12 +90,19 @@ const WHEEL_LINE: Pixels = px(20.);
 /// The map in the corner: its size, and the room in it round the drawing.
 const MAP: Size = Size { width: 160., height: 100. };
 const MAP_MARGIN: f64 = 6.;
+/// How often the age of a drawing is said anew.
+const AGES: Duration = Duration::from_secs(30);
 
 pub(crate) fn init(cx: &mut App) {
+    detail::init(cx);
     let here = Some(CONTEXT);
     cx.bind_keys([
         KeyBinding::new("tab", NextStep, here),
         KeyBinding::new("shift-tab", PreviousStep, here),
+        KeyBinding::new("alt-down", GoAlong, here),
+        KeyBinding::new("alt-up", GoBack, here),
+        KeyBinding::new("alt-left", PreviousBeside, here),
+        KeyBinding::new("alt-right", NextBeside, here),
         KeyBinding::new("enter", ChooseStep, here),
         KeyBinding::new("space", ChooseStep, here),
         KeyBinding::new("escape", ChooseNone, here),
@@ -110,9 +131,42 @@ pub struct Mark {
     pub words: SharedString,
 }
 
-/// The person chose a step or a transition, or none any more. It has the place of what was chosen in the flow's text,
-/// when the server gave one.
-pub struct Picked(pub Option<Location>);
+/// What the person did in the view. A place is that of a step or a transition in the flow's text.
+#[derive(Clone, Debug)]
+pub enum Did {
+    /// They chose one, or none any more. It has no place when the server gave none, or the drawing is older than the
+    /// text.
+    Picked(Option<Location>),
+    /// They ask to see one in the text.
+    AskedForText(Location),
+}
+
+/// Something that was found in the flow's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Finding {
+    pub(crate) at: lsp_types::Position,
+    pub(crate) level: Level,
+    pub(crate) words: SharedString,
+}
+
+/// The text a flow was read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// Its path from the folder.
+    pub(crate) path: SharedString,
+    pub(crate) text: Rope,
+    pub(crate) spans: Spans,
+    pub(crate) tongue: SharedString,
+}
+
+/// The step the caret is in, or none.
+struct InStep(Option<String>);
+
+/// Why the drawing is not of the text as it is now.
+struct Stale {
+    why: SharedString,
+    _ages: Task<()>,
+}
 
 /// Where the drawing is seen from. A frame reads and settles it while it is drawn, before the view could be told.
 #[derive(Default)]
@@ -181,6 +235,27 @@ pub struct GraphView {
     marks: Rc<BTreeMap<String, SharedString>>,
     held: Option<Held>,
     steps: Rc<RefCell<Steps>>,
+    /// The text of the flow shown last, its drawing done or not.
+    source: Option<Source>,
+    /// The path of the text of the flow that is drawn.
+    drawn_from: Option<SharedString>,
+    /// Whether that is the flow shown last, and not one before it.
+    is_current: bool,
+    /// When the drawing was last known to be of the text.
+    confirmed: SystemTime,
+    /// How often the person chose something here, or none.
+    choices: usize,
+    findings: Vec<Finding>,
+    /// The findings at the part each is in.
+    flags: Rc<BTreeMap<Part, Flag>>,
+    stale: Option<Stale>,
+    /// The caret as it was last followed, or put, from here.
+    followed: Option<usize>,
+    /// The step the caret is in, or none, once the flow is drawn.
+    to_follow: Option<InStep>,
+    /// The keyboard came to a transition from the step it goes to.
+    is_back: bool,
+    detail: Detail,
 }
 
 impl GraphView {
@@ -199,6 +274,18 @@ impl GraphView {
             marks: Rc::default(),
             held: None,
             steps: Rc::default(),
+            source: None,
+            drawn_from: None,
+            is_current: false,
+            confirmed: SystemTime::now(),
+            choices: 0,
+            findings: Vec::new(),
+            flags: Rc::default(),
+            stale: None,
+            followed: None,
+            to_follow: None,
+            is_back: false,
+            detail: Detail::new(cx),
         }
     }
 
@@ -210,7 +297,30 @@ impl GraphView {
 
     /// Shows a flow. One that is shown already is looked at from where it was.
     pub fn show(&mut self, flow: Flow, cx: &mut Context<'_, Self>) {
-        self.note = None;
+        self.show_from(flow, None, cx);
+    }
+
+    /// The same, of a flow whose text is known.
+    pub(crate) fn show_from(&mut self, mut flow: Flow, source: Option<Source>, cx: &mut Context<'_, Self>) {
+        // where the caret is does not make it another flow
+        flow.at = None;
+        let (stale, note) = (self.stale.take(), self.note.take());
+        let is_shown = self.laying.is_none() && self.scene.as_ref().is_some_and(|scene| scene.flow == flow);
+        if is_shown && self.source == source {
+            self.confirmed = SystemTime::now();
+            if stale.is_some() || note.is_some() {
+                self.place_findings();
+                cx.notify();
+            }
+            return;
+        }
+        let is_other = self.source.as_ref().map(|source| &source.path) != source.as_ref().map(|source| &source.path);
+        if is_other {
+            self.findings.clear();
+        }
+        let spans = source.as_ref().map_or_else(Spans::default, |source| source.spans.clone());
+        self.source = source;
+        self.is_current = false;
         cx.notify();
         let always = words!("Graph.always");
         if flow.states.is_empty() {
@@ -226,8 +336,8 @@ impl GraphView {
             let _ = view.update(cx, |view, cx| {
                 view.laying = None;
                 match laid {
-                    Ok(layout) => view.take(Scene::new(flow, graph, layout)),
-                    Err(error) => view.say(error.to_string(), cx),
+                    Ok(layout) => view.take(Scene::new(flow, graph, layout, spans)),
+                    Err(error) => view.keep(error.to_string(), cx),
                 }
                 cx.notify();
             });
@@ -235,16 +345,18 @@ impl GraphView {
     }
 
     /// Takes another scene in the place of the one shown. What was chosen stays so, when it is still there.
-    fn take(&mut self, scene: Scene) {
+    fn take(&mut self, mut scene: Scene) {
         if let Some(before) = self.scene.take() {
-            if before.flow.id == scene.flow.id {
-                let key = |part| before.named.iter().find(|named| named.part == part).map(|named| &named.key);
-                let same = |key: &String, part: Part| {
-                    let is_box = |part| matches!(part, Part::Box(_));
-                    scene.named.iter().position(|named| named.key == *key && is_box(named.part) == is_box(part))
-                };
-                self.chosen = self.chosen.and_then(|part| same(key(part)?, part)).map(|at| scene.named[at].part);
-                let keyboard = before.named.get(self.keyboard).and_then(|named| same(&named.key, named.part));
+            let path = self.source().map(|source| &source.path);
+            // a flow may get another id in the same file
+            let is_same =
+                if path.is_some() { self.drawn_from.as_ref() == path } else { before.flow.id == scene.flow.id };
+            scene.follow(&before, is_same);
+            if is_same {
+                let same = |number: u64| scene.named.iter().position(|named| named.number == number);
+                let chosen = before.named.iter().find(|named| Some(named.part) == self.chosen);
+                self.chosen = chosen.and_then(|named| same(named.number)).map(|at| scene.named[at].part);
+                let keyboard = before.named.get(self.keyboard).and_then(|named| same(named.number));
                 self.keyboard = keyboard.unwrap_or_default();
             } else {
                 self.chosen = None;
@@ -253,6 +365,194 @@ impl GraphView {
             }
         }
         self.scene = Some(Rc::new(scene));
+        self.drawn_from = self.source().map(|source| source.path.clone());
+        self.is_current = true;
+        self.confirmed = SystemTime::now();
+        self.place_findings();
+        self.follow_now();
+    }
+
+    /// Says why the flow cannot be drawn as it is now. The last drawing that was right stays, and says its age.
+    pub(crate) fn keep(&mut self, why: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
+        if self.scene.is_none() && self.laying.is_none() {
+            return self.say(why, cx);
+        }
+        let ages = cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(AGES).await;
+                if view.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        self.stale = Some(Stale { why: why.into(), _ages: ages });
+        // where they are now is in a text that this is no drawing of
+        self.place_findings();
+        cx.notify();
+    }
+
+    /// Goes to the step the caret is in, or to none, once the caret is not where it was when this was last asked.
+    pub(crate) fn follow(&mut self, caret: usize, step: Option<String>, cx: &mut Context<'_, Self>) {
+        if self.followed.replace(caret) != Some(caret) {
+            self.to_follow = Some(InStep(step));
+            if self.laying.is_none() {
+                self.follow_now();
+                cx.notify();
+            }
+        }
+    }
+
+    /// Takes note of the caret where it was put for what was chosen here.
+    pub(crate) fn set_followed(&mut self, caret: usize) {
+        self.followed = Some(caret);
+    }
+
+    /// Takes note that another text came in the file's place, which moved the caret with nobody moving it.
+    pub(crate) fn caret_moved_by_itself(&mut self, from: usize, to: usize) {
+        if self.followed == Some(from) {
+            self.followed = Some(to);
+        }
+    }
+
+    pub(crate) fn choices(&self) -> usize {
+        self.choices
+    }
+
+    fn follow_now(&mut self) {
+        let Some(scene) = &self.scene else { return };
+        let Some(InStep(step)) = self.to_follow.take() else { return };
+        self.chosen = step.and_then(|step| scene.box_of(&step));
+        if let Some(at) = scene.named.iter().position(|named| Some(named.part) == self.chosen) {
+            self.keyboard = at;
+            self.is_back = false;
+            self.eye.to_show.set(Some(scene.named[at].place));
+        }
+    }
+
+    /// The text the flow was read from.
+    pub(crate) fn source(&self) -> Option<&Source> {
+        self.source.as_ref()
+    }
+
+    /// Shows what was found in the flow's text at the steps and the transitions it is in.
+    pub(crate) fn set_findings(&mut self, findings: Vec<Finding>, cx: &mut Context<'_, Self>) {
+        if self.findings != findings {
+            self.findings = findings;
+            self.place_findings();
+            cx.notify();
+        }
+    }
+
+    fn place_findings(&mut self) {
+        if !self.is_current && self.stale.is_none() {
+            // they are placed on the drawing that is on its way
+            return;
+        }
+        let mut found: BTreeMap<Part, Vec<_>> = BTreeMap::new();
+        if let Some(scene) = self.scene.as_ref().filter(|_| self.stale.is_none()) {
+            for finding in &self.findings {
+                // one of no step is in the problems alone
+                if let Some(part) = scene.part_at(finding.at) {
+                    found.entry(part).or_default().push((finding.level, finding.words.clone()));
+                }
+            }
+        }
+        self.flags = Rc::new(found.into_iter().filter_map(|(part, found)| Some((part, Flag::of(found)?))).collect());
+    }
+
+    pub(crate) fn flag_of(&self, part: Part) -> Option<&Flag> {
+        self.flags.get(&part)
+    }
+
+    /// The language the flow is written in, when its text says one.
+    pub(crate) fn tongue(&self) -> SharedString {
+        self.source.as_ref().map_or(tongue::UNKNOWN, |source| source.tongue.clone())
+    }
+
+    pub(crate) fn detail_mut(&mut self) -> &mut Detail {
+        &mut self.detail
+    }
+
+    /// What takes the keyboard in the detail, all of it and its title, while there is one.
+    pub(crate) fn detail_place(&self) -> Option<(FocusHandle, FocusHandle)> {
+        self.chosen.map(|_| self.detail.place())
+    }
+
+    /// The part with this number, when it is still there: a button may be pressed before a new drawing is on screen.
+    fn part_of(&self, number: u64) -> Option<Part> {
+        self.scene.as_ref()?.named.iter().find(|named| named.number == number).map(|named| named.part)
+    }
+
+    pub(crate) fn choose_number(&mut self, number: u64, cx: &mut Context<'_, Self>) {
+        if let Some(part) = self.part_of(number) {
+            self.choose(Some(part), cx);
+        }
+    }
+
+    /// Whether the text can be shown at the parts: not when it went on without the drawing.
+    pub(crate) fn has_text(&self) -> bool {
+        self.stale.is_none()
+    }
+
+    /// Where a part is in the flow's text.
+    fn text_of(&self, part: Part) -> Option<Location> {
+        let scene = self.scene.as_ref().filter(|_| self.has_text() && self.is_current)?;
+        scene.text_place_of(part).cloned()
+    }
+
+    pub(crate) fn ask_for_text(&self, number: u64, cx: &mut Context<'_, Self>) {
+        if let Some(place) = self.part_of(number).and_then(|part| self.text_of(part)) {
+            cx.emit(Did::AskedForText(place));
+        }
+    }
+
+    pub(crate) fn back_to_graph(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.focus.focus(window, cx);
+    }
+
+    pub(crate) fn close_detail(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.choose(None, cx);
+        self.back_to_graph(window, cx);
+    }
+
+    /// Moves the keyboard along the transitions: see [`GoAlong`] and [`GoBack`].
+    fn go_along(&mut self, is_back: bool, cx: &mut Context<'_, Self>) {
+        let Some(scene) = self.scene.clone() else { return };
+        let there = match scene.named.get(self.keyboard).map(|named| named.part) {
+            Some(Part::Box(_)) => self.beside(is_back).into_iter().next(),
+            Some(Part::Line(at)) => {
+                let edge = &scene.graph.edges[at];
+                let to = Part::Box(if is_back { edge.from } else { edge.to });
+                scene.named.iter().position(|named| named.part == to)
+            }
+            None => None,
+        };
+        if let Some(there) = there {
+            self.go_to(there, cx);
+            self.is_back = is_back;
+        }
+    }
+
+    /// The transitions that leave the step the keyboard is at, or that come to it, by their place among what is named.
+    fn beside(&self, is_back: bool) -> Vec<usize> {
+        let Some(scene) = &self.scene else { return Vec::new() };
+        let end = |line: usize| if is_back { scene.graph.edges[line].to } else { scene.graph.edges[line].from };
+        let step = match scene.named.get(self.keyboard).map(|named| named.part) {
+            Some(Part::Box(at)) => at,
+            Some(Part::Line(at)) => end(at),
+            None => return Vec::new(),
+        };
+        let is_there = |part| matches!(part, Part::Line(line) if end(line) == step);
+        scene.named.iter().enumerate().filter(|(_, named)| is_there(named.part)).map(|(at, _)| at).collect()
+    }
+
+    /// Moves the keyboard from a transition to the one beside it, and round at an end.
+    fn go_beside(&mut self, by: usize, cx: &mut Context<'_, Self>) {
+        let (all, is_back) = (self.beside(self.is_back), self.is_back);
+        if let Some(at) = all.iter().position(|at| *at == self.keyboard) {
+            self.go_to(all[(at + by) % all.len()], cx);
+            self.is_back = is_back;
+        }
     }
 
     /// Says why no flow is drawn, in its place.
@@ -260,6 +560,11 @@ impl GraphView {
         self.scene = None;
         self.laying = None;
         self.chosen = None;
+        self.stale = None;
+        // the caret is followed anew once there is a drawing
+        self.followed = None;
+        self.to_follow = None;
+        self.flags = Rc::default();
         self.eye.viewport.set(None);
         self.set_note(Some(words.into()), cx);
     }
@@ -314,27 +619,25 @@ impl GraphView {
         let Some(scene) = self.scene.clone() else { return };
         if let Some(at) = scene.named.iter().position(|named| Some(named.part) == part) {
             self.keyboard = at;
+            self.is_back = false;
+            // the detail may take the room it is in
+            self.eye.to_show.set(Some(scene.named[at].place));
         }
-        if self.chosen == part {
-            return cx.notify();
-        }
-        self.chosen = part;
-        let place = part.and_then(|part| match part {
-            Part::Box(at) => match scene.graph.nodes[at].kind {
-                Kind::State(at) => scene.flow.states[at].place.clone(),
-                Kind::Missing(at) => scene.flow.transitions[at].place.clone(),
-                Kind::Start => None,
-            },
-            Part::Line(at) => scene.flow.transitions[scene.graph.edges[at].transition?].place.clone(),
-        });
-        cx.emit(Picked(place));
+        // it goes before what the caret asked for
+        self.to_follow = None;
+        self.choices += 1;
         cx.notify();
+        if self.chosen != part {
+            self.chosen = part;
+            cx.emit(Did::Picked(part.and_then(|part| self.text_of(part))));
+        }
     }
 
     /// Moves the keyboard to one of the named parts, and brings that into view.
     fn go_to(&mut self, at: usize, cx: &mut Context<'_, Self>) {
         if let Some(named) = self.scene.as_ref().and_then(|scene| scene.named.get(at)) {
             self.keyboard = at;
+            self.is_back = false;
             self.eye.turn(|viewport, size| viewport.revealing(named.place, size));
             cx.notify();
         }
@@ -410,6 +713,7 @@ impl GraphView {
     /// What is painted, and what follows the pointer once it left the view with its button down.
     fn painted(&self, scene: &Rc<Scene>, window: &Window, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
         let (scene, eye, marks) = (scene.clone(), self.eye.clone(), self.marks.clone());
+        let flags = self.flags.clone();
         let (chosen, is_small, was_seen) = (self.chosen, self.is_small, self.eye.viewport.get());
         let has_keyboard = !is_small && self.focus.is_focused(window);
         let keyboard = scene.named.get(self.keyboard).map(|named| named.part).filter(|_| has_keyboard);
@@ -428,10 +732,11 @@ impl GraphView {
             }
         };
         canvas(settled, move |bounds, viewport, window, cx| {
+            let look = Look { viewport, chosen, keyboard, marks: &marks, flags: &flags };
             if is_small {
-                return scene.paint_small(viewport, None, &marks, bounds, window, cx);
+                return scene.paint_small(&look, None, bounds, window, cx);
             }
-            scene.paint(&Look { viewport, chosen, keyboard, marks: &marks }, bounds, window, cx);
+            scene.paint(&look, bounds, window, cx);
             let moved = view.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase.bubble() {
@@ -459,12 +764,16 @@ impl GraphView {
             return None;
         }
         let small = Viewport::fitted_within(whole, MAP, MAP_MARGIN);
-        let (scene, marks, place) = (scene.clone(), self.marks.clone(), Rc::new(Cell::new(Bounds::default())));
+        let (scene, marks, flags) = (scene.clone(), self.marks.clone(), self.flags.clone());
+        let place = Rc::new(Cell::new(Bounds::default()));
         let painted = {
             let place = place.clone();
             canvas(
                 move |bounds, _, _| place.set(bounds),
-                move |bounds, (), window, cx| scene.paint_small(small, Some(seen), &marks, bounds, window, cx),
+                move |bounds, (), window, cx| {
+                    let look = Look { viewport: small, chosen: None, keyboard: None, marks: &marks, flags: &flags };
+                    scene.paint_small(&look, Some(seen), bounds, window, cx);
+                },
             )
         };
         let go = move |view: &mut Self, at: gpui_kit::Point<Pixels>, cx: &mut Context<'_, Self>| {
@@ -604,6 +913,13 @@ impl GraphView {
                 Some(before) => view.go_to(before, cx),
                 None => window.focus_prev(cx),
             }))
+            .on_action(cx.listener(|view, _: &GoAlong, _, cx| view.go_along(false, cx)))
+            .on_action(cx.listener(|view, _: &GoBack, _, cx| view.go_along(true, cx)))
+            .on_action(cx.listener(|view, _: &NextBeside, _, cx| view.go_beside(1, cx)))
+            .on_action(cx.listener(|view, _: &PreviousBeside, _, cx| {
+                let all = view.beside(view.is_back).len();
+                view.go_beside(all.saturating_sub(1), cx);
+            }))
             .on_action(cx.listener(|view, _: &ChooseStep, _, cx| {
                 let part = view.scene.as_ref().and_then(|scene| scene.named.get(view.keyboard)).map(|named| named.part);
                 view.choose(part, cx);
@@ -634,18 +950,21 @@ impl GraphView {
             return drawn;
         }
         let (steps, scene, eye, marks) = (self.steps.clone(), scene.clone(), self.eye.clone(), self.marks.clone());
+        let (flags, tongue) = (self.flags.clone(), self.tongue());
         let (chosen, keyboard, scale) = (self.chosen, self.keyboard, f64::from(window.scale_factor()));
         let view = cx.weak_entity();
         drawn.a11y_synthetic_children(move |builder| {
             let at = |size| eye.settle(&scene, size, false);
-            let told = Told { scene: &scene, marks: &marks, chosen, keyboard, scale };
+            let told = Told { scene: &scene, marks: &marks, flags: &flags, tongue: &tongue, chosen, keyboard, scale };
             steps.borrow_mut().push(&told, at, builder);
             let mut on = |action, act: fn(&mut Self, usize, &mut Window, &mut Context<'_, Self>)| {
                 let view: WeakEntity<Self> = view.clone();
                 builder.on_child_action(action, move |node, _, window, cx| {
                     // a node outlives its view by no frame
                     let _ = view.update(cx, |view, cx| {
-                        let at = view.steps.borrow().named(node);
+                        let part = view.steps.borrow().named(node).and_then(|number| view.part_of(number));
+                        let scene = view.scene.as_ref().filter(|_| part.is_some());
+                        let at = scene.and_then(|scene| scene.named.iter().position(|named| Some(named.part) == part));
                         if let Some(at) = at {
                             act(view, at, window, cx);
                         }
@@ -677,7 +996,7 @@ fn within(bounds: Bounds<Pixels>, at: gpui_kit::Point<Pixels>) -> Point {
     Point { x: f32::from(at.x).into(), y: f32::from(at.y).into() }
 }
 
-impl EventEmitter<Picked> for GraphView {}
+impl EventEmitter<Did> for GraphView {}
 
 impl Focusable for GraphView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -687,6 +1006,10 @@ impl Focusable for GraphView {
 
 impl Render for GraphView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.chosen.is_none() && self.detail.has_keyboard(window, cx) {
+            // what it was the detail of is gone
+            self.focus.focus(window, cx);
+        }
         let view = div().size_full().flex().flex_col();
         let waits = (self.scene.is_none() && self.laying.is_some()).then(|| words!("Graph.drawing"));
         let note =
@@ -697,8 +1020,18 @@ impl Render for GraphView {
             return view.child(place.text_color(cx.theme().muted_foreground).children(note));
         };
         let note = note.map(|note| note.flex_none().border_b_1().border_color(cx.theme().border));
-        let whole = div().relative().flex_1().min_h(px(0.)).child(self.drawn(&scene, window, cx));
+        let stale = self.stale.as_ref().map(|stale| {
+            let old = words!("Graph.asOf", age = age(self.confirmed.elapsed().unwrap_or_default()));
+            let why = LiveRegion::new("graph-stale", stale.why.clone());
+            // its age grows without a word from a screen reader
+            let old_drawn = div().id("graph-age").role(Role::Label).aria_value(old.clone()).child(old);
+            let both = div().flex_none().px_3().py_2().text_sm().border_b_1().border_color(cx.theme().border);
+            both.child(tongue::within(tongue::CHECKER, why)).child(tongue::within(tongue::own(), old_drawn))
+        });
+        let whole = div().relative().flex_1().min_w(px(0.)).h_full().child(self.drawn(&scene, window, cx));
         let whole = whole.when(!self.is_small, |whole| whole.children(self.map(&scene, cx)).child(self.controls(cx)));
-        view.children(note).child(whole)
+        let chosen = self.chosen.filter(|_| !self.is_small);
+        let detail = chosen.map(|part| self.drawn_detail(&scene, part, window, cx));
+        view.children(note).children(stale).child(div().flex().flex_1().min_h(px(0.)).child(whole).children(detail))
     }
 }

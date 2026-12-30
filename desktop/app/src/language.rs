@@ -149,7 +149,7 @@ fn said_from(from: &str) -> SharedString {
     }
 }
 
-fn age(age: Duration) -> SharedString {
+pub(crate) fn age(age: Duration) -> SharedString {
     let minutes = age.as_secs() / 60;
     match minutes {
         0 => words!("Age.underAMinute"),
@@ -322,6 +322,11 @@ impl Language {
 
     fn uri(&self, file: &str) -> String {
         uri_of(&format!("{}/{file}", self.root))
+    }
+
+    /// The server's words with the folder's files named by their path from it, as the window names them.
+    pub(crate) fn plainly(&self, words: &str) -> String {
+        words.replace(&format!("{}/", self.root), "")
     }
 
     /// The file at a `file:` URI, when it is in the folder.

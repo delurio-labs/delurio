@@ -364,7 +364,7 @@ impl MainView {
     }
 
     /// Goes to a file of the folder, and to a place in it when one is given.
-    fn go_to_range(
+    pub(crate) fn go_to_range(
         &mut self,
         path: &SharedString,
         range: Option<Range>,
@@ -379,7 +379,9 @@ impl MainView {
         let path = path.clone();
         if let Some(open) = self.file(&path, cx).cloned() {
             self.show_file(&open, window, cx);
-            return go_to(&open, cx);
+            go_to(&open, cx);
+            // the graph goes where the caret does
+            return self.read_flow(cx);
         }
         let opened = self.open_path(path.clone(), window, cx);
         cx.spawn_in(window, async move |view, cx| {
@@ -389,6 +391,7 @@ impl MainView {
                 Ok(()) => {
                     if let Some(file) = view.file(&path, cx).cloned() {
                         go_to(&file, cx);
+                        view.read_flow(cx);
                     }
                 }
                 Err(error) => view.say(words!("Files.cannotOpen", file = path, error = error), cx),
@@ -431,6 +434,7 @@ impl MainView {
                 if let Some(file) = self.file(path, cx).cloned() {
                     self.show_found(&file, cx);
                 }
+                self.show_found_in_graph(cx);
                 self.list_found(cx);
             }
             News::Checked => {
@@ -756,7 +760,7 @@ impl MainView {
         self.files.get(self.front)
     }
 
-    fn file(&self, path: &str, cx: &App) -> Option<&Entity<FilePanel>> {
+    pub(crate) fn file(&self, path: &str, cx: &App) -> Option<&Entity<FilePanel>> {
         self.files.iter().find(|file| file.read(cx).path() == path)
     }
 
@@ -888,7 +892,7 @@ impl MainView {
         });
     }
 
-    fn file_at(&self, uri: &str, cx: &App) -> Option<SharedString> {
+    pub(crate) fn file_at(&self, uri: &str, cx: &App) -> Option<SharedString> {
         // each names the folder's files the same
         Some(self.judges.all().next()?.read(cx).file_at(uri)?.into())
     }
@@ -1132,7 +1136,12 @@ impl MainView {
             .collect();
         if let Some(file) = self.front_file() {
             let part = Part { frame: file.focus_handle(cx), content: file.read(cx).content(cx) };
-            parts.insert(usize::from(self.is_shown(Side::Files, cx)), part);
+            let at = usize::from(self.is_shown(Side::Files, cx));
+            parts.insert(at, part);
+            let graph = file.read(cx).graph().filter(|_| self.view == View::Graph);
+            if let Some((frame, content)) = graph.and_then(|graph| graph.read(cx).detail_place()) {
+                parts.insert(at + 1, Part { frame, content });
+            }
         }
         // in the text Tab and Shift-Tab indent, so nothing else leads to a question from there
         let asked = self.files.iter().map(|file| file.read(cx)).filter(|file| file.is_in_question());
@@ -1159,7 +1168,8 @@ impl MainView {
         if parts.is_empty() {
             return;
         }
-        let next = match parts.iter().position(|part| part.frame.contains_focused(window, cx)) {
+        // of one inside another, the inner one comes after it
+        let next = match parts.iter().rposition(|part| part.frame.contains_focused(window, cx)) {
             Some(at) => way.from(at, parts.len()),
             None => 0,
         };

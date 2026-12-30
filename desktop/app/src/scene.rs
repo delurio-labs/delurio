@@ -2,7 +2,11 @@
 //! made of an element a box: three hundred elements take a frame several times as long. Only what is in view is
 //! painted, from far away without its words, and a second time, small, as the map in the corner.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+    sync::Arc,
+};
 
 use delurio_desktop_layout::{Flow, Graph, Kind, Layout, Point, Rect, State, Transition};
 use gpui_kit::{
@@ -10,7 +14,10 @@ use gpui_kit::{
     TextRun, Window, component::ActiveTheme as _, fill, font, point, px, quad, size, transparent_black,
 };
 
+use similar::{Algorithm, DiffOp};
+
 use crate::{
+    spans::{Element, Spans},
     viewport::{Size, Viewport, around, meet},
     words::words,
 };
@@ -23,11 +30,13 @@ const WORDLESS: f64 = 0.33;
 const NEAR_LINE: f64 = 6.;
 /// The least the frame on the map is across and down.
 const MAP_FRAME: f64 = 8.;
+/// The size of the words that say what was found at a part.
+const FLAG: f64 = 10.;
 /// How much is left of what the chosen step has nothing to do with.
 const DIMMED: f32 = 0.3;
 
 /// Something of the drawing that can be chosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Part {
     /// A box, by its index in the graph.
     Box(usize),
@@ -38,12 +47,51 @@ pub(crate) enum Part {
 /// What the accessibility tree says of a part.
 pub(crate) struct Named {
     pub(crate) part: Part,
-    /// Its own name, which it keeps when the flow changes around it.
+    /// Its id, in the graph.
     pub(crate) key: String,
+    /// What it keeps when the flow changes, its own id too: see [`Scene::follow`].
+    pub(crate) number: u64,
     pub(crate) name: String,
     pub(crate) description: Option<String>,
     /// Where it is in the drawing. Of a line it is where its words are.
     pub(crate) place: Rect,
+}
+
+/// How much something that was found matters. The first matters most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Level {
+    Error,
+    Warning,
+    Note,
+}
+
+/// What was found at a part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Flag {
+    /// The gravest of it.
+    pub(crate) level: Level,
+    /// How much of what: "2 errors, 1 warning".
+    pub(crate) count: SharedString,
+    /// Each finding, in full.
+    pub(crate) found: Vec<SharedString>,
+}
+
+impl Flag {
+    pub(crate) fn of(mut found: Vec<(Level, SharedString)>) -> Option<Self> {
+        found.sort_by_key(|(level, _)| *level);
+        let count = |of: Level| found.iter().filter(|(level, _)| *level == of).count();
+        let (errors, warnings, notes) = (count(Level::Error), count(Level::Warning), count(Level::Note));
+        let said = [
+            (errors > 0).then(|| words!("Graph.errors", count = errors)),
+            (warnings > 0).then(|| words!("Graph.warnings", count = warnings)),
+            (notes > 0).then(|| words!("Graph.notes", count = notes)),
+        ];
+        Some(Self {
+            level: found.first()?.0,
+            count: said.into_iter().flatten().collect::<Vec<_>>().join(", ").into(),
+            found: found.into_iter().map(|(_, words)| words).collect(),
+        })
+    }
 }
 
 /// The words on a box.
@@ -67,6 +115,10 @@ pub(crate) struct Scene {
     reaches: Vec<Rect>,
     /// The boxes and lines as they are read: each step, then what leads on from it.
     pub(crate) named: Vec<Named>,
+    /// The number of the next part that comes in.
+    next: u64,
+    /// Where each is in the flow's text.
+    spans: Spans,
 }
 
 /// How a scene is seen.
@@ -77,10 +129,11 @@ pub(crate) struct Look<'a> {
     pub(crate) keyboard: Option<Part>,
     /// What goes on at a step, by its id.
     pub(crate) marks: &'a BTreeMap<String, SharedString>,
+    pub(crate) flags: &'a BTreeMap<Part, Flag>,
 }
 
 impl Scene {
-    pub(crate) fn new(flow: Flow, graph: Arc<Graph>, layout: Arc<Layout>) -> Self {
+    pub(crate) fn new(flow: Flow, graph: Arc<Graph>, layout: Arc<Layout>, spans: Spans) -> Self {
         let written = graph.nodes.iter().map(|node| written_on(&flow, node.kind)).collect();
         let labels = graph.edges.iter().map(|edge| {
             let is_a_person_s = edge.transition.is_some_and(|at| is_by_a_person(&flow, &flow.transitions[at]));
@@ -92,8 +145,79 @@ impl Scene {
             around(points.chain(route.label)).unwrap_or_default()
         });
         let reaches = reaches.collect();
-        let named = named(&flow, &graph, &layout);
-        Self { flow, graph, layout, written, labels, reaches, named }
+        let mut named = named(&flow, &graph, &layout);
+        let mut next = 0;
+        for named in &mut named {
+            named.number = next;
+            next += 1;
+        }
+        Self { flow, graph, layout, written, labels, reaches, named, next, spans }
+    }
+
+    /// Has each part keep the number it has in the scene before this one. A state or an event with another name in the
+    /// place of the old one is the same, renamed: whoever reads the tree hears a change to it, not of one that goes
+    /// and another that comes. Of another flow every one is new.
+    pub(crate) fn follow(&mut self, before: &Self, is_same_flow: bool) {
+        let states = renamed(&ids(&before.flow), &ids(&self.flow));
+        let mut was: HashMap<String, String> = HashMap::new();
+        for (now, then) in &states {
+            was.insert((*now).to_owned(), (*then).to_owned());
+            for (event, then_event) in renamed(&events(&before.flow, then), &events(&self.flow, now)) {
+                was.insert(format!("{now}|{event}"), format!("{then}|{then_event}"));
+            }
+        }
+        let is_box = |part| matches!(part, Part::Box(_));
+        let known: HashMap<_, _> = before
+            .named
+            .iter()
+            .filter(|_| is_same_flow)
+            .map(|named| ((is_box(named.part), &*named.key), named.number))
+            .collect();
+        let mut next = before.next;
+        for named in &mut self.named {
+            let then = match named.part {
+                // the number of the alternative comes last
+                Part::Line(_) => {
+                    named.key.rsplit_once('|').and_then(|(event, which)| Some(format!("{}|{which}", was.get(event)?)))
+                }
+                // what stands for a state that is not there is named by who asks for it
+                Part::Box(_) => Some(was.get(&named.key).unwrap_or(&named.key).clone()),
+            };
+            named.number =
+                then.and_then(|then| known.get(&(is_box(named.part), &*then)).copied()).unwrap_or_else(|| {
+                    next += 1;
+                    next - 1
+                });
+        }
+        self.next = next;
+    }
+
+    /// Where a part is in the flow's text, when the server gave that.
+    pub(crate) fn text_place_of(&self, part: Part) -> Option<&lsp_types::Location> {
+        match part {
+            Part::Box(at) => match self.graph.nodes[at].kind {
+                Kind::State(at) => self.flow.states[at].place.as_ref(),
+                Kind::Missing(at) => self.flow.transitions[at].place.as_ref(),
+                Kind::Start => None,
+            },
+            Part::Line(at) => self.flow.transitions[self.graph.edges[at].transition?].place.as_ref(),
+        }
+    }
+
+    /// The box of a step, by its id.
+    pub(crate) fn box_of(&self, step: &str) -> Option<Part> {
+        self.graph.nodes.iter().position(|node| self.step(node.kind) == Some(step)).map(Part::Box)
+    }
+
+    /// The part a place of the flow's text is of: a transition, or the step around it.
+    pub(crate) fn part_at(&self, place: lsp_types::Position) -> Option<Part> {
+        match self.spans.at(place)? {
+            Element::State(at) => self.box_of(&self.flow.states[at].id),
+            Element::Transition(at) => {
+                let line = self.graph.edges.iter().position(|edge| edge.transition == Some(at));
+                line.map(Part::Line).or_else(|| self.box_of(&self.flow.transitions[at].from))
+            }
+        }
     }
 
     /// The place of the whole drawing.
@@ -214,6 +338,9 @@ impl Scene {
             brush.ring(place, theme.ring, window);
         }
         if scale < OVERVIEW {
+            if let Some(flag) = look.flags.get(&part) {
+                brush.dot(flag, Point { x: place.x + place.width / 2., y: place.y + place.height / 2. }, window, cx);
+            }
             return;
         }
         brush.block(place, 4., ground, (1., border), BorderStyle::Solid, window);
@@ -234,6 +361,9 @@ impl Scene {
             middle.x += 8.;
         }
         brush.write(words, &Hand { size: 11., colour: text, ..Hand::default() }, middle, window, cx);
+        if let Some(flag) = look.flags.get(&part) {
+            brush.flag(flag, Point { x: place.x + place.width - 4., y: place.y - 11. }, window, cx);
+        }
     }
 
     #[expect(clippy::too_many_arguments, reason = "a painter is given the window, the app and what it paints with")]
@@ -265,6 +395,10 @@ impl Scene {
         if state.is_none() {
             border = (1.5, theme.danger.opacity(opacity));
         }
+        let flag = look.flags.get(&part);
+        if let Some(flag) = flag.filter(|flag| flag.level != Level::Note) {
+            border = (1.5, flag_colour(flag.level, cx).opacity(opacity));
+        }
         if look.chosen == Some(part) {
             border = (2., accent);
         }
@@ -280,6 +414,9 @@ impl Scene {
         }
         if look.keyboard == Some(part) {
             brush.ring(if mark.is_some() { grown(place, 6.) } else { place }, theme.ring, window);
+        }
+        if let Some(flag) = flag.filter(|_| scale < OVERVIEW) {
+            brush.dot(flag, Point { x: place.x + place.width, y: place.y }, window, cx);
         }
         if scale < WORDLESS {
             return;
@@ -301,6 +438,12 @@ impl Scene {
             let chip = Point { x: place.x + 10., y: place.y - 8. };
             brush.chip(by, &hand, chip, (cx.theme().background.opacity(opacity), border.1), window, cx);
         }
+        if let Some(flag) = flag {
+            // it ends where the box does: the other corner says who takes the step
+            let width = brush.width_of(&flag.count, window, cx);
+            let corner = Point { x: place.x + place.width - width + 8., y: place.y - 8. };
+            brush.flag(flag, corner, window, cx);
+        }
         if let Some(mark) = mark {
             let hand = Hand { size: 11., colour: cx.theme().primary_foreground, ..Hand::default() };
             let chip = Point { x: place.x + 4., y: place.y + place.height - 4. };
@@ -311,31 +454,42 @@ impl Scene {
     /// Paints the whole of it small, without a word, and round the part in view a frame.
     pub(crate) fn paint_small(
         &self,
-        viewport: Viewport,
+        look: &Look<'_>,
         frame: Option<Rect>,
-        marks: &BTreeMap<String, SharedString>,
         bounds: Bounds<Pixels>,
         window: &mut Window,
         cx: &App,
     ) {
         let theme = cx.theme();
+        let &Look { viewport, marks, flags, .. } = look;
         let brush = Brush { at: bounds.origin, viewport };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             window.paint_layer(|window| {
                 for route in &self.layout.edges {
                     brush.line(&route.points, theme.muted_foreground.opacity(0.5), 0., window);
                 }
-                for (node, place) in self.graph.nodes.iter().zip(&self.layout.nodes) {
+                for (at, (node, place)) in self.graph.nodes.iter().zip(&self.layout.nodes).enumerate() {
                     let is_marked = self.step(node.kind).is_some_and(|id| marks.contains_key(id));
                     let least = 2. / viewport.scale;
                     let place = Rect { width: place.width.max(least), height: place.height.max(least), ..*place };
                     // a marked one is larger too, for whom the colour says nothing
-                    let (place, colour) = match (is_marked, node.kind) {
-                        (true, _) => (grown(place, 3. / viewport.scale), theme.primary),
-                        (false, Kind::Missing(_)) => (place, theme.danger),
-                        (false, _) => (place, theme.muted_foreground),
+                    let larger = grown(place, 3. / viewport.scale);
+                    let (place, colour) = match (is_marked, flags.get(&Part::Box(at)), node.kind) {
+                        (true, ..) => (larger, theme.primary),
+                        (false, Some(flag), _) if flag.level != Level::Note => (larger, flag_colour(flag.level, cx)),
+                        (false, _, Kind::Missing(_)) => (place, theme.danger),
+                        (false, ..) => (place, theme.muted_foreground),
                     };
                     window.paint_quad(fill(brush.bounds(place), colour));
+                }
+                for (part, flag) in flags.iter().filter(|(_, flag)| flag.level != Level::Note) {
+                    // that of a step is in its box
+                    let Part::Line(at) = part else { continue };
+                    let Some(label) = self.layout.edges[*at].label else { continue };
+                    let least = 5. / viewport.scale;
+                    let (x, y) = (label.x + label.width / 2. - least / 2., label.y + label.height / 2. - least / 2.);
+                    let place = Rect { x, y, width: least, height: least };
+                    window.paint_quad(fill(brush.bounds(place), flag_colour(flag.level, cx)));
                 }
                 if let Some(frame) = frame {
                     let within = Rect { x: 0., y: 0., width: bounds_width(bounds), height: bounds_height(bounds) };
@@ -358,6 +512,14 @@ impl Scene {
                 }
             });
         });
+    }
+}
+
+fn flag_colour(level: Level, cx: &App) -> Hsla {
+    match level {
+        Level::Error => cx.theme().danger,
+        Level::Warning => cx.theme().warning,
+        Level::Note => cx.theme().muted_foreground,
     }
 }
 
@@ -486,6 +648,26 @@ impl Brush {
         self.write(words, hand, middle, window, cx);
     }
 
+    /// What was found at a part, where the words would be too small to read: a shape that nothing else has.
+    fn dot(&self, flag: &Flag, middle: Point, window: &mut Window, cx: &App) {
+        let place = Rect { x: middle.x - 12., y: middle.y - 12., width: 24., height: 24. };
+        let border = (3., cx.theme().background);
+        self.block(place, 12., flag_colour(flag.level, cx), border, BorderStyle::Solid, window);
+    }
+
+    /// What was found at a part, on a chip of its own. It is as clear at a part that is dimmed.
+    fn flag(&self, flag: &Flag, corner: Point, window: &mut Window, cx: &mut App) {
+        let (colour, ground) = (cx.theme().foreground, cx.theme().background);
+        let border = flag_colour(flag.level, cx);
+        self.chip(&flag.count, &Hand { size: FLAG, colour, ..Hand::default() }, corner, (ground, border), window, cx);
+    }
+
+    /// How wide the chip of a flag with these words is, in the drawing.
+    fn width_of(&self, words: &SharedString, window: &Window, cx: &App) -> f64 {
+        let (line, _) = self.shaped(words, &Hand { size: FLAG, ..Hand::default() }, window, cx);
+        f64::from(f32::from(line.width)) / self.viewport.scale + 12.
+    }
+
     /// Words in their size on screen, to half a pixel: while a zoom goes on, most frames then have their letters from
     /// the frame before.
     fn shaped(&self, words: &SharedString, hand: &Hand, window: &Window, cx: &App) -> (gpui_kit::ShapedLine, Pixels) {
@@ -545,6 +727,36 @@ fn away(at: Point, a: Point, b: Point) -> f64 {
     (at.x - a.x - across * along).hypot(at.y - a.y - down * along)
 }
 
+fn ids(flow: &Flow) -> Vec<&str> {
+    flow.states.iter().map(|state| &*state.id).collect()
+}
+
+/// The events a state has transitions on, as a line's id names them.
+fn events<'a>(flow: &'a Flow, state: &str) -> Vec<&'a str> {
+    let mut events: Vec<_> = flow
+        .transitions
+        .iter()
+        .filter(|transition| transition.from == state)
+        .map(|transition| transition.event.as_deref().unwrap_or("always"))
+        .collect();
+    events.dedup();
+    events
+}
+
+/// Each name of now with the one it had before: its own where that was there, or else the one whose place it took.
+fn renamed<'a>(then: &[&'a str], now: &[&'a str]) -> Vec<(&'a str, &'a str)> {
+    let mut pairs: Vec<_> = now.iter().filter(|name| then.contains(name)).map(|name| (*name, *name)).collect();
+    let of = |names: &[&'a str], range: Range<usize>| names[range].to_vec();
+    for op in similar::capture_diff_slices(Algorithm::Myers, then, now) {
+        if matches!(op, DiffOp::Replace { .. }) && op.old_range().len() == op.new_range().len() {
+            let both = of(then, op.old_range()).into_iter().zip(of(now, op.new_range()));
+            // one that only moved is no new name
+            pairs.extend(both.filter(|(was, is)| !now.contains(was) && !then.contains(is)).map(|(was, is)| (is, was)));
+        }
+    }
+    pairs
+}
+
 /// A line of text holds no line's end.
 fn one_line(text: &str) -> SharedString {
     text.split_whitespace().collect::<Vec<_>>().join(" ").into()
@@ -560,7 +772,7 @@ fn is_the_app_s(state: &State) -> bool {
 }
 
 /// Who takes a step, as the panel says it.
-fn taken_by(by: &str) -> SharedString {
+pub(crate) fn taken_by(by: &str) -> SharedString {
     match by {
         "human" => words!("Graph.byPerson"),
         "ai" => words!("Graph.byAi"),
@@ -611,7 +823,14 @@ fn named(flow: &Flow, graph: &Graph, layout: &Layout) -> Vec<Named> {
             Kind::Missing(_) => (vec![words!("Graph.missing")], None),
         };
         let name = [title(at)].into_iter().chain(said.iter().map(ToString::to_string)).collect::<Vec<_>>().join(", ");
-        named.push(Named { part: Part::Box(at), key: node.id.clone(), name, description, place: layout.nodes[at] });
+        named.push(Named {
+            part: Part::Box(at),
+            key: node.id.clone(),
+            number: 0,
+            name,
+            description,
+            place: layout.nodes[at],
+        });
 
         for (line, edge) in graph.edges.iter().enumerate().filter(|(_, edge)| edge.from == at) {
             let Some(transition) = edge.transition.map(|at| &flow.transitions[at]) else { continue };
@@ -628,6 +847,7 @@ fn named(flow: &Flow, graph: &Graph, layout: &Layout) -> Vec<Named> {
             named.push(Named {
                 part: Part::Line(line),
                 key: edge.id.clone(),
+                number: 0,
                 name,
                 description: transition.say.clone(),
                 place: route.label.unwrap_or_else(middle),
@@ -635,4 +855,38 @@ fn named(flow: &Flow, graph: &Graph, layout: &Layout) -> Vec<Named> {
         }
     }
     named
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Flag, Level, renamed};
+
+    #[test]
+    fn a_name_in_the_place_of_another_is_that_one_renamed() {
+        for (then, now, pairs) in [
+            (vec!["a", "b", "c"], vec!["a", "x", "c"], vec![("a", "a"), ("c", "c"), ("x", "b")]),
+            (vec!["a", "b", "c"], vec!["x", "y", "c"], vec![("c", "c"), ("x", "a"), ("y", "b")]),
+            // one that comes or goes is no new name
+            (vec!["a", "b"], vec!["a", "x", "b"], vec![("a", "a"), ("b", "b")]),
+            (vec!["a", "b", "c"], vec!["a", "c"], vec![("a", "a"), ("c", "c")]),
+            // two for one: which it would be is not known
+            (vec!["a", "b"], vec!["a", "x", "y"], vec![("a", "a")]),
+            // two that changed places
+            (vec!["a", "b"], vec!["b", "a"], vec![("a", "a"), ("b", "b")]),
+            (vec![], vec!["a"], vec![]),
+        ] {
+            let mut found = renamed(&then, &now);
+            found.sort_unstable();
+            assert_eq!(found, pairs, "{then:?} to {now:?}");
+        }
+    }
+
+    #[test]
+    fn a_flag_counts_what_was_found_the_gravest_first() {
+        let found = [(Level::Note, "c"), (Level::Error, "a"), (Level::Warning, "w"), (Level::Error, "b")];
+        let flag = Flag::of(found.map(|(level, words)| (level, words.into())).to_vec()).expect("something was found");
+        assert_eq!((flag.level, &*flag.count), (Level::Error, "2 errors, 1 warning, 1 note"));
+        assert_eq!(flag.found, ["a", "b", "w", "c"]);
+        assert_eq!(Flag::of(Vec::new()), None);
+    }
 }

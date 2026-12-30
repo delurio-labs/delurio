@@ -784,14 +784,23 @@ impl FilePanel {
     }
 
     /// Shows the file as its text, or the flow it is of as a graph.
-    pub(crate) fn show_view(&mut self, view: View, cx: &mut Context<'_, Self>) {
-        if self.view != view {
-            self.view = view;
-            if view == View::Graph {
-                self.graph.get_or_insert_with(|| cx.new(GraphView::new));
-            }
-            cx.notify();
+    /// Gives the graph when it was not there before.
+    pub(crate) fn show_view(&mut self, view: View, cx: &mut Context<'_, Self>) -> Option<Entity<GraphView>> {
+        if self.view == view {
+            return None;
         }
+        self.view = view;
+        cx.notify();
+        match view {
+            // what was chosen in the graph is where the caret is now
+            View::Text => self.keeps_caret = true,
+            View::Graph if self.graph.is_none() => {
+                self.graph = Some(cx.new(GraphView::new));
+                return self.graph.clone();
+            }
+            View::Graph => {}
+        }
+        None
     }
 
     /// The graph of the flow the file is of, once it was asked to be shown.
@@ -988,6 +997,7 @@ impl FilePanel {
     /// Puts another text in the editor. The caret and the view stay where they were, as far as the text goes, and the
     /// keyboard where it is.
     fn show(&mut self, text: String, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let before = self.caret(cx);
         self.editor.update(cx, |editor, cx| {
             let caret = same_place(&editor.value(), editor.cursor(), &text);
             let scrolled = editor.scroll_offset();
@@ -996,6 +1006,10 @@ impl FilePanel {
             editor.set_scroll_offset(scrolled, cx);
             self.known = editor.text().clone();
         });
+        if let Some(graph) = &self.graph {
+            let now = self.caret(cx);
+            graph.update(cx, |graph, _| graph.caret_moved_by_itself(before, now));
+        }
         self.mark_found(cx);
     }
 
