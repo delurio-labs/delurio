@@ -1,0 +1,21 @@
+[package]
+name = "delurio-record"
+description = "What agents did in a repository that has graphs, and what each act rests on: the record the CLI writes on a person's machine and the desktop editor reads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+# none of its own, and said so: Cargo otherwise asks why the desktop's workspace, which takes this crate by path, does
+# not give it its lints, in every build there
+[lints]
