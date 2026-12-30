@@ -6,7 +6,7 @@ use delurio_desktop::{
     settings,
     theme::{Choice, choice},
 };
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, accesskit::Action, px, size, test::TestWindowExt as _};
 
 use crate::support::{Desk, main_key};
 
@@ -135,4 +135,18 @@ async fn a_change_that_cannot_be_written_holds_and_says_so(cx: &mut TestAppConte
     assert_eq!(read(&path), "version = 2\n");
     let said = tree(&mut window, &path);
     assert!(said.contains("A later version of this app wrote desktop.toml"), "{said}");
+}
+
+#[gpui_kit::test]
+async fn a_choice_out_of_sight_is_made_as_one_in_sight_is(cx: &mut TestAppContext) {
+    let (dir, path) = app(None, cx);
+    let mut desk = shop(&dir, cx).await;
+    let mut window = Desk::settings(&mut desk, cx);
+    window.cx.simulate_resize(size(px(480.), px(120.)));
+    window.draw();
+    let choice = window.cx.update(|window, _| window.find("downloads-off").bounds());
+    assert!(choice.top() > px(120.), "it is out of sight: {choice:?}");
+    let off = window.node("RadioButton", "Don't download them");
+    window.ask(Action::Click, off);
+    assert_eq!(read(&path), "version = 1\ndownloads = \"off\"\n");
 }
