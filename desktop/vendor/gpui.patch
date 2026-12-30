@@ -16,6 +16,27 @@ index 2a48c82..05bd45e 100644
      /// Draw an element to the window. Useful for simulating events or actions
      pub fn draw<E>(
          &mut self,
+diff --git a/src/elements/div.rs b/src/elements/div.rs
+index 7d67693..00d78c4 100644
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2700,6 +2700,16 @@ impl Interactivity {
+                                                 );
+                                             }
+ 
++                                            if window.a11y.is_active()
++                                                && !self.click_listeners.is_empty()
++                                                && let Some(global_id) = global_id
++                                            {
++                                                window.a11y.clicks.insert(
++                                                    global_id.accesskit_node_id(),
++                                                    (hitbox.clone(), self.click_listeners.clone()),
++                                                );
++                                            }
++
+                                             self.paint_mouse_listeners(
+                                                 hitbox,
+                                                 element_state.as_mut(),
 diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
 index 23603da..31b1ca0 100644
 --- a/src/platform/test/window.rs
@@ -196,7 +217,7 @@ index e184c3f..2039c56 100644
      let children: Vec<String> = node
          .children()
 diff --git a/src/window/a11y.rs b/src/window/a11y.rs
-index 882e661..78a8fd0 100644
+index 882e661..7d9abd7 100644
 --- a/src/window/a11y.rs
 +++ b/src/window/a11y.rs
 @@ -111,7 +111,7 @@ use smallvec::SmallVec;
@@ -220,7 +241,7 @@ index 882e661..78a8fd0 100644
  /// Per-window accessibility state.
  ///
  /// Manages the AccessKit tree that is built each frame and the mappings
-@@ -147,10 +152,21 @@ pub(crate) struct A11y {
+@@ -147,10 +152,24 @@ pub(crate) struct A11y {
      /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
      /// determine whether we should actually send the finished [`TreeUpdate`].
      active_this_frame: bool,
@@ -234,15 +255,18 @@ index 882e661..78a8fd0 100644
      pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
      pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
      pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
-+    /// The same three of the last frame, and [`A11yNodeBuilder::child_action_listeners`], for the views that are not drawn again.
++    /// What a click runs on each element that takes one, and where it is drawn.
++    pub(crate) clicks: FxHashMap<NodeId, (Hitbox, Vec<ClickListener>)>,
++    /// The same four of the last frame, and [`A11yNodeBuilder::child_action_listeners`], for the views that are not drawn again.
 +    last_focus_ids: FxHashMap<NodeId, FocusId>,
 +    last_node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
 +    last_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
 +    last_child_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yChildActionListener)>>,
++    last_clicks: FxHashMap<NodeId, (Hitbox, Vec<ClickListener>)>,
      /// The window's title, used to label the root node so assistive
      /// technology can tell windows apart.
      window_title: Option<SharedString>,
-@@ -168,6 +184,7 @@ pub(crate) struct A11y {
+@@ -168,6 +187,7 @@ pub(crate) struct A11y {
  impl A11y {
      pub(crate) fn new(
          active_flag: Arc<AtomicBool>,
@@ -250,7 +274,7 @@ index 882e661..78a8fd0 100644
          force_disabled: bool,
          window_title: Option<SharedString>,
      ) -> Self {
-@@ -175,10 +192,17 @@ impl A11y {
+@@ -175,10 +195,19 @@ impl A11y {
              force_disabled,
              active_flag,
              active_this_frame: false,
@@ -261,14 +285,16 @@ index 882e661..78a8fd0 100644
              focus_ids: FxHashMap::default(),
              node_bounds: FxHashMap::default(),
              action_listeners: FxHashMap::default(),
++            clicks: FxHashMap::default(),
 +            last_focus_ids: FxHashMap::default(),
 +            last_node_bounds: FxHashMap::default(),
 +            last_action_listeners: FxHashMap::default(),
 +            last_child_action_listeners: FxHashMap::default(),
++            last_clicks: FxHashMap::default(),
              window_title,
              last_focus_without_node: None,
              debug: debug::A11yDebug::default(),
-@@ -275,27 +299,122 @@ impl A11y {
+@@ -275,27 +304,126 @@ impl A11y {
  
      /// Clear per-frame state and push the root node to start a new frame.
      pub(crate) fn begin_frame(&mut self) {
@@ -278,6 +304,7 @@ index 882e661..78a8fd0 100644
 +        self.last_focus_ids = std::mem::take(&mut self.focus_ids);
 +        self.last_node_bounds = std::mem::take(&mut self.node_bounds);
 +        self.last_action_listeners = std::mem::take(&mut self.action_listeners);
++        self.last_clicks = std::mem::take(&mut self.clicks);
 +        self.last_child_action_listeners = std::mem::take(&mut self.nodes.child_action_listeners);
          self.nodes.begin_frame(self.window_title.as_ref());
      }
@@ -315,6 +342,9 @@ index 882e661..78a8fd0 100644
 +            }
 +            if let Some(listeners) = self.last_action_listeners.remove(&id) {
 +                self.action_listeners.insert(id, listeners);
++            }
++            if let Some(click) = self.last_clicks.remove(&id) {
++                self.clicks.insert(id, click);
 +            }
 +            if let Some(listeners) = self.last_child_action_listeners.remove(&id) {
 +                self.nodes.child_action_listeners.insert(id, listeners);
@@ -399,7 +429,7 @@ index 882e661..78a8fd0 100644
      pub(crate) fn debug_tree_json(&self) -> Option<String> {
          self.debug.to_json()
      }
-@@ -346,6 +465,14 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -346,6 +474,14 @@ impl<'a> A11ySubtreeBuilder<'a> {
      /// Returns `false` if a node with this id is already present in the tree,
      /// in which case the node is discarded.
      pub fn push_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
@@ -414,7 +444,7 @@ index 882e661..78a8fd0 100644
          let pushed = self.nodes.push_leaf(id, node);
          #[cfg(debug_assertions)]
          if pushed {
-@@ -362,6 +489,30 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -362,6 +498,30 @@ impl<'a> A11ySubtreeBuilder<'a> {
          pushed
      }
  
@@ -445,7 +475,7 @@ index 882e661..78a8fd0 100644
      /// A mutable reference to the parent node.
      pub fn parent_node(&mut self) -> &mut accesskit::Node {
          self.nodes
-@@ -370,12 +521,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
+@@ -370,12 +530,16 @@ impl<'a> A11ySubtreeBuilder<'a> {
      }
  }
  
@@ -465,7 +495,7 @@ index 882e661..78a8fd0 100644
      seen_ids: FxHashSet<NodeId>,
      /// The node that GPUI considers focused. Note that this may be different to
      /// what is reported to accesskit - see [`Self::active_descendant`]
-@@ -385,6 +540,8 @@ pub(crate) struct A11yNodeBuilder {
+@@ -385,6 +549,8 @@ pub(crate) struct A11yNodeBuilder {
      /// pattern, which allows a focused container to act as if a descendant is
      /// focused.
      active_descendant: Option<NodeId>,
@@ -474,7 +504,7 @@ index 882e661..78a8fd0 100644
      #[cfg(debug_assertions)]
      node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
  }
-@@ -398,6 +555,7 @@ impl A11yNodeBuilder {
+@@ -398,6 +564,7 @@ impl A11yNodeBuilder {
              seen_ids: FxHashSet::default(),
              focus: None,
              active_descendant: None,
@@ -482,7 +512,7 @@ index 882e661..78a8fd0 100644
              #[cfg(debug_assertions)]
              node_info: FxHashMap::default(),
          }
-@@ -441,12 +599,25 @@ impl A11yNodeBuilder {
+@@ -441,12 +608,25 @@ impl A11yNodeBuilder {
          true
      }
  
@@ -509,7 +539,7 @@ index 882e661..78a8fd0 100644
          if !self.can_push(id) {
              return false;
          }
-@@ -468,7 +639,7 @@ impl A11yNodeBuilder {
+@@ -468,7 +648,7 @@ impl A11yNodeBuilder {
          debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
  
          if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
@@ -518,7 +548,7 @@ index 882e661..78a8fd0 100644
          }
      }
  
-@@ -543,7 +714,7 @@ impl A11yNodeBuilder {
+@@ -543,7 +723,7 @@ impl A11yNodeBuilder {
          self.focus = Some(id);
      }
  
@@ -527,7 +557,7 @@ index 882e661..78a8fd0 100644
          // Stack should contain only the root node
          debug_assert_eq!(self.ids_stack.len(), 1);
          debug_assert_eq!(self.ids_stack[0], ROOT_NODE_ID);
-@@ -559,7 +730,7 @@ impl A11yNodeBuilder {
+@@ -559,7 +739,7 @@ impl A11yNodeBuilder {
          // Pop remaining nodes (should just be the root).
          while !self.ids_stack.is_empty() {
              if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
@@ -536,7 +566,7 @@ index 882e661..78a8fd0 100644
              }
          }
  
-@@ -578,43 +749,34 @@ impl A11yNodeBuilder {
+@@ -578,43 +758,34 @@ impl A11yNodeBuilder {
          };
  
          let nodes = std::mem::take(&mut self.all_nodes);
@@ -590,7 +620,7 @@ index 882e661..78a8fd0 100644
                      .count();
                  log::error!(
                      "a11y: Node {:?} references {} children not present in the tree. \
-@@ -625,13 +787,13 @@ impl A11yNodeBuilder {
+@@ -625,13 +796,13 @@ impl A11yNodeBuilder {
                  let valid: Vec<NodeId> = children
                      .iter()
                      .copied()
@@ -607,7 +637,7 @@ index 882e661..78a8fd0 100644
      }
  }
  
-@@ -655,7 +817,13 @@ mod tests {
+@@ -655,7 +826,13 @@ mod tests {
      }
  
      fn new_a11y() -> A11y {
@@ -622,7 +652,7 @@ index 882e661..78a8fd0 100644
          a11y.begin_frame();
          a11y
      }
-@@ -664,7 +832,12 @@ mod tests {
+@@ -664,7 +841,12 @@ mod tests {
      fn accessibility_enabled_is_independent_of_activation() {
          for force_disabled in [false, true] {
              for active in [false, true] {
@@ -636,7 +666,7 @@ index 882e661..78a8fd0 100644
                  a11y.sync_active_flag();
  
                  assert_eq!(a11y.is_enabled(), !force_disabled);
-@@ -901,7 +1074,7 @@ mod tests {
+@@ -901,7 +1083,7 @@ mod tests {
          a11y.nodes.pop(); // c
          a11y.nodes.pop(); // b
  
@@ -646,7 +676,7 @@ index 882e661..78a8fd0 100644
      }
  }
 diff --git a/src/window.rs b/src/window.rs
-index 1e993e6..211bd3f 100644
+index 1e993e6..3a1de60 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -1084,6 +1084,7 @@ pub(crate) struct PrepaintStateIndex {
@@ -721,7 +751,7 @@ index 1e993e6..211bd3f 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -8086,6 +8091,26 @@ impl Window {
+@@ -8086,11 +8091,56 @@ impl Window {
              }
          }
  
@@ -748,3 +778,33 @@ index 1e993e6..211bd3f 100644
          // Fall back to built-in action handling.
          match request.action {
              accesskit::Action::Click => {
+                 if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
+                     let center = bounds.center();
++                    // A click where an element would be, had it not been scrolled out of
++                    // sight, is on something else or on nothing.
++                    if let Some((hitbox, listeners)) = self.a11y.clicks.get(&request.target_node)
++                        && !hitbox.content_mask.bounds.contains(&center)
++                    {
++                        let click = crate::ClickEvent::Mouse(crate::MouseClickEvent {
++                            down: crate::MouseDownEvent {
++                                button: MouseButton::Left,
++                                position: center,
++                                modifiers: Modifiers::default(),
++                                click_count: 1,
++                                first_mouse: false,
++                            },
++                            up: MouseUpEvent {
++                                button: MouseButton::Left,
++                                position: center,
++                                modifiers: Modifiers::default(),
++                                click_count: 1,
++                            },
++                        });
++                        for listener in listeners.clone() {
++                            listener(&click, self, cx);
++                        }
++                        return;
++                    }
+                     let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
+                         button: MouseButton::Left,
+                         position: center,

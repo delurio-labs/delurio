@@ -2700,6 +2700,16 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            if window.a11y.is_active()
+                                                && !self.click_listeners.is_empty()
+                                                && let Some(global_id) = global_id
+                                            {
+                                                window.a11y.clicks.insert(
+                                                    global_id.accesskit_node_id(),
+                                                    (hitbox.clone(), self.click_listeners.clone()),
+                                                );
+                                            }
+
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),

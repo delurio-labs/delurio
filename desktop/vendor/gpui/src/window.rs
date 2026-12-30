@@ -8116,6 +8116,31 @@ impl Window {
             accesskit::Action::Click => {
                 if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
                     let center = bounds.center();
+                    // A click where an element would be, had it not been scrolled out of
+                    // sight, is on something else or on nothing.
+                    if let Some((hitbox, listeners)) = self.a11y.clicks.get(&request.target_node)
+                        && !hitbox.content_mask.bounds.contains(&center)
+                    {
+                        let click = crate::ClickEvent::Mouse(crate::MouseClickEvent {
+                            down: crate::MouseDownEvent {
+                                button: MouseButton::Left,
+                                position: center,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                                first_mouse: false,
+                            },
+                            up: MouseUpEvent {
+                                button: MouseButton::Left,
+                                position: center,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                            },
+                        });
+                        for listener in listeners.clone() {
+                            listener(&click, self, cx);
+                        }
+                        return;
+                    }
                     let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
                         button: MouseButton::Left,
                         position: center,

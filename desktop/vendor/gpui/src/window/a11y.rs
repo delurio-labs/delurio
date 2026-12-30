@@ -162,11 +162,14 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
-    /// The same three of the last frame, and [`A11yNodeBuilder::child_action_listeners`], for the views that are not drawn again.
+    /// What a click runs on each element that takes one, and where it is drawn.
+    pub(crate) clicks: FxHashMap<NodeId, (Hitbox, Vec<ClickListener>)>,
+    /// The same four of the last frame, and [`A11yNodeBuilder::child_action_listeners`], for the views that are not drawn again.
     last_focus_ids: FxHashMap<NodeId, FocusId>,
     last_node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     last_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     last_child_action_listeners: FxHashMap<NodeId, Vec<(Action, A11yChildActionListener)>>,
+    last_clicks: FxHashMap<NodeId, (Hitbox, Vec<ClickListener>)>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
     window_title: Option<SharedString>,
@@ -199,10 +202,12 @@ impl A11y {
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
+            clicks: FxHashMap::default(),
             last_focus_ids: FxHashMap::default(),
             last_node_bounds: FxHashMap::default(),
             last_action_listeners: FxHashMap::default(),
             last_child_action_listeners: FxHashMap::default(),
+            last_clicks: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
@@ -302,6 +307,7 @@ impl A11y {
         self.last_focus_ids = std::mem::take(&mut self.focus_ids);
         self.last_node_bounds = std::mem::take(&mut self.node_bounds);
         self.last_action_listeners = std::mem::take(&mut self.action_listeners);
+        self.last_clicks = std::mem::take(&mut self.clicks);
         self.last_child_action_listeners = std::mem::take(&mut self.nodes.child_action_listeners);
         self.nodes.begin_frame(self.window_title.as_ref());
     }
@@ -336,6 +342,9 @@ impl A11y {
             }
             if let Some(listeners) = self.last_action_listeners.remove(&id) {
                 self.action_listeners.insert(id, listeners);
+            }
+            if let Some(click) = self.last_clicks.remove(&id) {
+                self.clicks.insert(id, click);
             }
             if let Some(listeners) = self.last_child_action_listeners.remove(&id) {
                 self.nodes.child_action_listeners.insert(id, listeners);
