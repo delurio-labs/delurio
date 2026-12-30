@@ -247,7 +247,14 @@ fn show(args: &[String]) -> Result<(), Stop> {
     let asking = asking(&asked)?;
     let id = &asked.words[0];
     let act = asking.reader.acts().get(id).ok_or_else(|| Stop::NoSuch(format!("the record has no act {id}")))?;
-    let told = parsing_once(|| asking.told(act, &mut asking.answerer()));
+    // an act of another repository has its graphs there
+    let elsewhere = (asked.graphs.is_empty() && !act.checkout.is_of(&asking.here))
+        .then(|| (act.checkout.folder.as_str(), graph_folders(&act.checkout.folder)));
+    let mut answerer = match &elsewhere {
+        Some((there, folders)) => Answerer::new(there, folders, &asking.record.readings()),
+        None => asking.answerer(),
+    };
+    let told = parsing_once(|| asking.told(act, &mut answerer));
     let lines_not_read = asking.lines_not_read();
     if asked.json {
         let repository = asking.here.folder.as_str();
