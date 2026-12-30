@@ -51,6 +51,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["platform-veri
 accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
 gpui = { path = "vendor/gpui" }
 gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

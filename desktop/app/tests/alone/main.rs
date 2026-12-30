@@ -8,7 +8,7 @@ mod support;
 use std::{collections::BTreeMap, panic};
 
 use delurio_desktop::{crash, diagnostics, logs, settings};
-use gpui_kit::TestAppContext;
+use gpui_kit::{TestAppContext, accesskit::Action};
 
 use support::Desk;
 
@@ -70,6 +70,21 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
         }
         desk.press("escape");
     }
+    // the search box is gpui-kit's own, and so are its words
+    desk.press(&support::main_key("f"));
+    let found = desk.node("Button", "Değiştirmeyi göster");
+    desk.ask(Action::Click, found);
+    let tree = desk.tree();
+    let kit = ["Find", "Replace with", "Match Case", "Whole Word", "Show Replace", "Previous Match", "Next Match"];
+    let kit = kit.into_iter().chain(["Close", "Replace", "Replace All"]).map(str::to_owned);
+    assert_turkish(&tree, &english.iter().cloned().chain(kit).collect::<Vec<_>>());
+    for name in ["Bul", "Yerine", "Tam sözcük", "Önceki eşleşme", "Sonraki eşleşme", "Kapat", "Tümünü değiştir"]
+    {
+        assert!(tree.contains(&format!("\"{name}\"")), "no {name} in\n{tree}");
+    }
+    let unnamed = |line: &&str| line.trim_start().strip_prefix("Button").is_some_and(|rest| !rest.starts_with(" \""));
+    assert_eq!(tree.lines().find(unnamed), None, "a button with no name in\n{tree}");
+    desk.press("escape");
     // the question before edits are lost
     desk.press(&support::main_key("w"));
     assert!(desk.tree().contains("Kapatmadan önce değişiklikler kaydedilsin mi?"), "{}", desk.tree());
