@@ -114,8 +114,10 @@ impl Readings {
         file::make_folder(&self.folder)?;
         let _held = self.lock()?;
         self.erase_expired(at)?;
+        // what a session saw once it need not be said to see again: an agent opens the same file many times
+        let seen = if how == ReadHow::FileRead { self.digests_of(session)? } else { HashSet::new() };
         let mut lines = String::new();
-        for read in read {
+        for read in read.iter().filter(|r| !seen.contains(&r.digest)) {
             let line = Line {
                 session: session.to_string(),
                 clause: read.clause.clone(),
@@ -127,7 +129,14 @@ impl Readings {
             lines += &serde_json::to_string(&line)?;
             lines.push('\n');
         }
-        file::append(&self.file(), &lines)
+        if lines.is_empty() { Ok(()) } else { file::append(&self.file(), &lines) }
+    }
+
+    /// the texts the session was given: a digest is of the clause's name and graph too
+    fn digests_of(&self, session: &str) -> io::Result<HashSet<String>> {
+        let bytes = file::read(&self.file())?;
+        let lines = holding(&bytes, session).filter_map(line_of).filter(|line| line.session == session);
+        Ok(lines.map(|line| line.digest).collect())
     }
 
     /// Erases what is older than 90 days, where there is a record: a run that keeps nothing does it too.
@@ -156,8 +165,9 @@ impl Readings {
     pub(crate) fn before(&self, session: &str, clause: &Clause, digest: &str, before: Time) -> Option<Reading> {
         let of = |r: &Reading| r.session == session && r.clause == *clause && r.digest == digest && r.at < before;
         // a record that cannot be read tells no reading, and the evidence is then kept as given
-        let readings = self.all().ok()?;
-        readings.into_iter().filter(of).max_by_key(|r| (r.how == ReadHow::Asked, r.at))
+        let bytes = file::read(&self.file()).ok()?;
+        let readings = holding(&bytes, digest).filter_map(line_of).map(Reading::from);
+        readings.filter(of).max_by_key(|r| (r.how == ReadHow::Asked, r.at))
     }
 
     /// Erases every reading.
@@ -212,6 +222,12 @@ impl Readings {
         }
         file::replace(&self.file(), &content)
     }
+}
+
+/// the lines with `word` in them: the others are not parsed, as most of a long record is of other sessions
+fn holding<'b>(bytes: &'b [u8], word: &'b str) -> impl Iterator<Item = &'b [u8]> {
+    let has = move |line: &&[u8]| std::str::from_utf8(line).is_ok_and(|line| line.contains(word));
+    bytes.split(|b| *b == b'\n').filter(has)
 }
 
 fn line_of(line: &[u8]) -> Option<Line> {

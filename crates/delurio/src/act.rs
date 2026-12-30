@@ -2,6 +2,10 @@
 //! and its end. What is refused says why and exits 2; a record that cannot be written, or a repository without graphs,
 //! is said and exits 0, as no agent's work stops for it (D:record-stops-nothing).
 
+mod event;
+mod hook;
+mod patch;
+
 use std::io::Write;
 use std::path::Path;
 
@@ -9,8 +13,8 @@ use delurio_core::affected::{ChangedFile, inside};
 use delurio_core::cite::graphs::Miss;
 use delurio_core::nodepath::resolve1;
 use delurio_record::{
-    Act, Checkout, Found, Judge, Kind, Link, NewAct, NewEvidence, NotKept, Place, Record, Rests, Time, Who, Word,
-    session,
+    Act, Checkout, Found, Judge, Kind, Link, NewAct, NewEvidence, NotKept, Place, Program, Record, Rests, Time, Who,
+    Word, session,
 };
 use jiff::Timestamp;
 use serde::Serialize;
@@ -18,7 +22,7 @@ use serde::Serialize;
 use crate::acts::json;
 use crate::acts::told::{Told, citation, heading, place, plain, steps, tied};
 use crate::affected::{read_change, under};
-use crate::steps::{Worktree, graph_folders};
+use crate::steps::{Piece, Worktree, graph_folders};
 
 pub const ACT_USAGE: &str = "  delurio act change <path>... [--since <commit>]
     keeps that the agent changed these files, as they differ from the last commit (or --since), and tells their steps
@@ -29,8 +33,13 @@ pub const ACT_USAGE: &str = "  delurio act change <path>... [--since <commit>]
     keeps what the act rests on: a part of a graph; for a change of a graph, a need, a person's word or the app as it is
   delurio act judge <evidence> agrees|differs|silent    whether the repository does what another session's act rests on
   delurio act end [<act>...]    ends these acts, or all of the session's
+  delurio act hook [--command <how the agent runs delurio>]
+    keeps the acts itself, from the events of Claude Code or Codex on stdin (README.md); exit 0 always
     who acts: --session <id>, --agent <name>, --parent <session>, --for <person>, --job <text>, --why <text>; all take
     --graphs <folder>... and --json; exit 0 done, or not kept and said so, 1 it cannot run, 2 refused";
+
+/// the part of `act` that an agent program runs, and no agent: nothing it meets is a failure
+pub(crate) const HOOK: &str = "hook";
 
 /// the options that say who acts, for whom and why
 const WHO: [&str; 6] = ["--session", "--agent", "--parent", "--for", "--job", "--why"];
@@ -181,6 +190,7 @@ pub fn act_main(args: &[String]) -> i32 {
         Some("evidence") => evidence(rest),
         Some("judge") => judge(rest),
         Some("end") => end(rest),
+        Some(HOOK) => return hook::hook(rest),
         Some(other) => Err(Stop::Usage(format!("{other} is nothing act does"))),
         None => Err(Stop::Usage("it is not said what to keep".to_string())),
     };
@@ -203,8 +213,7 @@ fn tell(did: Did, is_json: bool) -> i32 {
     // an act just kept is read again as any reader has it; one that cannot be read was kept all the same
     let reader = Record::of_environment().and_then(|r| r.read()).ok();
     let acts: Vec<&Act> = did.acts.iter().filter_map(|id| reader.as_ref().and_then(|r| r.acts().get(id))).collect();
-    let lacks = |act: &&&Act| did.asks && (act.evidence.is_empty() || !act.step_is_known());
-    let asks: Vec<String> = acts.iter().filter(lacks).map(|act| asked_of(act)).collect();
+    let asks: Vec<String> = acts.iter().filter(|_| did.asks).filter_map(|act| asked_of(act, "delurio")).collect();
     for refused in &did.refused {
         eprintln!("delurio act: {}", refused.said);
     }
@@ -245,46 +254,62 @@ fn said(act: &Act) -> String {
     out
 }
 
+/// what an act lacks; None for one that has its evidence and its step
+fn lacks(act: &Act) -> Option<&'static str> {
+    match (act.evidence.is_empty(), act.step_is_known()) {
+        (true, true) => Some("has no evidence"),
+        (true, false) => Some("has no evidence and no known step"),
+        (false, false) => Some("has no known step"),
+        (false, true) => None,
+    }
+}
+
 /// What an act lacks, asked for with the command that gives it. Nothing waits for the answer.
-fn asked_of(act: &Act) -> String {
-    let lacks = match (act.evidence.is_empty(), act.step_is_known()) {
-        (true, true) => "has no evidence",
-        (true, false) => "has no evidence and no known step",
-        (false, _) => "has no known step",
-    };
-    let give = format!("delurio act evidence {}", act.id);
-    if act.kind == Kind::EditsGraph {
-        return format!(
+fn asked_of(act: &Act, delurio: &str) -> Option<String> {
+    let lacks = lacks(act)?;
+    let give = format!("{delurio} act evidence {}", act.id);
+    Some(if act.kind == Kind::EditsGraph {
+        format!(
             "{} {lacks}. A change of a graph follows a person's word, a need or the app as it is: {give} --word \"<their words>\" --by <who> --when <time>, or {give} \"F(<flow>) needs/<need>\", or {give} --app \"<what it does today>\"",
             act.id
-        );
-    }
-    format!(
-        "{} {lacks}. Name the part of a graph it rests on: {give} \"F(<flow>) <name>\" (or D:<name>, N:<name>)",
-        act.id
-    )
+        )
+    } else {
+        format!(
+            "{} {lacks}. Name the part of a graph it rests on: {give} \"F(<flow>) <name>\" (or D:<name>, N:<name>)",
+            act.id
+        )
+    })
 }
+
+/// the agent programs delurio knows: the variable each names its session in, its name, and that of its process
+const PROGRAMS: [(&str, &str, &str); 2] =
+    [("CLAUDE_CODE_SESSION_ID", "Claude Code", "claude"), ("CODEX_THREAD_ID", "Codex", "codex")];
 
 /// Who acts: what the command and the environment say, and nothing else (D:on-behalf-is-declared).
 fn who(asked: &Asked) -> Result<Who, Stop> {
+    let given = |variable: &str| std::env::var(variable).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    // the program that names its session so
+    let own = PROGRAMS.iter().find_map(|(variable, name, process)| Some((given(variable)?, *name, *process)));
+    let session = session_of(asked)?;
+    // a session of another name may be of another program, which goes on when this one is gone
+    let program = own.as_ref().filter(|(id, ..)| *id == session).and_then(|(.., process)| Program::above(&[process]));
+    who_is(asked, session, own.map(|(_, name, _)| name), program)
+}
+
+fn who_is(asked: &Asked, session: String, agent: Option<&str>, program: Option<Program>) -> Result<Who, Stop> {
     let named = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
     let from = |option: &str, variable: &str| {
         asked.value(option).and_then(named).or_else(|| named(&std::env::var(variable).ok()?))
     };
-    let runs_in = |variable: &str| std::env::var(variable).is_ok_and(|v| !v.trim().is_empty());
-    // the program that names its session so
-    let program = [("CLAUDE_CODE_SESSION_ID", "Claude Code"), ("CODEX_THREAD_ID", "Codex")]
-        .into_iter()
-        .find_map(|(variable, name)| runs_in(variable).then(|| name.to_string()));
-    let agent = from("--agent", "DELURIO_AGENT").or(program);
+    let agent = from("--agent", "DELURIO_AGENT").or_else(|| agent.map(str::to_string));
     Ok(Who {
         agent: agent.ok_or_else(|| "no agent: name the program with --agent, or in DELURIO_AGENT".to_string())?,
-        session: session_of(asked)?,
+        session,
         parent_session: from("--parent", "DELURIO_PARENT_SESSION"),
         on_behalf_of: from("--for", "DELURIO_FOR"),
         job: from("--job", "DELURIO_JOB"),
         why: asked.value("--why").and_then(named),
-        program: None,
+        program,
     })
 }
 
@@ -306,9 +331,9 @@ fn record() -> Result<Record, Stop> {
     Ok(record)
 }
 
-/// the worktree this runs in with its graphs
-fn worktree(asked: &Asked) -> Result<(Checkout, Worktree), Stop> {
-    let checkout = Checkout::of(Path::new("."));
+/// the worktree this folder is in, with its graphs
+fn worktree(asked: &Asked, folder: &Path) -> Result<(Checkout, Worktree), Stop> {
+    let checkout = Checkout::of(folder);
     let given: Vec<String> = asked.graphs.iter().map(|g| resolve1(g)).collect();
     let mut folders = if given.is_empty() { graph_folders(&checkout.folder) } else { given };
     folders.retain(|f| Path::new(f).is_dir() && !under(&checkout.folder, f).starts_with(".."));
@@ -335,7 +360,7 @@ fn change(args: &[String]) -> Result<Did, Stop> {
         return Err(Stop::Usage("no file is given: name those the agent changed".to_string()));
     }
     let who = who(&asked)?;
-    let (checkout, tree) = worktree(&asked)?;
+    let (checkout, tree) = worktree(&asked, Path::new("."))?;
     let given = paths(&checkout.folder, asked.words.iter().map(String::as_str))?;
     let since = asked.value("--since").unwrap_or("HEAD");
     let read = read_change(&checkout.folder, since, None);
@@ -352,9 +377,19 @@ fn change(args: &[String]) -> Result<Did, Stop> {
         let said = format!("nothing is kept: {} is as it was in {since}", asked.words.join(", "));
         return Err(Stop::Refused(Refused { code: "NOTHING_CHANGED", said, nearest: Vec::new() }));
     }
-    let record = record()?;
     let mut did = Did { asks: true, ..Did::default() };
-    // a graph's edit and a change of code rest on different things, so they are an act each
+    for kept in keep(&record()?, &who, &checkout, &pieces) {
+        match kept {
+            Ok(act) => did.acts.push(act.id),
+            Err(why) => did.refused.push(why.into()),
+        }
+    }
+    Ok(did)
+}
+
+/// Keeps the pieces of a change: a graph's edit and a change of code rest on different things, so they are an act each.
+fn keep(record: &Record, who: &Who, checkout: &Checkout, pieces: &[Piece]) -> Vec<Result<Act, NotKept>> {
+    let mut out = Vec::new();
     for kind in [Kind::EditsGraph, Kind::ChangesCode] {
         let (mut places, mut touches, mut citations) = (Vec::new(), Vec::new(), Vec::<NewEvidence>::new());
         for piece in pieces.iter().filter(|p| p.kind == kind) {
@@ -366,16 +401,12 @@ fn change(args: &[String]) -> Result<Did, Stop> {
                 }
             }
         }
-        if places.is_empty() {
-            continue;
-        }
-        let new = NewAct { who: who.clone(), kind, checkout: checkout.clone(), places, touches, citations };
-        match record.act(new) {
-            Ok(act) => did.acts.push(act.id),
-            Err(why) => did.refused.push(why.into()),
+        if !places.is_empty() {
+            let (who, checkout) = (who.clone(), checkout.clone());
+            out.push(record.act(NewAct { who, kind, checkout, places, touches, citations }));
         }
     }
-    Ok(did)
+    out
 }
 
 fn review(args: &[String]) -> Result<Did, Stop> {
@@ -384,7 +415,7 @@ fn review(args: &[String]) -> Result<Did, Stop> {
         return Err(Stop::Usage("no citation is given: name the parts of the graphs it compared".to_string()));
     }
     let who = who(&asked)?;
-    let (checkout, tree) = worktree(&asked)?;
+    let (checkout, tree) = worktree(&asked, Path::new("."))?;
     let place = |path: String| Place { path, from_line: None, to_line: None, name: None };
     let places = paths(&checkout.folder, asked.all("--at"))?.into_iter().map(place).collect();
     let (touches, evidence) = tree.compared(&asked.words).map_err(|(text, miss)| unknown(&text, miss))?;
@@ -424,14 +455,17 @@ fn evidence(args: &[String]) -> Result<Did, Stop> {
         give(NewEvidence { rests, link: Link::TookFrom }, Vec::new());
         return Ok(did);
     }
+    let reader = record.read().ok();
+    let kept = reader.as_ref().and_then(|r| r.acts().get(act));
     // how an act is tied to a clause follows from what it is
-    let kind = record.read().ok().and_then(|r| Some(r.acts().get(act)?.kind));
-    let link = match kind {
+    let link = match kept.map(|act| act.kind) {
         Some(Kind::Reviews) => Link::ComparedWith,
         Some(Kind::Tests) => Link::TestedAgainst,
         _ => Link::TookFrom,
     };
-    let (_, tree) = worktree(&asked)?;
+    // the graphs of the worktree the act was done in, wherever the agent stands now
+    let own = kept.filter(|act| asked.graphs.is_empty() && act.checkout.is_there());
+    let (_, tree) = worktree(&asked, own.map_or(Path::new("."), |act| Path::new(&act.checkout.folder)))?;
     let mut unknowns = Vec::new();
     for text in citations {
         match tree.evidence(text, link).map_err(|miss| unknown(text, miss)) {
@@ -488,16 +522,11 @@ fn end(args: &[String]) -> Result<Did, Stop> {
     let asked = Asked::of(args, &WHO[..1], &[])?;
     let session = session_of(&asked)?;
     let record = record()?;
-    let acts = if asked.words.is_empty() {
-        let unwritable = |source| NotKept::Unwritable { path: record.file(), source };
-        let reader = record.read().map_err(unwritable)?;
-        let is_open = |act: &&Act| act.who.session == session && act.ended.is_none();
-        reader.acts().all().iter().filter(is_open).map(|act| act.id.clone()).collect()
-    } else {
-        asked.words.clone()
-    };
+    if asked.words.is_empty() {
+        return Ok(Did { acts: record.end_session(&session)?, ..Did::default() });
+    }
     let mut did = Did::default();
-    for act in acts {
+    for act in asked.words {
         match record.end(&act, &session) {
             Ok(()) => did.acts.push(act),
             Err(why) => did.refused.push(why.into()),
