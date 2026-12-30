@@ -625,6 +625,7 @@ version = "0.31.1"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
+ "aws-lc-rs",
  "base64",
  "bytes",
  "delurio-core",

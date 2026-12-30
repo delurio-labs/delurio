@@ -85,6 +85,11 @@ impl Group {
         Ok(Self { child, id, over: false })
     }
 
+    /// Its standard output, once, where it was piped.
+    pub fn output(&mut self) -> Option<tokio::process::ChildStdout> {
+        self.child.stdout.take()
+    }
+
     /// Waits for the command itself to exit.
     pub async fn exited(&mut self) -> std::io::Result<std::process::ExitStatus> {
         self.child.wait().await

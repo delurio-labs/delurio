@@ -361,6 +361,18 @@ What leaves the machine, and what comes in:
 - `--no-pictures` keeps the pictures of failed steps on this machine alone.
 - A gallery's captures are kept on this machine alone. A baseline is read from the checkout and sent for the comparison only when its capture is not the same file; delurio keeps neither.
 
+With `--here` the engine walks the app on this machine instead, in a Chromium that is already on it, and no tunnel is opened:
+
+```sh
+delurio replay --project <id> --here --start "pnpm dev" --ready localhost:5173
+```
+
+- The engine is delurio's and closed. Its program is fetched once from the panel, over the same sign-in or CI token, and kept in delurio's cache (`DELURIO_CACHE`). It runs only when its Ed25519 signature is by the key in this command line, which is checked at every start. `DELURIO_ENGINE=<path>` runs a program that is on the machine already.
+- It is given to some workspaces only for now, and is built for Linux on x86-64. Without `--here` the replay goes through the tunnel, as before.
+- The Chromium is the one `CHROME` names, one on the `PATH`, or Playwright's.
+- The bindings' commands and values stay on this machine. The panel gets the report alone: each step, what was expected and what was seen, with secrets masked and the app under its name in the binding instead of its address. `--pictures` sends the pictures of failed steps too; they are written under `.delurio/replay/` either way.
+- `--gallery` is not taken on this machine yet.
+
 `delurio login` opens the browser; on a server with none it prints an address to open elsewhere and takes the code that page shows. The sign-in is kept in the system's keychain, or where there is none in a file only you can read (`DELURIO_KEYCHAIN=off` always uses the file). `delurio whoami` says who is signed in, and `delurio logout` removes it from the machine and asks the sign-in service to take it back, or says that it could not and where to end it.
 
 A CI job holds no secret of delurio's: it proves itself with the CI's own short-lived token. The project must be connected to the job's repository.
