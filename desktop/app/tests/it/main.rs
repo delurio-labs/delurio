@@ -7,6 +7,7 @@ mod binary;
 mod branch;
 mod closing;
 mod disk;
+mod drawing;
 mod files;
 mod instance;
 mod journal;
