@@ -15,6 +15,7 @@ publish.workspace = true
 anyhow.workspace = true
 delurio-check.workspace = true
 delurio-core.workspace = true
+delurio-desktop-layout.workspace = true
 delurio-desktop-source.workspace = true
 delurio-lsp.workspace = true
 futures.workspace = true

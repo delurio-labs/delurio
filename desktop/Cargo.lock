@@ -1530,6 +1530,7 @@ dependencies = [
  "anyhow",
  "delurio-check",
  "delurio-core",
+ "delurio-desktop-layout",
  "delurio-desktop-source",
  "delurio-lsp",
  "futures",

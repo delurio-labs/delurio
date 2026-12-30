@@ -9,6 +9,7 @@ pub mod crash;
 pub mod diagnostics;
 mod disk;
 mod docks;
+pub mod drawing;
 mod files;
 mod fold;
 pub mod folders;
