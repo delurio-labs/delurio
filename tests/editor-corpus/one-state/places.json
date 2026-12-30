@@ -1,0 +1,36 @@
+{
+  "width": 234,
+  "height": 176,
+  "nodes": [
+    {
+      "id": "__start__",
+      "x": 110,
+      "y": 24,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "id": "shown",
+      "x": 24,
+      "y": 94,
+      "width": 186,
+      "height": 58
+    }
+  ],
+  "edges": [
+    {
+      "id": "__start__|initial",
+      "points": [
+        {
+          "x": 117,
+          "y": 38
+        },
+        {
+          "x": 117,
+          "y": 94
+        }
+      ],
+      "label": null
+    }
+  ]
+}

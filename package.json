@@ -20,7 +20,7 @@
     "./needs": { "types": "./js/needs.d.ts", "default": "./js/needs.js" },
     "./package.json": "./package.json"
   },
-  "files": ["js", "schemas", "SPEC.md", "NOTICE", "CHANGELOG.md"],
+  "files": ["js", "schemas", "tests/editor-corpus", "SPEC.md", "NOTICE", "CHANGELOG.md"],
   "engines": { "node": ">=26" },
   "repository": { "type": "git", "url": "git+https://github.com/delurio-labs/delurio.git" },
   "homepage": "https://delur.io",

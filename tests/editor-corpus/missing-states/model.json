@@ -1,0 +1,77 @@
+{
+  "id": "corpus.missing-states",
+  "initial": "asking",
+  "states": [
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "asking",
+      "invokes": null,
+      "title": "Ask"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "sending",
+      "invokes": null,
+      "title": "Send"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "sent",
+      "invokes": null,
+      "title": "Sent"
+    }
+  ],
+  "title": "Transitions to states that are not there",
+  "transitions": [
+    {
+      "effects": [],
+      "event": "SEND",
+      "from": "asking",
+      "guard": null,
+      "say": null,
+      "target": "sending"
+    },
+    {
+      "effects": [],
+      "event": "CANCEL",
+      "from": "asking",
+      "guard": null,
+      "say": null,
+      "target": "cancelled"
+    },
+    {
+      "effects": [],
+      "event": "SKIP",
+      "from": "asking",
+      "guard": null,
+      "say": null,
+      "target": "a-state-with-a-longer-name-than-most"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "sending",
+      "guard": null,
+      "say": null,
+      "target": "sent"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "sending",
+      "guard": null,
+      "say": null,
+      "target": "cancelled"
+    }
+  ],
+  "version": 1
+}

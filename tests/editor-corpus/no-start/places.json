@@ -1,0 +1,100 @@
+{
+  "width": 440,
+  "height": 564,
+  "nodes": [
+    {
+      "id": "first",
+      "x": 230,
+      "y": 214,
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "second",
+      "x": 230,
+      "y": 24,
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "alone",
+      "x": 24,
+      "y": 24,
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "other",
+      "x": 24,
+      "y": 292,
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "end",
+      "x": 24,
+      "y": 482,
+      "width": 186,
+      "height": 58
+    }
+  ],
+  "edges": [
+    {
+      "id": "first|GO|0",
+      "points": [
+        {
+          "x": 292,
+          "y": 214
+        },
+        {
+          "x": 292,
+          "y": 82
+        }
+      ],
+      "label": {
+        "x": 258,
+        "y": 138,
+        "width": 28,
+        "height": 20
+      }
+    },
+    {
+      "id": "second|BACK|0",
+      "points": [
+        {
+          "x": 354,
+          "y": 82
+        },
+        {
+          "x": 354,
+          "y": 214
+        }
+      ],
+      "label": {
+        "x": 361,
+        "y": 138,
+        "width": 42,
+        "height": 20
+      }
+    },
+    {
+      "id": "other|GO|0",
+      "points": [
+        {
+          "x": 117,
+          "y": 350
+        },
+        {
+          "x": 117,
+          "y": 482
+        }
+      ],
+      "label": {
+        "x": 83,
+        "y": 406,
+        "width": 28,
+        "height": 20
+      }
+    }
+  ]
+}

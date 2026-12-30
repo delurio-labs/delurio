@@ -1,0 +1,11 @@
+schema: delurio-graph/0
+kind: flow
+id: corpus.no-start
+title: No start, and parts that do not touch
+initial: nowhere
+states:
+  first: { title: First, on: { GO: second } }
+  second: { title: Second, on: { BACK: first } }
+  alone: { title: Alone }
+  other: { title: Other, by: agent, on: { GO: end } }
+  end: { type: final, title: End }

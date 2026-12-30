@@ -1,0 +1,13 @@
+schema: delurio-graph/0
+kind: flow
+id: corpus.ends-in-the-last-row
+title: Ends near the start and far from it
+initial: start
+states:
+  start: { title: Start, by: human, on: { LEAVE: left, NEXT: second } }
+  second: { title: Second, by: human, on: { LEAVE: left, NEXT: third } }
+  third: { title: Third, by: ai, on: { DONE: fourth, FAIL: failed } }
+  fourth: { title: Fourth, by: ci, always: [{ target: done }] }
+  left: { type: final, title: Left }
+  failed: { type: final, title: Failed }
+  done: { type: final, goal: true, title: Done }

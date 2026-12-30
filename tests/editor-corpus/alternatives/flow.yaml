@@ -1,0 +1,33 @@
+schema: delurio-graph/0
+kind: flow
+id: corpus.alternatives
+title: Alternatives, always, and a state that goes to itself
+context:
+  full: { values: [false, true], initial: false }
+initial: reading
+states:
+  reading:
+    title: Read the list
+    by: human
+    description: They read it, and add to it.
+    on:
+      ADD:
+        - { guard: "not full", target: saving, say: "they add one" }
+        - { guard: full, target: reading, say: "there is no room" }
+      REFRESH: reading
+      LEAVE: [left, { target: left, guard: full }]
+  saving:
+    title: Save it
+    invoke: { action: saveItem }
+    on:
+      DONE: routing
+      FAIL.offline: reading
+      FAIL.refused: { target: reading, effect: [refused] }
+  routing:
+    title: Decide where to go
+    always:
+      - { guard: full, target: left, say: "it is full" }
+      - reading
+  left: { type: final, title: They left }
+effects:
+  refused: { set: { full: true } }

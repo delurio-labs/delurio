@@ -1,0 +1,129 @@
+{
+  "id": "corpus.ends-in-the-last-row",
+  "initial": "start",
+  "states": [
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "start",
+      "invokes": null,
+      "title": "Start"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "second",
+      "invokes": null,
+      "title": "Second"
+    },
+    {
+      "by": "ai",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "third",
+      "invokes": null,
+      "title": "Third"
+    },
+    {
+      "by": "ci",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "fourth",
+      "invokes": null,
+      "title": "Fourth"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "left",
+      "invokes": null,
+      "title": "Left"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "failed",
+      "invokes": null,
+      "title": "Failed"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": true,
+      "id": "done",
+      "invokes": null,
+      "title": "Done"
+    }
+  ],
+  "title": "Ends near the start and far from it",
+  "transitions": [
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "start",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "NEXT",
+      "from": "start",
+      "guard": null,
+      "say": null,
+      "target": "second"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "second",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "NEXT",
+      "from": "second",
+      "guard": null,
+      "say": null,
+      "target": "third"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "third",
+      "guard": null,
+      "say": null,
+      "target": "fourth"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "third",
+      "guard": null,
+      "say": null,
+      "target": "failed"
+    },
+    {
+      "effects": [],
+      "event": null,
+      "from": "fourth",
+      "guard": null,
+      "say": null,
+      "target": "done"
+    }
+  ],
+  "version": 1
+}

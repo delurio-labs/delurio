@@ -1,0 +1,79 @@
+{
+  "id": "corpus.no-start",
+  "initial": "nowhere",
+  "states": [
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "first",
+      "invokes": null,
+      "title": "First"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "second",
+      "invokes": null,
+      "title": "Second"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "alone",
+      "invokes": null,
+      "title": "Alone"
+    },
+    {
+      "by": "agent",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "other",
+      "invokes": null,
+      "title": "Other"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "end",
+      "invokes": null,
+      "title": "End"
+    }
+  ],
+  "title": "No start, and parts that do not touch",
+  "transitions": [
+    {
+      "effects": [],
+      "event": "GO",
+      "from": "first",
+      "guard": null,
+      "say": null,
+      "target": "second"
+    },
+    {
+      "effects": [],
+      "event": "BACK",
+      "from": "second",
+      "guard": null,
+      "say": null,
+      "target": "first"
+    },
+    {
+      "effects": [],
+      "event": "GO",
+      "from": "other",
+      "guard": null,
+      "say": null,
+      "target": "end"
+    }
+  ],
+  "version": 1
+}

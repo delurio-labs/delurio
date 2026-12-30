@@ -1,0 +1,68 @@
+schema: delurio-graph/0
+kind: flow
+id: corpus.checkout
+title: Pay for a cart
+context:
+  signedIn: { values: [false, true], initial: any }
+  stock: { values: [there, gone], initial: any }
+initial: opening
+states:
+  opening:
+    title: Open the cart
+    invoke: { action: readCart }
+    on:
+      DONE: [{ guard: signedIn, target: cart }, { guard: "not signedIn", target: signingIn }]
+      FAIL.offline: offline
+      FAIL: failed
+  offline: { title: No connection, by: human, on: { RETRY: opening, LEAVE: left } }
+  failed: { title: It could not be read, by: human, on: { RETRY: opening, LEAVE: left } }
+  signingIn: { title: Sign in, by: human, invoke: { flow: corpus.sign-in }, on: { DONE: opening, CANCEL: left } }
+  cart:
+    title: Look at the cart
+    by: human
+    on:
+      CHANGE_AMOUNT: changing
+      REMOVE: changing
+      EMPTY: empty
+      ADDRESS: address
+      LEAVE: left
+  changing: { title: Change it, invoke: { action: changeCart }, on: { DONE: cart, FAIL.gone: gone, FAIL: failed } }
+  empty: { title: Nothing in it, by: human, on: { LEAVE: left } }
+  gone: { title: Something is sold out, by: human, on: { REMOVE: changing, LEAVE: left } }
+  address:
+    title: Where it goes
+    by: human
+    on: { SAVE: checkingAddress, BACK: cart, LEAVE: left }
+  checkingAddress:
+    title: Check the address
+    invoke: { action: checkAddress }
+    on: { DONE: payment, FAIL.unknown: address, FAIL.notServed: notServed, FAIL: failed }
+  notServed: { title: We do not deliver there, by: human, on: { BACK: address, LEAVE: left } }
+  payment:
+    title: How to pay
+    by: human
+    on: { CARD: paying, TRANSFER: transfer, BACK: address, LEAVE: left }
+  transfer: { title: How to transfer the money, by: human, on: { CONFIRM: ordering, BACK: payment } }
+  paying:
+    title: Take the money
+    invoke: { action: takePayment }
+    on:
+      DONE: ordering
+      ASK_BANK: bank
+      FAIL.declined: declined
+      FAIL.offline: unknown
+  bank: { title: The bank asks, by: human, on: { DONE: paying, CANCEL: payment } }
+  declined: { title: The card was declined, by: human, on: { RETRY: paying, OTHER: payment, LEAVE: left } }
+  unknown: { title: Was it paid?, invoke: { action: readPayment }, on: { PAID: ordering, NOT_PAID: declined, FAIL: unknown } }
+  ordering:
+    title: Place the order
+    invoke: { action: placeOrder }
+    on: { DONE: routing, FAIL.gone: refunding, FAIL: refunding }
+  refunding: { title: Give the money back, by: ai, on: { DONE: gone, FAIL: support } }
+  support: { title: A person looks at it, by: human, on: { SOLVED: routing, REFUNDED: left } }
+  routing:
+    title: Which page
+    always: [{ guard: "stock == 'there'", target: ordered }, { target: waiting }]
+  waiting: { title: It is on its way to us, by: human, on: { SEE: ordered } }
+  ordered: { type: final, goal: true, title: Ordered }
+  left: { type: final, title: They left }

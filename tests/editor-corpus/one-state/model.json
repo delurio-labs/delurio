@@ -1,0 +1,18 @@
+{
+  "id": "corpus.one-state",
+  "initial": "shown",
+  "states": [
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": true,
+      "id": "shown",
+      "invokes": null,
+      "title": "Shown"
+    }
+  ],
+  "title": "One state",
+  "transitions": [],
+  "version": 1
+}
