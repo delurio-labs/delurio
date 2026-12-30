@@ -9,7 +9,7 @@ use delurio_core::cite::{Space, spelled};
 use delurio_record::{Found, How, Kind, Link, NewAct, Record, Touch, session};
 use delurio_replay::{Keeps, Step};
 
-use super::{Asked, Refused, Stop, record, who, worktree};
+use super::{Asked, Refused, Stop, record, say, who, worktree};
 use crate::steps::{Worktree, walked};
 
 /// the act of the replay that runs, once an engine walks
@@ -37,7 +37,7 @@ fn begun(root: &Path, flows: &[&str]) -> Result<Begun, Stop> {
 }
 
 fn not_kept(why: &str) {
-    eprintln!("delurio replay: what it walked is not kept as the agent's act: {why}");
+    say(&format!("delurio replay: what it walked is not kept as the agent's act: {why}"));
 }
 
 impl Keeps for TestActs {

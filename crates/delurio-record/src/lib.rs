@@ -32,7 +32,7 @@ pub use fold::{Acts, Reader};
 pub use program::Program;
 pub use readings::{Read, ReadHow, Reading, Readings};
 pub use record::{Erase, NotKept, Record};
-pub use repository::Checkout;
+pub use repository::{Checkout, written};
 pub use time::{KEPT_DAYS, Time};
 
 /// The variables by which the agent programs delurio knows name their session, in the order they are looked at after

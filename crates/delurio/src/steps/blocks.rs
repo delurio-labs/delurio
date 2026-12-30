@@ -89,10 +89,17 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+/// The longest file, in lines, whose blocks are looked for: a longer one is a program's work, and to read it would hold
+/// the agent up. A change of it is about the lines changed alone.
+const LONGEST: usize = 10_000;
+
 /// Every block of a text, in the order they begin; one inside another comes after it. In prose (`.md`) a block is what
 /// stands under a heading.
 pub fn blocks(path: &str, text: &str) -> Vec<Block> {
     let lines: Vec<&str> = text.lines().collect();
+    if lines.len() > LONGEST {
+        return Vec::new();
+    }
     if [".md", ".mdx"].iter().any(|e| path.ends_with(e)) {
         return headed(&lines);
     }

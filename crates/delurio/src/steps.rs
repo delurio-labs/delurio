@@ -72,26 +72,36 @@ impl Worktree {
         parsing_once(|| changed.iter().flat_map(|file| self.of_file(file, before)).collect())
     }
 
-    /// The clauses whose whole text is in `shown`, as an agent was shown it of these files (absolute), with or without the
+    /// The clauses whose whole text is in `shown`, as an agent was shown it of `among` (absolute), with or without the
     /// numbers a program puts before each line. Only of a graph's own files: a binding names the steps and has not
-    /// their text.
-    pub fn shown(&self, files: &[String], shown: &str) -> Vec<Read> {
+    /// their text. A text that stands in several places, of one file or of two, was read only where it was shown as
+    /// often: else which of them it was is not known.
+    pub fn shown(&self, among: &[String], shown: &str) -> Vec<Read> {
         let shown = Shown::of(shown);
+        let texts: Vec<(&String, String)> =
+            among.iter().filter_map(|file| Some((file, sources::read_text(file).ok()?))).collect();
+        let written_in: Vec<Lines<'_>> = texts.iter().map(|(_, text)| Lines::of(text.lines())).collect();
+        let was_shown = |own: &[&str]| {
+            let shown = shown.times(own);
+            shown > 0 && shown >= written_in.iter().map(|lines| lines.times(own)).sum()
+        };
         let mut out: Vec<Read> = Vec::new();
         parsing_once(|| {
-            for file in files {
+            for (file, text) in texts.iter().filter(|(file, _)| self.has_graph_file(file)) {
                 let kind = schema_kind_of(file);
                 let has_clauses =
                     matches!(kind, Some(SchemaKind::Flow | SchemaKind::Ui | SchemaKind::Needs | SchemaKind::Domain));
-                let (Some(kind), true, Ok(text)) = (kind, has_clauses, sources::read_text(file)) else { continue };
+                let (Some(kind), true) = (kind, has_clauses) else { continue };
                 let lines: Vec<&str> = text.lines().collect();
                 let is_there = |w: &Written| {
-                    lines.get(w.lines.start() - 1..*w.lines.end()).is_some_and(|own| shown.has(own.iter().copied()))
+                    lines
+                        .get(w.lines.start() - 1..*w.lines.end())
+                        .is_some_and(|own| was_shown(&solid(own.iter().copied())))
                 };
-                let names: Vec<String> = written(kind, &text).into_iter().filter(is_there).map(|w| w.name).collect();
-                for named in self.graphs.parts_named(file, &text, &names) {
+                let names: Vec<String> = written(kind, text).into_iter().filter(is_there).map(|w| w.name).collect();
+                for named in self.graphs.parts_named(file, text, &names) {
                     // a clause may be written in several places, and was read where all of them were
-                    let is_whole = || clause::places(&named).iter().all(|p| shown.has(p.text.lines()));
+                    let is_whole = || clause::places(&named).iter().all(|p| was_shown(&solid(p.text.lines())));
                     if named.hit.kind.is_index() || !is_whole() {
                         continue;
                     }
@@ -106,7 +116,7 @@ impl Worktree {
     }
 
     /// whether a file, by its absolute path, is in one of the graphs' folders
-    pub fn has_graph_file(&self, file: &str) -> bool {
+    fn has_graph_file(&self, file: &str) -> bool {
         let own = under(&self.root, file);
         !own.starts_with("..") && self.folders.iter().any(|f| inside(f, &own))
     }
@@ -383,31 +393,50 @@ impl Worktree {
 
 /// Lines an agent was shown, to look for others in.
 struct Shown<'t> {
-    lines: Vec<&'t str>,
-    at: HashMap<&'t str, Vec<usize>>,
+    /// as they are, and without the number that `grep -n`, `cat -n` and the agent programs write first: a line of a
+    /// graph may begin with a number too
+    raw: Lines<'t>,
+    bare: Lines<'t>,
 }
 
 impl<'t> Shown<'t> {
     fn of(text: &'t str) -> Shown<'t> {
-        // `grep -n`, `cat -n` and the agent programs write a number first
         static NUMBER: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^\s*\d+(?:[:\-\t]|→)").expect("the pattern compiles"));
-        let lines = || text.lines().map(str::trim_end).filter(|l| !l.is_empty());
-        let bare = lines().map(|l| NUMBER.find(l).map_or(l, |n| &l[n.end()..]));
-        // both ways, one after the other: a line of a graph may begin with a number too
-        let lines: Vec<&str> = lines().chain([""]).chain(bare.filter(|l| !l.is_empty())).collect();
+        let bare = text.lines().map(|l| NUMBER.find(l).map_or(l, |n| &l[n.end()..]));
+        Shown { raw: Lines::of(text.lines()), bare: Lines::of(bare) }
+    }
+
+    fn times(&self, own: &[&str]) -> usize {
+        self.raw.times(own).max(self.bare.times(own))
+    }
+}
+
+/// a text's lines, but for the empty ones, and where each stands
+struct Lines<'t> {
+    lines: Vec<&'t str>,
+    at: HashMap<&'t str, Vec<usize>>,
+}
+
+/// lines as they are compared: without the empty ones, and what is blank at the end of each
+fn solid<'l>(lines: impl Iterator<Item = &'l str>) -> Vec<&'l str> {
+    lines.map(str::trim_end).filter(|l| !l.is_empty()).collect()
+}
+
+impl<'t> Lines<'t> {
+    fn of(lines: impl Iterator<Item = &'t str>) -> Lines<'t> {
+        let lines = solid(lines);
         let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, line) in lines.iter().enumerate() {
             at.entry(line).or_default().push(i);
         }
-        Shown { lines, at }
+        Lines { lines, at }
     }
 
-    /// whether these lines were shown one after another, but for the empty ones
-    fn has<'l>(&self, own: impl Iterator<Item = &'l str>) -> bool {
-        let own: Vec<&str> = own.map(str::trim_end).filter(|l| !l.is_empty()).collect();
-        let Some(starts) = own.first().and_then(|first| self.at.get(first)) else { return false };
-        starts.iter().any(|&i| self.lines[i..].starts_with(&own))
+    /// how many times these solid lines stand here one after another
+    fn times(&self, own: &[&str]) -> usize {
+        let starts = own.first().and_then(|first| self.at.get(first));
+        starts.map_or(0, |starts| starts.iter().filter(|&&i| self.lines[i..].starts_with(own)).count())
     }
 }
 

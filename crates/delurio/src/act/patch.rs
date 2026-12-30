@@ -48,6 +48,15 @@ fn only_place(now: &[&str], wanted: &[&str], from: usize) -> Option<usize> {
     places.next().is_none().then_some(first)
 }
 
+/// Whether every run of lines that the pieces add stands in `now`: a patch that was refused left none.
+pub fn stands(now: &str, pieces: &[Piece]) -> bool {
+    let lines: Vec<&str> = now.lines().collect();
+    pieces.iter().flat_map(|piece| piece.lines.split(|(side, _)| *side != Side::Added)).all(|run| {
+        let run: Vec<&str> = run.iter().map(|(_, text)| text.as_str()).collect();
+        run.is_empty() || lines.windows(run.len()).any(|w| w == run)
+    })
+}
+
 /// Finds each piece in `now`, in their order.
 pub fn placed(now: &str, pieces: &[Piece]) -> Option<Placed> {
     let lines: Vec<&str> = now.lines().collect();

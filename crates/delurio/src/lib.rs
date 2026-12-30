@@ -76,6 +76,15 @@ fn usage_of(command: &str) -> Option<&'static str> {
 /// pins another release, that release runs the command; where it pins this one, the command runs here, `check` and
 /// `page` with its settings where no flag gives them, and `.delurio/schemas/` is kept this release's.
 pub fn run(args: &[String]) -> i32 {
+    // an agent program takes a failure of its hook for its agent's to mend: what keeps it from running is said, no more
+    if matches!(args, [command, hook, ..] if command == "act" && hook == HOOK) {
+        let _ = std::panic::catch_unwind(|| ran(args));
+        return 0;
+    }
+    ran(args)
+}
+
+fn ran(args: &[String]) -> i32 {
     // the check an editor runs in a child (delurio-check): its request on stdin, never the project's file, as the editor
     // that starts it has read that already
     if args.first().map(String::as_str) == Some(CHILD_CHECK) {
@@ -103,12 +112,8 @@ pub fn run(args: &[String]) -> i32 {
     let no_switch = args.iter().any(|a| a == NO_SWITCH);
     let rest: Vec<String> = args[1..].iter().filter(|a| *a != NO_SWITCH).cloned().collect();
     let mut file = None;
-    // an agent program takes a failure of its hook for its agent's to mend: what keeps it from running is said, no more
-    let is_hook = command == "act" && rest.first().is_some_and(|a| a == HOOK);
     let rest = match before(command, &rest, no_switch) {
-        Before::Broken if is_hook => return 0,
         Before::Broken => return not_run(command),
-        Before::Ran(_) if is_hook => return 0,
         Before::Ran(code) => return code,
         Before::NoFile => rest,
         Before::Here(config) => {

@@ -11,7 +11,7 @@ use crate::act::{
     Touch,
 };
 use crate::fold::{Acts, Envelope, Event, Line, Reader};
-use crate::readings::Readings;
+use crate::readings::{Readings, holding};
 use crate::repository::{Checkout, written};
 use crate::time::Time;
 use crate::{file, state_folder_or_why};
@@ -321,16 +321,26 @@ impl Record {
         self.end_all(Time::now(), EndedBy::Session, is_its)
     }
 
-    /// Whether the session began an act of this kind since then: what is long to say is said once a while, and not at
-    /// every act. A record that cannot be read tells none.
+    /// Whether the session was told less than `millis` ago how an act of this kind is given its evidence. It is told at
+    /// the first act that lacks some, and again at the first one that long after. A record that cannot be read tells
+    /// nothing.
     #[must_use]
-    pub fn began_since(&self, session: &str, kind: Kind, since: Time) -> bool {
-        let Ok(bytes) = self.bytes() else { return false };
-        // from the end, as far back as the time goes
-        let lines = bytes.rsplit(|b| *b == b'\n').filter_map(|line| serde_json::from_slice::<Line>(line).ok());
-        lines
-            .take_while(|line| line.at >= since)
-            .any(|line| matches!(line.event, Event::Act(act) if act.who.session == session && act.kind == kind))
+    pub fn was_told(&self, session: &str, kind: Kind, millis: u64) -> bool {
+        self.was_told_at(session, kind, millis, Time::now())
+    }
+
+    pub(crate) fn was_told_at(&self, session: &str, kind: Kind, millis: u64, at: Time) -> bool {
+        let (Ok(bytes), Ok(own)) = (self.bytes(), serde_json::to_string(session)) else { return false };
+        let mut told: Option<Time> = None;
+        for line in holding(&bytes, &own).filter_map(|line| serde_json::from_slice::<Line>(line).ok()) {
+            let Event::Act(act) = line.event else { continue };
+            let lacks = act.evidence.is_empty() || !act.step_is_known();
+            let is_again = told.is_none_or(|last| line.at.0 >= last.0.saturating_add(millis));
+            if act.who.session == session && act.kind == kind && lacks && is_again {
+                told = Some(line.at);
+            }
+        }
+        told.is_some_and(|last| at.0 < last.0.saturating_add(millis))
     }
 
     /// Ends the acts whose session is over without a word: its program is gone or, where that cannot be told, nothing

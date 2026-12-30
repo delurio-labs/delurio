@@ -302,6 +302,82 @@ fn what_one_command_shows_and_changes_was_not_read_before() {
     assert_eq!(shop.acts()[0]["evidence"][0]["answers"]["readBefore"], "unknown");
 }
 
+#[test]
+fn a_text_that_two_graphs_have_was_read_where_it_was_shown_twice() {
+    let shop = Shop::new("twice");
+    shop.write("graphs/refund/flow.yaml", &FLOW.replace("shop.pay", "shop.refund"));
+    let both = "cat graphs/pay/flow.yaml graphs/refund/flow.yaml";
+    shop.shell("s1", &format!("{both} | head -17"), json!({ "stdout": FLOW }));
+    assert_eq!(shop.readings(), Vec::<String>::new());
+    let shown = FLOW.to_string() + &FLOW.replace("shop.pay", "shop.refund");
+    shop.shell("s1", both, json!({ "stdout": shown }));
+    assert_eq!(shop.readings().len(), 8);
+}
+
+#[test]
+fn how_evidence_is_given_is_said_at_the_first_act_that_lacks_it() {
+    let shop = Shop::new("first-lack");
+    assert_eq!(asked(&shop.edits("s1", "src/pay.ts", 3, "  return 2;")), "");
+    let first = asked(&shop.edits("s1", "src/pay.ts", 7, "  return 3;"));
+    assert!(first.contains("act evidence"), "{first}");
+}
+
+#[test]
+fn a_file_that_is_gone_leads_to_no_step() {
+    let shop = Shop::new("gone");
+    // its citation was taken out before, by whoever
+    std::fs::remove_file(shop.at("src/pay.ts")).unwrap();
+    let diff = json!({ "deletedFiles": [shop.at("src/pay.ts")] });
+    shop.shell("s1", "rm src/pay.ts", json!({ "stdout": "", "bashEditDiff": diff }));
+    let act = &shop.acts()[0];
+    assert_eq!((&act["places"][0]["path"], &act["evidence"]), (&json!("src/pay.ts"), &json!([])));
+    assert!(act["touches"].as_array().unwrap().iter().all(|t| t["step"].is_null()), "{act}");
+}
+
+#[test]
+fn a_patch_that_was_not_put_on_is_no_act() {
+    let shop = Shop::new("refused");
+    let patch = "*** Begin Patch\n*** Update File: src/pay.ts\n@@\n-  return 1;\n+  return 9;\n*** Update File: src/none.ts\n@@\n+x\n*** Delete File: graphs/pay/flow.yaml\n*** End Patch";
+    let mut event = shop.event("c1", "apply_patch", json!({ "command": patch }), json!("Failed to find lines"));
+    event["turn_id"] = json!("t1");
+    assert_eq!(asked(&shop.hook(&event)), "");
+    assert_eq!(shop.acts(), Vec::<Value>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_leads_to_the_same_files() {
+    let shop = Shop::new("links");
+    let link = shop.dir.join("link");
+    std::os::unix::fs::symlink(shop.dir.join("repo"), &link).unwrap();
+    let mut event = shop.event("s1", "Bash", json!({ "command": "cat graphs/pay/*.yaml" }), json!({ "stdout": FLOW }));
+    event["cwd"] = json!(link);
+    shop.hook(&event);
+    assert_eq!(shop.readings().len(), 4);
+    // one of a folder that is a link within the worktree, beside one that git ignores
+    std::os::unix::fs::symlink(shop.at("src"), shop.at("lnk")).unwrap();
+    shop.write("dist/o.js", "1\n");
+    shop.write("src/x.ts", "1\n");
+    let diff = json!({ "createdFiles": [shop.at("dist/o.js"), shop.at("lnk/x.ts")] });
+    shop.shell("s1", "make", json!({ "stdout": "", "bashEditDiff": diff }));
+    assert_eq!(shop.acts()[0]["places"], json!([{ "path": "src/x.ts", "fromLine": 1, "toLine": 1 }]));
+}
+
+#[test]
+fn no_word_and_no_file_holds_the_agent_up() {
+    let shop = Shop::new("long");
+    let started = std::time::Instant::now();
+    shop.write("docker-compose.production.yaml", "a: 1\n");
+    let stars: String = (0..3000).map(|i| format!("* **word{i}** card ************42\n")).collect();
+    shop.shell("s1", &format!("cat <<E > a.md\n{stars}E"), json!({ "stdout": "x" }));
+    shop.write("src/big.ts", &"export const a = 1;\n".repeat(200_000));
+    let made = json!({ "type": "create", "structuredPatch": [] });
+    shop.hook(&shop.event("s1", "Write", json!({ "file_path": shop.at("src/big.ts") }), made));
+    assert_eq!(shop.acts()[0]["places"][0]["toLine"], 200_000);
+    // seconds on a busy machine, and hours before
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}
+
 /// the program an act was done by is found above the hook, and its end is found once it is gone
 #[cfg(target_os = "linux")]
 #[test]
@@ -332,6 +408,10 @@ fn nothing_the_hook_meets_stops_an_agent() {
     quiet(hook(""));
     quiet(hook("{\"hook_event_name\":3}"));
     quiet(shop.heard(&mut shop.command(&["act", "hook", "--what"]), "{}"));
+    // nobody listens to what it says
+    let mut deaf = shop.command(&["act", "hook"]).stdin(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    drop(deaf.stderr.take());
+    assert_eq!(deaf.wait().unwrap().code(), Some(0));
     // an edit where there are no graphs
     let elsewhere = shop.event("s1", "Write", json!({ "file_path": "/nowhere/a.ts" }), json!({ "type": "create" }));
     quiet(shop.hook(&elsewhere));

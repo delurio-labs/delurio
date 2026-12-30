@@ -615,3 +615,26 @@ fn a_folder_without_git_is_a_repository_of_its_own() {
     assert_eq!((&at.git_common_dir, &at.commit), (&None, &None));
     assert!(at.is_there() && at.is_of(&at) && !at.is_of(&checkout("/shop")));
 }
+
+#[test]
+fn a_session_is_told_again_once_an_hour_has_gone_by() {
+    const HOUR: u64 = 60 * 60 * 1000;
+    let (_dir, r) = record();
+    let at = |minutes: u64| Time(START.0 + minutes * 60 * 1000);
+    let was_told = |minutes: u64| r.was_told_at("s", Kind::ChangesCode, HOUR, at(minutes));
+    assert!(!was_told(0));
+    // one that has its evidence and its step was asked for nothing
+    let mut whole = new("s", Kind::ChangesCode);
+    whole.touches = vec![touch("shop.pay", Some("paying"), How::Citation)];
+    whole.citations = vec![clause("guard")];
+    r.act_at(whole, at(0)).unwrap();
+    r.act_at(new("another", Kind::ChangesCode), at(0)).unwrap();
+    assert!(!was_told(1));
+    // each act since does not put it off
+    for minutes in [1, 40, 59] {
+        r.act_at(new("s", Kind::ChangesCode), at(minutes)).unwrap();
+    }
+    assert!(was_told(60) && !was_told(61));
+    r.act_at(new("s", Kind::ChangesCode), at(61)).unwrap();
+    assert!(was_told(62) && !r.was_told_at("s", Kind::EditsGraph, HOUR, at(62)));
+}
