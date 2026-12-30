@@ -4,7 +4,7 @@ expression: folders.tree(& mut desk)
 ---
 Main "delurio"
   Heading "Open a folder" on_action=["Focus"] level=1 <- keyboard
-  Label "Open a folder of a repository to edit its graphs. Nothing in the folder runs when it opens: it is checked by the version of delurio its repository pins."
+  Label value="Open a folder of a repository to edit its graphs. Nothing in the folder runs when it opens: it is checked by the version of delurio its repository pins."
   Button "Open folder…" on_action=["Click","Focus"]
   Heading "Recent" level=2
   Tree "Recent"

@@ -52,7 +52,7 @@ impl DockAreaRenderer for Docks {
                 div()
                     .id("no-file")
                     .role(Role::Label)
-                    .aria_label(words!("Files.none"))
+                    .aria_value(words!("Files.none"))
                     .absolute()
                     .inset_0()
                     .flex()

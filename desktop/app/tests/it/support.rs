@@ -436,6 +436,8 @@ fn write_node(tree: &Value, id: &Value, depth: usize, text: &mut String) {
     if let Some(label) = aria["label"].as_str() {
         write!(text, " {label:?}").expect("a string takes any text");
     }
+    // the system reads plain text from its value, and nothing from a label
+    assert!(aria["role"] != "Label" || aria["value"].is_string() && aria["label"].is_null(), "no value: {node}");
     let rest = aria
         .as_object()
         .into_iter()

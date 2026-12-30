@@ -137,8 +137,9 @@ async fn with_no_pin_the_problems_say_whose_they_are(cx: &mut TestAppContext) {
     let mut desk = Desk::judged(&[(FLOW, PAY)], cx).await;
     desk.open_path(FLOW).await;
     desk.press("x");
-    let note =
-        format!("Label \"This repository pins no version of delurio, so these findings are this app's {VERSION}.");
+    let note = format!(
+        "Label value=\"This repository pins no version of delurio, so these findings are this app's {VERSION}."
+    );
     desk.when(Desk::tree, |tree| tree.contains(&note));
     assert!(desk.rows("Problems").iter().all(|row| row.contains(", from ")));
 }

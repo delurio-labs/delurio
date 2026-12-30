@@ -133,7 +133,7 @@ pub(crate) fn unavailable(
     let buttons = buttons.into_iter().map(|button| button.track_focus(first)).chain(last);
     let missing = copy.is_none().then(|| {
         let text = words!("Pin.ownCopyMissing", version = version);
-        let drawn = div().id("own-copy-missing").role(Role::Label).aria_label(text.clone());
+        let drawn = div().id("own-copy-missing").role(Role::Label).aria_value(text.clone());
         drawn.text_color(cx.theme().muted_foreground).child(text)
     });
     let bar = div().id("pin-unavailable").role(Role::Alert).track_focus(frame).aria_label(text.clone());

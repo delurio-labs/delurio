@@ -3,4 +3,4 @@ source: app/tests/it/trees.rs
 expression: content(& mut desk)
 ---
 Main "shop" on_action=["Focus"] <- keyboard
-  Label "No file is open."
+  Label value="No file is open."

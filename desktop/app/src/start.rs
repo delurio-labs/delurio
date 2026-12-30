@@ -504,7 +504,7 @@ impl Render for StartView {
                 .child(text)
         };
         let text = |id: &'static str, text: SharedString| {
-            let text = div().id(id).role(Role::Label).aria_label(text.clone()).test_support().flex_none().child(text);
+            let text = div().id(id).role(Role::Label).aria_value(text.clone()).test_support().flex_none().child(text);
             text.text_sm().text_color(cx.theme().muted_foreground)
         };
         // what is wrong with the settings file is said for as long as it is
