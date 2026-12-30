@@ -138,7 +138,7 @@ fn a_reading_is_kept_for_a_session_and_for_nobody_else() {
     assert_eq!(sessions, ["flag", "own", "claude", "codex"]);
     let mut keys: Vec<String> = repo.readings()[0].as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["at", "digest", "graph", "kind", "name", "session"]);
+    assert_eq!(keys, ["at", "digest", "graph", "kind", "ms", "name", "session"]);
     // a whole flow is an index, and no reading
     repo.cite(&["F(archiveNote)", "--graphs", "graphs", "--session", "s"], &[]);
     assert_eq!(repo.readings().len(), 4);

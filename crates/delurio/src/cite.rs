@@ -14,9 +14,9 @@ use delurio_core::js::{self, Object, Value};
 use delurio_core::nodepath::{basename, dirname};
 use delurio_core::sources::{self, Overlay, Sources};
 use delurio_core::yaml::parsing_once;
+use delurio_record::{Clause, Read, ReadHow, Readings, session};
 
 use crate::affected::{git, git_text};
-use crate::readings::{Clause, Readings, session};
 
 pub const CITE_USAGE: &str = "  delurio cite <citation>... [--graphs <folder>]... [--session <id>] [--json]
     gives the part of a graph each citation names, as the graph has it now: its place, its text, its digest and the
@@ -163,16 +163,12 @@ fn keep(given: &[&Given], asked: Option<&str>) -> Reading {
         let _ = readings.and_then(|r| r.erase_old());
         return Reading::NoSession;
     };
-    let clauses: Vec<Clause<'_>> = given
-        .iter()
-        .map(|g| Clause {
-            graph: &g.named.graph.id,
-            kind: g.named.hit.kind.as_str(),
-            name: &g.named.hit.name,
-            digest: &g.digest,
-        })
-        .collect();
-    match readings.and_then(|r| r.keep(&session, &clauses)) {
+    let of = |g: &&Given| {
+        let (graph, kind) = (g.named.graph.id.clone(), g.named.hit.kind.as_str().to_string());
+        Read { clause: Clause { graph, kind, name: g.named.hit.name.clone() }, digest: g.digest.clone() }
+    };
+    let read: Vec<Read> = given.iter().map(of).collect();
+    match readings.and_then(|r| r.keep(&session, ReadHow::Asked, &read)) {
         Ok(()) => Reading::Kept(session),
         Err(e) => Reading::Failed(e.to_string()),
     }

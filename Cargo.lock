@@ -519,6 +519,7 @@ dependencies = [
  "delurio-extract",
  "delurio-lsp",
  "delurio-page",
+ "delurio-record",
  "delurio-replay",
  "libmimalloc-sys2",
  "lsp-server",
@@ -617,6 +618,16 @@ dependencies = [
  "notify",
  "regex",
  "rquickjs",
+]
+
+[[package]]
+name = "delurio-record"
+version = "0.32.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

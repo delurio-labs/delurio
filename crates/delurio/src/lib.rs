@@ -7,7 +7,6 @@ pub mod affected;
 pub mod cite;
 pub mod claims;
 pub mod project;
-pub mod readings;
 
 use affected::affected_main;
 use cite::{CITE_USAGE, cite_main};
