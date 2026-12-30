@@ -12,6 +12,7 @@ pub mod engine;
 pub mod gallery;
 pub mod home;
 pub mod keep;
+pub mod kept;
 pub mod login;
 pub mod panel;
 pub mod replay;
@@ -21,5 +22,6 @@ pub mod tunnel;
 #[cfg(test)]
 mod testing;
 
+pub use kept::{Keeps, Step};
 pub use login::{LOGIN_USAGE, login_main};
 pub use replay::{REPLAY_USAGE, replay_main};

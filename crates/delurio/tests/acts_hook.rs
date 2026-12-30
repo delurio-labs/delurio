@@ -108,8 +108,7 @@ impl Shop {
     }
 
     fn heard(&self, command: &mut Command, event: &str) -> Output {
-        let mut child =
-            command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         // one that ends before it has read all is its own choice
         let _ = child.stdin.take().unwrap().write_all(event.as_bytes());
         child.wait_with_output().unwrap()
@@ -239,9 +238,7 @@ fn a_shell_command_s_changes_are_kept_where_the_program_found_them() {
 #[test]
 fn a_clause_shown_whole_is_kept_as_read_and_only_then() {
     let shop = Shop::new("read");
-    let part = |from: usize, to: usize| {
-        FLOW.lines().skip(from - 1).take(to - from + 1).collect::<Vec<_>>().join("\n")
-    };
+    let part = |from: usize, to: usize| FLOW.lines().skip(from - 1).take(to - from + 1).collect::<Vec<_>>().join("\n");
     // half of a step is not the step
     shop.shell("s1", "sed -n 11,12p graphs/pay/flow.yaml", json!({ "stdout": part(11, 12) }));
     // what was printed of a file no command names is not looked for
@@ -291,6 +288,18 @@ fn a_session_that_is_over_has_no_act_at_work() {
     let status: Vec<(String, String)> = shop.acts().iter().map(of).collect();
     let is = |s: &str, w: &str| (s.to_string(), w.to_string());
     assert_eq!(status, [is("s2", "working"), is("s1", "ended"), is("s1", "ended")]);
+}
+
+#[test]
+fn what_one_command_shows_and_changes_was_not_read_before() {
+    let shop = Shop::new("at-once");
+    shop.write("src/pay.ts", &CODE.replacen("return 1", "return 2", 1));
+    let hunk = json!({ "newStart": 3, "lines": ["-  return 1;", "+  return 2;"] });
+    let diff = json!({ "files": [{ "filePath": shop.at("src/pay.ts"), "hunks": [hunk] }] });
+    let command = "cat graphs/pay/flow.yaml; sed -i s/1/2/ src/pay.ts";
+    shop.shell("s1", command, json!({ "stdout": FLOW, "bashEditDiff": diff }));
+    assert!(shop.readings().contains(&"mayPay".to_string()));
+    assert_eq!(shop.acts()[0]["evidence"][0]["answers"]["readBefore"], "unknown");
 }
 
 /// the program an act was done by is found above the hook, and its end is found once it is gone

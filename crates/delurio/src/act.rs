@@ -5,6 +5,7 @@
 mod event;
 mod hook;
 mod patch;
+pub(crate) mod replayed;
 
 use std::io::Write;
 use std::path::Path;

@@ -27,7 +27,14 @@ fn names(r: &Readings) -> Vec<String> {
 fn a_reading_holds_what_was_read_and_nothing_more() {
     let (_dir, r) = readings();
     r.keep_at("s-1", ReadHow::Asked, &[read("mayPay")], Time(1_000 * DAY + 7)).unwrap();
-    r.keep_at("s-1", ReadHow::FileRead, &[read("mayPay")], Time(1_000 * DAY + 8)).unwrap();
+    // what the session was given already is not said again
+    r.keep_at(
+        "s-1",
+        ReadHow::FileRead,
+        &[read("mayPay"), Read { digest: "cd34".into(), ..read("cart") }],
+        Time(1_000 * DAY + 8),
+    )
+    .unwrap();
     let text = std::fs::read_to_string(r.file()).unwrap();
     let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let at = 1_000 * DAY / 1000;
@@ -35,7 +42,7 @@ fn a_reading_holds_what_was_read_and_nothing_more() {
         "session": "s-1", "graph": "shop.pay", "kind": "guard", "name": "mayPay", "digest": "ab12", "at": at, "ms": 7,
     });
     let mut opened = asked.clone();
-    opened["ms"] = json!(8);
+    (opened["ms"], opened["name"], opened["digest"]) = (json!(8), json!("cart"), json!("cd34"));
     opened["how"] = json!("fileRead");
     assert_eq!(lines, [asked, opened]);
 }
@@ -55,8 +62,8 @@ fn a_line_of_0_30_0_is_read_and_counts_from_the_end_of_its_second() {
 #[test]
 fn only_the_same_session_and_text_were_read_before() {
     let (_dir, r) = readings();
-    r.keep_at("s", ReadHow::Asked, &[read("mayPay")], Time(5_000)).unwrap();
-    r.keep_at("s", ReadHow::FileRead, &[read("mayPay")], Time(6_000)).unwrap();
+    r.keep_at("s", ReadHow::FileRead, &[read("mayPay")], Time(5_000)).unwrap();
+    r.keep_at("s", ReadHow::Asked, &[read("mayPay")], Time(5_500)).unwrap();
     let before = |session: &str, name: &str, digest: &str| r.before(session, &clause(name), digest, Time(7_000));
     assert_eq!(before("s", "mayPay", "ab12").unwrap().how, ReadHow::Asked);
     assert_eq!(before("other", "mayPay", "ab12"), None);

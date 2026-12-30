@@ -123,8 +123,20 @@ fn pieces(patch: &Value) -> Option<Vec<Piece>> {
 
 /// the git commands that put a commit's files in the worktree: the agent did not write what they bring
 const BRINGS_FILES: [&str; 14] = [
-    "checkout", "switch", "merge", "pull", "rebase", "reset", "restore", "stash", "cherry-pick", "revert", "clone",
-    "worktree", "submodule", "am",
+    "checkout",
+    "switch",
+    "merge",
+    "pull",
+    "rebase",
+    "reset",
+    "restore",
+    "stash",
+    "cherry-pick",
+    "revert",
+    "clone",
+    "worktree",
+    "submodule",
+    "am",
 ];
 
 /// Whether a command's changes may be a commit's and not the agent's.
@@ -225,10 +237,7 @@ mod tests {
         assert_eq!((t.agent, t.edits), ("Claude Code", vec![edit("/shop/a.ts", What::Pieces(vec![piece]))]));
 
         let written = |answer: Value| told("Write", json!({ "file_path": "b.ts" }), answer).edits;
-        assert_eq!(
-            written(json!({ "type": "create", "structuredPatch": [] })),
-            [edit("/shop/b.ts", What::Made)]
-        );
+        assert_eq!(written(json!({ "type": "create", "structuredPatch": [] })), [edit("/shop/b.ts", What::Made)]);
         // the same text again is no change, and an answer of another form says only that there was one
         assert_eq!(written(json!({ "type": "update", "structuredPatch": [], "originalFile": "x" })), []);
         assert_eq!(written(json!("done")), [edit("/shop/b.ts", What::Somewhere)]);

@@ -197,6 +197,40 @@ impl Record {
         })
     }
 
+    /// Adds what a replay walked to its act: the steps, and what was found of each clause it held the app to, as the
+    /// replay's own judgement.
+    ///
+    /// # Errors
+    /// When none of it is kept.
+    pub fn tested(
+        &self,
+        act: &str,
+        session: &str,
+        touches: Vec<Touch>,
+        found: Vec<(NewEvidence, Found)>,
+    ) -> Result<(), NotKept> {
+        let _held = self.hold()?;
+        let at = Time::now();
+        let mut act = self.its_own(act, session)?;
+        if let Some(not) =
+            touches.iter().find(|t| act.kind != Kind::Tests || t.step.is_none() || t.how != How::Scenario)
+        {
+            return Err(NotKept::NotSoTold(not.clone()));
+        }
+        let mut events = vec![Event::Step { act: act.id.clone(), touches }];
+        for (new, result) in found {
+            let evidence = self.evidence(&act, new, GivenBy::Agent, at)?;
+            act.evidence.push(evidence.clone());
+            let judged_in_session = Some(session.to_string());
+            let judgement = Judgement { result, judged_by: Judge::Replay, judged_in_session, at };
+            let id = evidence.id.clone();
+            events.push(Event::Evidence { act: act.id.clone(), evidence: Box::new(evidence), touches: Vec::new() });
+            events.push(Event::Judgement { act: act.id.clone(), evidence: id, judgement });
+        }
+        let lines: io::Result<String> = events.into_iter().map(|event| Line::new(at, event).written()).collect();
+        lines.and_then(|lines| self.append(&lines, at)).map_err(|e| self.unwritable(e))
+    }
+
     /// Keeps what the agent says its act rests on (D:giveEvidence). `steps` are those the clause leads to, by flow and
     /// state: a review is about each of them, and another act only when its step was unknown.
     ///
@@ -294,9 +328,9 @@ impl Record {
         let Ok(bytes) = self.bytes() else { return false };
         // from the end, as far back as the time goes
         let lines = bytes.rsplit(|b| *b == b'\n').filter_map(|line| serde_json::from_slice::<Line>(line).ok());
-        lines.take_while(|line| line.at >= since).any(|line| {
-            matches!(line.event, Event::Act(act) if act.who.session == session && act.kind == kind)
-        })
+        lines
+            .take_while(|line| line.at >= since)
+            .any(|line| matches!(line.event, Event::Act(act) if act.who.session == session && act.kind == kind))
     }
 
     /// Ends the acts whose session is over without a word: its program is gone or, where that cannot be told, nothing
@@ -319,8 +353,7 @@ impl Record {
         let _held = self.hold()?;
         let mut acts = Acts::default();
         acts.take(&self.bytes()?);
-        let over: Vec<String> =
-            acts.all().iter().filter(|act| is_over(&acts, act)).map(|act| act.id.clone()).collect();
+        let over: Vec<String> = acts.all().iter().filter(|act| is_over(&acts, act)).map(|act| act.id.clone()).collect();
         let line = |act: &String| Line::new(at, Event::End { act: act.clone(), by }).written();
         let lines: io::Result<String> = over.iter().map(line).collect();
         if !over.is_empty() {

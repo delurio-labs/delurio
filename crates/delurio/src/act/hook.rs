@@ -27,7 +27,8 @@ const REMEMBERS_MILLIS: u64 = 60 * 60 * 1000;
 pub fn hook(args: &[String]) -> i32 {
     let mut text = String::new();
     let done = std::io::stdin().take(LARGEST).read_to_string(&mut text);
-    let done = done.map_err(|e| Stop::Cannot(format!("the event cannot be read: {e}"))).and_then(|_| heard(args, &text));
+    let done =
+        done.map_err(|e| Stop::Cannot(format!("the event cannot be read: {e}"))).and_then(|_| heard(args, &text));
     match done {
         Ok(asks) if asks.is_empty() => {}
         Ok(asks) => {
@@ -55,8 +56,10 @@ fn heard(args: &[String], text: &str) -> Result<Vec<String>, Stop> {
         Record::of_environment().map_err(|e| Stop::Cannot(e.to_string()))?.end_session(&session)?;
         return Ok(Vec::new());
     }
+    let asks = changed_by(&asked, &told, &session);
+    // after the change: what one command both printed and changed was not read before it changed it
     read_by(&asked, &told, &session);
-    changed_by(&asked, &told, &session)
+    asks
 }
 
 /// Keeps the clauses the agent was shown. What cannot be kept leaves an act's evidence as not read before, and no more.
@@ -87,10 +90,8 @@ fn may_have_clauses(file: &str) -> bool {
 /// The files a shell command names, absolute, as far as its words tell without running it: a path, one with `*` or `?`
 /// in its last part, one of a commit (`<rev>:<path>`), each from the folder it ran in or one it went to.
 fn files_named(command: &str, folder: &str) -> Vec<String> {
-    let words: Vec<&str> = command
-        .split(|c: char| c.is_whitespace() || "'\"`;|&<>(){}=,".contains(c))
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words: Vec<&str> =
+        command.split(|c: char| c.is_whitespace() || "'\"`;|&<>(){}=,".contains(c)).filter(|w| !w.is_empty()).collect();
     let mut folders = vec![folder.to_string()];
     for pair in words.windows(2) {
         if matches!(pair[0], "cd" | "-C") {
@@ -257,8 +258,7 @@ impl Tree for Was<'_> {
         let was = |path: &String| self.before.get(path).is_none_or(Option::is_some);
         let mut out: Vec<String> = self.now().files(dir).into_iter().filter(was).collect();
         let gone = self.before.iter().filter(|(path, text)| text.is_some() && !out.contains(path));
-        let gone: Vec<String> =
-            gone.map(|(path, _)| path.clone()).filter(|p| inside(dir, p)).collect();
+        let gone: Vec<String> = gone.map(|(path, _)| path.clone()).filter(|p| inside(dir, p)).collect();
         out.extend(gone);
         out.sort();
         out
