@@ -32,6 +32,11 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 - [ ] Ctrl+S saves, Ctrl+Z and Ctrl+Shift+Z undo and redo, Ctrl+Tab changes the file, Ctrl+W closes it.
 - [ ] Closing with an edit that is not saved asks, and each answer can be given by keyboard.
 - [ ] `restore/flow.yaml` takes no letter, no paste and no cut, and says why.
+- [ ] With `edit/flow.yaml` in front, Ctrl+Shift+G shows its graph: the arrows go through the steps and the transitions,
+      Enter chooses one, F6 reaches its detail and Escape leaves it.
+- [ ] Ctrl+Shift+D shows its screens: Up and Down go through what is on them, Page Up and Page Down from screen to
+      screen, and what the keyboard is on is always in view. Enter opens the detail, "Show in the text" its line, and
+      Ctrl+Shift+T goes back to the text.
 - [ ] Ctrl+comma opens the settings; the language and the theme change there.
 
 ## With a screen reader (Orca, on GNOME: on Hyprland it is not told of keys)
@@ -45,6 +50,9 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
       back it is downloaded with nothing pressed.
 - [ ] In a folder that pins 0.10.0 and has `@delurio/cli@0.10.0` installed, "Run the folder's own copy…" asks first: the
       question is read whole, with "Don't run it" as its first button. Settings lists the folder once it is trusted.
+- [ ] In the graph, each step and each transition is read with its name, and the detail as F6 comes to it.
+- [ ] In the screens, a button is read as a button, a heading as a heading and a field as a field, each with its name; in a
+      table the row and the column are said. Opening them reads no alert or status that is only drawn there.
 - [ ] `restore/flow.yaml` is said to be read-only, in the files and once it is open.
 - [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
 

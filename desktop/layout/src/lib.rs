@@ -4,11 +4,16 @@
 //!
 //! The places are those delurio's panel gives the same flow: the same sizes and options, and an engine that gives what
 //! the panel's elkjs gives. The cases in `tests/editor-corpus` hold both to it. Nothing here draws.
+//!
+//! [`Screens`] is what the flow's steps show, as the same server reads it (`delurio/screens`), for the design view. Its
+//! wireframes have an arrangement and no places: the window gives them those.
 
 mod graph;
 mod layout;
 mod model;
+mod screens;
 
 pub use graph::{Edge, Graph, Kind, Label, MAX_STATES, MAX_TRANSITIONS, Node};
 pub use layout::{Layout, Layouts, NotLaid, Point, Rect, Route};
 pub use model::{Flow, MODEL_VERSION, NotRead, State, Transition};
+pub use screens::{Block, Element, Fact, Look, Row, Screen, Screens};

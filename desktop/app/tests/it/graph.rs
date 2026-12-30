@@ -143,9 +143,10 @@ fn is_in_view(desk: &mut Desk, step: &str) -> bool {
 async fn the_views_are_chosen_by_tab_by_key_and_from_the_menu(cx: &mut TestAppContext) {
     let mut desk = Desk::with_files(&[FLOW], cx).await;
     insta::assert_snapshot!(desk.tree_of("TabList \"Views\""), @r#"
-    TabList "Views" orientation="Horizontal" size_of_set=2
+    TabList "Views" orientation="Horizontal" size_of_set=3
       Tab "Text" on_action=["Click","Focus"] selected=true position_in_set=0
       Tab "Graph" on_action=["Click","Focus"] selected=false position_in_set=1
+      Tab "Design" on_action=["Click","Focus"] selected=false position_in_set=2
     "#);
     let shown = |desk: &mut Desk| {
         let view = desk.view.clone();
@@ -157,6 +158,10 @@ async fn the_views_are_chosen_by_tab_by_key_and_from_the_menu(cx: &mut TestAppCo
     desk.press(&main_key("shift-t"));
     assert_eq!(shown(&mut desk), View::Text);
     assert_eq!(desk.keyboard(), format!("MultilineTextInput \"{FLOW}\""));
+
+    desk.press(&main_key("shift-d"));
+    assert_eq!(shown(&mut desk), View::Design);
+    assert!(!desk.tree().contains("MultilineTextInput"), "the text is not under it");
 
     let tab = desk.node("Tab", "Graph");
     desk.ask(Action::Click, tab);

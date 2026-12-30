@@ -32,8 +32,8 @@ use crate::{
     closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, FindReferences, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems,
-        GoToReferences, HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Rename, Save, ShowGraph,
-        ShowText,
+        GoToReferences, HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Rename, Save,
+        ShowDesign, ShowGraph, ShowText,
     },
     disk,
     docks::Docks,
@@ -434,7 +434,7 @@ impl MainView {
                 if let Some(file) = self.file(path, cx).cloned() {
                     self.show_found(&file, cx);
                 }
-                self.show_found_in_graph(cx);
+                self.show_found_in_drawing(cx);
                 self.list_found(cx);
             }
             News::Checked => {
@@ -1138,8 +1138,8 @@ impl MainView {
             let part = Part { frame: file.focus_handle(cx), content: file.read(cx).content(cx) };
             let at = usize::from(self.is_shown(Side::Files, cx));
             parts.insert(at, part);
-            let graph = file.read(cx).graph().filter(|_| self.view == View::Graph);
-            if let Some((frame, content)) = graph.and_then(|graph| graph.read(cx).detail_place()) {
+            let drawing = file.read(cx).drawing();
+            if let Some((frame, content)) = drawing.and_then(|drawing| drawing.detail_place(cx)) {
                 parts.insert(at + 1, Part { frame, content });
             }
         }
@@ -1219,6 +1219,7 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &GoToFile, window, cx| this.go_to_file(window, cx)))
             .on_action(cx.listener(|this, _: &ShowText, window, cx| this.show_view(View::Text, window, cx)))
             .on_action(cx.listener(|this, _: &ShowGraph, window, cx| this.show_view(View::Graph, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowDesign, window, cx| this.show_view(View::Design, window, cx)))
             .on_action(cx.listener(|this, _: &GoToFiles, window, cx| this.go_to(Side::Files, window, cx)))
             .on_action(cx.listener(|this, _: &GoToOutline, window, cx| this.go_to(Side::Outline, window, cx)))
             .on_action(cx.listener(|this, _: &GoToReferences, window, cx| this.go_to(Side::References, window, cx)))

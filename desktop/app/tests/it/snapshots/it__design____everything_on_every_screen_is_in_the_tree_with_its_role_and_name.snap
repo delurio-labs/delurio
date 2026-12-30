@@ -1,0 +1,31 @@
+---
+source: app/tests/it/design.rs
+expression: "desk.tree_of(\"TabPanel\")"
+---
+TabPanel "pay/flow.yaml"
+  Heading "1 thing isn't drawn as the graph says" on_action=["Click","Focus","ScrollIntoView"] level=2
+  List "1 thing isn't drawn as the graph says"
+    ListItem "no sample value for {sum} in Pay.told" on_action=["Click","Focus","ScrollIntoView"]
+  List "Screens of shop.pay" description="The up and down arrows go through what is on the screens, and Page Up and Page Down from screen to screen. Enter selects, and F6 goes on to the detail."
+    ListItem position_in_set=0 size_of_set=2
+      Region "Ask for the card"
+        Heading "Ask for the card" on_action=["Click","Focus","ScrollIntoView"] description="The shop asks once." level=2 <- keyboard
+        Heading "Your basket" on_action=["Click","Focus","ScrollIntoView"] level=3
+        Table "Basket" on_action=["Click","Focus","ScrollIntoView"]
+          Row
+            ColumnHeader "Name" on_action=["Click","Focus","ScrollIntoView"]
+            ColumnHeader "Price" on_action=["Click","Focus","ScrollIntoView"]
+          Row
+            Cell "Tea" on_action=["Click","Focus","ScrollIntoView"]
+            Cell "3" on_action=["Click","Focus","ScrollIntoView"]
+          Row
+            Cell "Bread" on_action=["Click","Focus","ScrollIntoView"]
+            Cell "2" on_action=["Click","Focus","ScrollIntoView"]
+        TextInput "Code" on_action=["Click","Focus","ScrollIntoView"]
+        CheckBox "Keep the card" on_action=["Click","Focus","ScrollIntoView"] description="It is checked" toggled="True"
+        Button "Pay" on_action=["Click","Focus","ScrollIntoView"] description="Sends: PAY\nShown when: method == 'card'\nThe keyboard starts here"
+    ListItem position_in_set=1 size_of_set=2
+      Region "Paid"
+        Heading "Paid" on_action=["Click","Focus","ScrollIntoView"] description="The flow ends here" level=2
+        Heading "Your basket" on_action=["Click","Focus","ScrollIntoView"] level=3
+        Label on_action=["Click","Focus","ScrollIntoView"] value="You paid ⟨sum⟩."

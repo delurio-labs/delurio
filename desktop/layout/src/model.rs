@@ -69,7 +69,7 @@ pub enum NotRead {
     /// The server speaks another version of the model than this app draws.
     #[error("the server gives version {0} of the model, and this app draws version {MODEL_VERSION}")]
     OtherVersion(u64),
-    /// It is no answer to `delurio/model`.
+    /// It is no answer to what was asked.
     #[error("the server's answer is not a flow's model")]
     NoModel(#[from] serde_json::Error),
 }

@@ -42,6 +42,8 @@ actions!(
         ShowText,
         /// Shows the graph of the flow in front (F(desktop.local.edit) `showGraph`), and moves the keyboard there.
         ShowGraph,
+        /// Shows the screens of the flow in front (F(desktop.local.edit) `showDesign`), and moves the keyboard there.
+        ShowDesign,
         /// Shows the files, and moves the keyboard there.
         GoToFiles,
         /// Shows the outline, and moves the keyboard there.
@@ -97,6 +99,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new(main_key!("1"), GoToFile, here),
         KeyBinding::new(main_key!("shift-t"), ShowText, here),
         KeyBinding::new(main_key!("shift-g"), ShowGraph, here),
+        KeyBinding::new(main_key!("shift-d"), ShowDesign, here),
         KeyBinding::new(main_key!("shift-e"), GoToFiles, here),
         KeyBinding::new(main_key!("shift-o"), GoToOutline, here),
         KeyBinding::new(main_key!("shift-r"), GoToReferences, here),
@@ -204,6 +207,7 @@ pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
     let mut view = vec![
         command(View::Text.name(), ShowText),
         command(View::Graph.name(), ShowGraph),
+        command(View::Design.name(), ShowDesign),
         Entry::Separator,
         command(words!("Menu.fileInFront"), GoToFile),
         command(Side::Files.name(), GoToFiles),

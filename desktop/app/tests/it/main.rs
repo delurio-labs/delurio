@@ -6,6 +6,7 @@
 mod binary;
 mod branch;
 mod closing;
+mod design;
 mod disk;
 mod drawing;
 mod files;

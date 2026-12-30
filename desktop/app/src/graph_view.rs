@@ -7,7 +7,7 @@ use std::{
     collections::BTreeMap,
     rc::Rc,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
 use delurio_desktop_layout::{Flow, Graph, Point, Rect};
@@ -33,9 +33,9 @@ use lsp_types::Location;
 use crate::{
     detail::{self, Detail},
     drawing,
-    language::age,
     scene::{Flag, Level, Look, Part, Scene, size_of},
     spans::Spans,
+    stale::Stale,
     steps::{Steps, Told},
     tongue,
     viewport::{PAN, STEP, Size, Viewport},
@@ -90,8 +90,6 @@ const WHEEL_LINE: Pixels = px(20.);
 /// The map in the corner: its size, and the room in it round the drawing.
 const MAP: Size = Size { width: 160., height: 100. };
 const MAP_MARGIN: f64 = 6.;
-/// How often the age of a drawing is said anew.
-const AGES: Duration = Duration::from_secs(30);
 
 pub(crate) fn init(cx: &mut App) {
     detail::init(cx);
@@ -161,12 +159,6 @@ pub(crate) struct Source {
 
 /// The step the caret is in, or none.
 struct InStep(Option<String>);
-
-/// Why the drawing is not of the text as it is now.
-struct Stale {
-    why: SharedString,
-    _ages: Task<()>,
-}
 
 /// Where the drawing is seen from. A frame reads and settles it while it is drawn, before the view could be told.
 #[derive(Default)]
@@ -377,15 +369,7 @@ impl GraphView {
         if self.scene.is_none() && self.laying.is_none() {
             return self.say(why, cx);
         }
-        let ages = cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor().timer(AGES).await;
-                if view.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        });
-        self.stale = Some(Stale { why: why.into(), _ages: ages });
+        self.stale = Some(Stale::new(why, cx));
         // where they are now is in a text that this is no drawing of
         self.place_findings();
         cx.notify();
@@ -1020,14 +1004,7 @@ impl Render for GraphView {
             return view.child(place.text_color(cx.theme().muted_foreground).children(note));
         };
         let note = note.map(|note| note.flex_none().border_b_1().border_color(cx.theme().border));
-        let stale = self.stale.as_ref().map(|stale| {
-            let old = words!("Graph.asOf", age = age(self.confirmed.elapsed().unwrap_or_default()));
-            let why = LiveRegion::new("graph-stale", stale.why.clone());
-            // its age grows without a word from a screen reader
-            let old_drawn = div().id("graph-age").role(Role::Label).aria_value(old.clone()).child(old);
-            let both = div().flex_none().px_3().py_2().text_sm().border_b_1().border_color(cx.theme().border);
-            both.child(tongue::within(tongue::CHECKER, why)).child(tongue::within(tongue::own(), old_drawn))
-        });
+        let stale = self.stale.as_ref().map(|stale| stale.drawn(self.confirmed, cx));
         let whole = div().relative().flex_1().min_w(px(0.)).h_full().child(self.drawn(&scene, window, cx));
         let whole = whole.when(!self.is_small, |whole| whole.children(self.map(&scene, cx)).child(self.controls(cx)));
         let chosen = self.chosen.filter(|_| !self.is_small);
