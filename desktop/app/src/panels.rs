@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    graph_view::GraphView,
     history::Edit,
     language::Found,
     lines::Lines,
@@ -32,6 +33,7 @@ use crate::{
     places,
     rows::{self, Branch, Row},
     tongue,
+    views::View,
     words::words,
 };
 
@@ -497,6 +499,10 @@ pub struct FilePanel {
     caret: usize,
     /// Whether the caret's line is to be in sight once what is said under the text has taken its room.
     keeps_caret: bool,
+    /// What is shown in it.
+    view: View,
+    /// None until it is first shown.
+    graph: Option<Entity<GraphView>>,
     _framed: Subscription,
     _edited: Subscription,
     _moved: Subscription,
@@ -598,6 +604,8 @@ impl FilePanel {
             told: None,
             caret: 0,
             keeps_caret: false,
+            view: View::Text,
+            graph: None,
             _framed: framed,
             _edited: edited,
             _moved: moved,
@@ -767,9 +775,29 @@ impl FilePanel {
         }
     }
 
-    /// What takes the keyboard in the panel: its text.
+    /// What takes the keyboard in the panel: its text, or the graph shown in its place.
     pub(crate) fn content(&self, cx: &App) -> FocusHandle {
-        self.editor.focus_handle(cx)
+        match &self.graph {
+            Some(graph) if self.view == View::Graph => graph.focus_handle(cx),
+            _ => self.editor.focus_handle(cx),
+        }
+    }
+
+    /// Shows the file as its text, or the flow it is of as a graph.
+    pub(crate) fn show_view(&mut self, view: View, cx: &mut Context<'_, Self>) {
+        if self.view != view {
+            self.view = view;
+            if view == View::Graph {
+                self.graph.get_or_insert_with(|| cx.new(GraphView::new));
+            }
+            cx.notify();
+        }
+    }
+
+    /// The graph of the flow the file is of, once it was asked to be shown.
+    #[must_use]
+    pub fn graph(&self) -> Option<&Entity<GraphView>> {
+        self.graph.as_ref()
     }
 
     /// The file's path in its folder, `/` between its parts.
@@ -1079,6 +1107,8 @@ impl Render for FilePanel {
             // the text's new height is known once this frame is laid out
             cx.on_next_frame(window, |this, _, cx| this.show_caret(cx));
         }
+        let graph = self.graph.clone().filter(|_| self.view == View::Graph);
+        let is_text = graph.is_none();
         let panel = div()
             .id("file")
             .role(Role::TabPanel)
@@ -1090,7 +1120,7 @@ impl Render for FilePanel {
             .on_action(cx.listener(|this, _: &Cut, _, cx| this.refuse(cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.refuse(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if this.is_locked(cx) && would_edit(event) {
+                if this.view == View::Text && this.is_locked(cx) && would_edit(event) {
                     cx.emit(Did::Refused);
                 }
             }))
@@ -1112,7 +1142,8 @@ impl Render for FilePanel {
                     .text_color(cx.theme().muted_foreground)
                     .child(text)
             }))
-            .child(
+            .children(graph.map(|graph| div().flex_1().min_h(px(0.)).child(graph)))
+            .children(is_text.then(|| {
                 div().relative().flex_1().min_h(px(0.)).children(self.text_node(window, cx)).child(
                     Editor::new(&self.editor)
                         .h_full()
@@ -1122,9 +1153,9 @@ impl Render for FilePanel {
                         .context_menu(menu_of(&self.editor))
                         // the node beside it stands for it
                         .role(RoleOverride::Presentational),
-                ),
-            )
-            .children((!self.here.1.is_empty()).then(|| {
+                )
+            }))
+            .children((is_text && !self.here.1.is_empty()).then(|| {
                 let words = LiveRegion::new("found-here", self.here.1.clone()).flex_none().px_3().py_1().text_sm();
                 tongue::within(tongue::CHECKER, words.border_t_1().border_color(cx.theme().border))
             }))
