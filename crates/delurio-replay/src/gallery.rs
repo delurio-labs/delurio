@@ -34,11 +34,15 @@ pub fn sha256(bytes: &[u8]) -> String {
     })
 }
 
-/// a state's name, as a graph gives it: it names a folder
+/// a state's name, as a graph gives it, an exit's with its cause after a dot (`invalid_token.dpop_bound`): it names a
+/// folder, so a dot is never first or last, nor beside another
 fn is_state(name: &str) -> bool {
-    name.len() <= 100
-        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    let is_word = |word: &str| {
+        word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    let (state, cause) = name.split_once('.').map_or((name, None), |(state, cause)| (state, Some(cause)));
+    name.len() <= 100 && is_word(state) && cause.is_none_or(is_word)
 }
 
 /// a theme's name, as a binding gives it: it names a file
@@ -558,6 +562,19 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    #[test]
+    fn an_exit_that_names_its_cause_has_its_folder_and_nothing_else_with_a_dot_does() {
+        let (f, bindings) = checkout("");
+        write(&f, "repo/bind/gallery/shop.pay/invalid_token.dpop_bound/dark-390.png", &png("a"));
+        let b = Baselines::of(&f.path("repo"), &bindings).unwrap();
+        let at = |state| shot(state, "dark", 390);
+        assert_eq!(ask(&b, at("invalid_token.dpop_bound"), &sha256(&png("a"))).unwrap()["baseline"], "same");
+        for name in ["", ".", "..", ".a", "a.", "a..b", "a.b.c", "a/b", "../a", "a.1", &"a".repeat(101)] {
+            assert!(!is_state(name), "{name}");
+            assert!(ask(&b, at(name), "").is_err(), "{name}");
+        }
     }
 
     #[test]
