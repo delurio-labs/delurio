@@ -395,7 +395,7 @@ impl Render for SidePanel {
                 words.text_color(cx.theme().muted_foreground)
             }))
             .children(self.note.clone().map(|note| {
-                let drawn = div().id("note").role(Role::Label).aria_label(note.clone()).test_support();
+                let drawn = div().id("note").role(Role::Label).aria_value(note.clone()).test_support();
                 drawn.flex_none().px_3().pb_2().text_sm().text_color(cx.theme().muted_foreground).child(note)
             }))
             .child(
@@ -1078,7 +1078,7 @@ impl Render for FilePanel {
                 div()
                     .id("read-only")
                     .role(Role::Label)
-                    .aria_label(text.clone())
+                    .aria_value(text.clone())
                     .flex_none()
                     .px_3()
                     .py_1()

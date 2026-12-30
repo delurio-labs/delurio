@@ -127,7 +127,7 @@ fn downloads(now: &Settings, cx: &App) -> impl IntoElement + use<> {
     let choice = setting("downloads", name, now.downloads, choices, |settings, downloads| {
         settings.downloads = downloads;
     });
-    let drawn = div().id("downloads-about").role(Role::Label).aria_label(about.clone()).test_support();
+    let drawn = div().id("downloads-about").role(Role::Label).aria_value(about.clone()).test_support();
     let drawn = drawn.text_sm().text_color(cx.theme().muted_foreground).child(about);
     div().flex().flex_col().gap_3().child(choice).child(drawn)
 }
@@ -179,7 +179,7 @@ fn trusted(folders: &BTreeSet<String>, title: &FocusHandle, cx: &App) -> impl In
             div()
                 .id("trusted-about")
                 .role(Role::Label)
-                .aria_label(about.clone())
+                .aria_value(about.clone())
                 .test_support()
                 .text_sm()
                 .text_color(muted)
@@ -206,7 +206,7 @@ impl Render for SettingsView {
         ];
         let kept = settings::file(cx).map(|file| {
             let text = words!("Settings.keptIn", file = file);
-            let drawn = div().id("kept-in").role(Role::Label).aria_label(text.clone()).test_support();
+            let drawn = div().id("kept-in").role(Role::Label).aria_value(text.clone()).test_support();
             drawn.text_sm().text_color(cx.theme().muted_foreground).child(text)
         });
         let wrong = settings::said(cx);

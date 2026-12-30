@@ -6,7 +6,7 @@ Main "shop" on_action=["Focus"]
   Region "Files"
     Heading "Files" level=2
     Tree "Files" on_action=["Focus"] description="This folder has no files." <- keyboard
-  Label "No file is open."
+  Label value="No file is open."
   Region "Problems"
     Heading "Problems" level=2
     ListBox "Problems" on_action=["Focus"] description="This folder isn't checked."

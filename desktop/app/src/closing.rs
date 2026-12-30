@@ -189,7 +189,9 @@ fn ask(closing: Closing, view: &Entity<MainView>, window: &mut Window, cx: &mut 
 
 /// Text for the accessibility tree alone, where what is drawn is not in it.
 pub(crate) fn unseen(id: &'static str, role: Role, text: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).role(role).aria_label(text).absolute().size_0()
+    let node = div().id(id).role(role).absolute().size_0();
+    // plain text is read from its value; the label of such a node is read by nothing
+    if role == Role::Label { node.aria_value(text) } else { node.aria_label(text) }
 }
 
 /// Enter does what the button under the keyboard says. With none there, it goes back.
