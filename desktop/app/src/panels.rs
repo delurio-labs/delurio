@@ -493,6 +493,10 @@ pub struct FilePanel {
     asked: Option<Asked>,
     /// The answer, until the caret moves.
     told: Option<(usize, Told)>,
+    /// The caret as last looked at.
+    caret: usize,
+    /// Whether the caret's line is to be in sight once what is said under the text has taken its room.
+    keeps_caret: bool,
     _framed: Subscription,
     _edited: Subscription,
     _moved: Subscription,
@@ -592,6 +596,8 @@ impl FilePanel {
             here: (Vec::new(), SharedString::default()),
             asked: None,
             told: None,
+            caret: 0,
+            keeps_caret: false,
             _framed: framed,
             _edited: edited,
             _moved: moved,
@@ -702,7 +708,9 @@ impl FilePanel {
 
     fn tell(&mut self, answered: Asked, cx: &mut Context<'_, Self>, words: impl FnOnce() -> Told) {
         if self.asked.take_if(|asked| *asked == answered).is_some() {
-            self.told = Some((self.editor.read(cx).cursor(), words()));
+            let caret = self.editor.read(cx).cursor();
+            self.told = Some((caret, words()));
+            self.keeps_caret |= self.is_on_screen(self.editor.read(cx).text().offset_to_point(caret).row, cx);
             cx.notify();
         }
     }
@@ -734,6 +742,7 @@ impl FilePanel {
         let editor = self.editor.read(cx);
         let caret = editor.cursor();
         let row = editor.text().offset_to_point(caret).row;
+        let has_moved = std::mem::replace(&mut self.caret, caret) != caret;
         if self.told.take_if(|(at, _)| *at != caret).is_some() {
             cx.notify();
         }
@@ -743,7 +752,18 @@ impl FilePanel {
             let now = SystemTime::now();
             let words: Vec<_> = here.iter().map(|found| found.words(now)).collect();
             self.here = (here, words.join("\n").into());
+            // one who scrolled away from the caret stays where they are
+            self.keeps_caret |= has_moved || self.is_on_screen(row, cx);
             cx.notify();
+        }
+    }
+
+    /// Brings the caret's line back into view when what is said under the text took its place.
+    fn show_caret(&mut self, cx: &mut Context<'_, Self>) {
+        let editor = self.editor.read(cx);
+        let caret = editor.cursor();
+        if !self.is_on_screen(editor.text().offset_to_point(caret).row, cx) {
+            self.editor.update(cx, |editor, cx| editor.reveal_offset(caret, cx));
         }
     }
 
@@ -1055,6 +1075,10 @@ impl Panel for FilePanel {
 
 impl Render for FilePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.keeps_caret) {
+            // the text's new height is known once this frame is laid out
+            cx.on_next_frame(window, |this, _, cx| this.show_caret(cx));
+        }
         let panel = div()
             .id("file")
             .role(Role::TabPanel)
