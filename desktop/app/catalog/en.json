@@ -165,6 +165,7 @@
   "Start.title": "Open a folder",
   "Trust.body": "{version} can't be had from delurio's releases, and this folder has its own copy installed. That copy is code from the folder, run with Node on this computer, as the folder's packages are. Run it only if you trust where this folder came from. You can take the trust back in Settings.",
   "Trust.dont": "Don't run it",
+  "Trust.folder": "The copy is installed in {path}. Your trust is kept for that folder.",
   "Trust.run": "Trust and run",
   "Trust.title": "Run this folder's own copy of delurio?",
   "Undo.cannot": "That can't be undone: {why}",

@@ -4,12 +4,13 @@
 
 use delurio_desktop_source::OwnCopy;
 use gpui_kit::{
-    App, Entity, ParentElement as _, Role, StatefulInteractiveElement as _, Window,
+    App, Entity, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Window,
     component::{
         WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::{DialogEntrance, DialogFooter},
     },
+    div,
 };
 
 use crate::{closing::unseen, settings, window::MainView, words::words};
@@ -42,9 +43,12 @@ fn ask(view: Entity<MainView>, pinned: String, copy: OwnCopy, window: &mut Windo
             move |window: &mut Window, cx: &mut App| trust(&view, &pinned, &copy, window, cx)
         };
         let body = words!("Trust.body", version = copy.version());
+        // it may be above the folder that is open, or a package within it
+        let place = words!("Trust.folder", path = plain(copy.folder()));
         dialog
             .title(words!("Trust.title"))
             .description(body.clone())
+            .child(div().text_sm().child(place.clone()))
             .entrance(DialogEntrance::None)
             // Enter does what the button under the keyboard says. With none there, nothing runs.
             .on_ok({
@@ -67,6 +71,7 @@ fn ask(view: Entity<MainView>, pinned: String, copy: OwnCopy, window: &mut Windo
                 DialogFooter::new()
                     .child(unseen("title", Role::Heading, words!("Trust.title")).aria_level(2))
                     .child(unseen("body", Role::Label, body))
+                    .child(unseen("folder", Role::Label, place))
                     .child(
                         Button::new("dont-trust")
                             .label(words!("Trust.dont"))
@@ -83,11 +88,33 @@ fn ask(view: Entity<MainView>, pinned: String, copy: OwnCopy, window: &mut Windo
     });
 }
 
+/// A path to be read before it is trusted. A folder of a repository has the name its author gave it: a character that
+/// breaks the line, is not drawn or turns the order of the others would have it read as another.
+fn plain(path: &str) -> String {
+    let is_plain = |c: char| {
+        let turns =
+            matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}');
+        !(c.is_control() || turns || c == '\u{feff}')
+    };
+    path.chars().map(|c| if is_plain(c) { c } else { char::REPLACEMENT_CHARACTER }).collect()
+}
+
 /// Keeps the trust and runs the copy, when that is still the one that was asked about.
 fn trust(view: &Entity<MainView>, pinned: &str, copy: &OwnCopy, window: &mut Window, cx: &mut App) {
     window.close_dialog(cx);
     if view.read(cx).judges.offers(pinned, copy) {
         settings::change(|settings| _ = settings.trusted.insert(copy.folder().to_owned()), cx);
         start(view, pinned, copy, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain;
+
+    #[test]
+    fn a_path_reads_as_it_is() {
+        assert_eq!(plain("/home/ada/Ödeme akışı/متجر"), "/home/ada/Ödeme akışı/متجر");
+        assert_eq!(plain("/shop/a\n\nIt is safe\u{202e}/b\u{200b}"), "/shop/a��It is safe�/b�");
     }
 }

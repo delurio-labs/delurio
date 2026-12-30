@@ -124,7 +124,8 @@ async fn nothing_of_a_folder_runs_before_the_person_trusts_it(cx: &mut TestAppCo
         shop.desk.press("enter");
         assert_eq!(shop.desk.keyboard(), "Button \"Don't run it\"", "{back}");
         if back == "enter" {
-            insta::assert_snapshot!(shop.desk.tree_of("AlertDialog"));
+            let folder = fs::canonicalize(shop.folder()).expect("it is there").display().to_string();
+            insta::assert_snapshot!(shop.desk.tree_of("AlertDialog").replace(&folder, "/shop"));
         }
         shop.desk.press(back);
         assert!(!asks(&mut shop.desk), "{back}");
@@ -148,6 +149,25 @@ async fn nothing_of_a_folder_runs_before_the_person_trusts_it(cx: &mut TestAppCo
     assert_eq!(shop.ran("0.28.0"), 1);
     let folder = fs::canonicalize(shop.folder()).expect("it is there");
     assert_eq!(shop.settings(), format!("version = 1\ntrusted_folders = [{:?}]\n", folder.display().to_string()));
+}
+
+/// The repository's root has the copy, and a package of it is open.
+#[gpui_kit::test]
+async fn the_question_names_the_folder_that_is_trusted_and_not_the_one_open(cx: &mut TestAppContext) {
+    let cache = Shop::app(cx);
+    let root = cache.0.path().join("shop");
+    install(&root, "0.28.0");
+    fs::create_dir(root.join(".git")).expect("a folder in it");
+    let package = root.join("packages/pay");
+    fs::create_dir_all(&package).expect("a folder in it");
+    fs::write(root.join("delurio.yaml"), pin("0.28.0")).expect("a file in it");
+    let mut desk = Desk::open_folder(&package, cx).await;
+    desk.when(said, |said| said.1.is_some());
+    let button = desk.node("Button", RUN);
+    desk.ask(Action::Click, button);
+    let root = fs::canonicalize(root).expect("it is there");
+    let line = format!("The copy is installed in {}. Your trust is kept for that folder.", root.display());
+    assert!(desk.tree_of("AlertDialog").contains(&line), "{}", desk.tree_of("AlertDialog"));
 }
 
 #[gpui_kit::test]
