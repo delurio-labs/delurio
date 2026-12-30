@@ -79,6 +79,12 @@ pub const AGES_CAPABILITY: &str = "delurioFindingAges";
 /// each symbol then has `delurioKind` ("state", "guard"), since LSP's kinds have no such words and give two of them the
 /// same number
 pub const KINDS_CAPABILITY: &str = "delurioSymbolKinds";
+/// the experimental client capability of an editor that says whether the folder was checked: a check that finds nothing
+/// publishes nothing, so the editor is sent `FOLDER_CHECKED`
+pub const FOLDER_CHECKS_CAPABILITY: &str = "delurioFolderChecks";
+/// the notification of whether what is published holds what the whole folder's check found (T2): `isChecked` is true once
+/// such a check ended, and false again when the pin changed and what was found went with it
+pub const FOLDER_CHECKED: &str = "delurio/folderChecked";
 /// the least memory a check child is given: under it the child cannot even be started (the kernel ends an `execve`
 /// that cannot map the binary with SIGSEGV), so a setting below it is not taken
 pub const MIN_MEMORY_MB: u64 = 256;
@@ -191,6 +197,8 @@ struct Init {
     ages_apart: bool,
     /// whether it takes a symbol's kind in the graphs' words (`KINDS_CAPABILITY`)
     kinds: bool,
+    /// whether it is told that the folder was checked (`FOLDER_CHECKS_CAPABILITY`)
+    folder_checks: bool,
     limits: Limits,
     pause: Duration,
     /// whether a save checks the saved file's part alone (`ON_SAVE_SETTING`)
@@ -221,6 +229,7 @@ impl Init {
             said.and_then(Value::as_bool).unwrap_or(false)
         };
         let (ages_apart, kinds) = (asks_for(AGES_CAPABILITY), asks_for(KINDS_CAPABILITY));
+        let folder_checks = asks_for(FOLDER_CHECKS_CAPABILITY);
         let options = params.get("initializationOptions").cloned().unwrap_or(Value::Null);
         // a setting by its name (`check.unitMemoryMb`), or nested (`{ check: { unitMemoryMb } }`)
         let given = |name: &str| {
@@ -264,7 +273,7 @@ impl Init {
         let save_unit = word(ON_SAVE_SETTING, &["folder", "unit"]) == 1;
         let least = [Level::Note, Level::Warning, Level::Error][word(LEAST_SETTING, &["note", "warning", "error"])];
         let hide_stale = word(STALE_SETTING, &["age", "hide"]) == 1;
-        Init { folder, watch, ages_apart, kinds, limits, pause, save_unit, least, hide_stale, said }
+        Init { folder, watch, ages_apart, kinds, folder_checks, limits, pause, save_unit, least, hide_stale, said }
     }
 }
 
@@ -319,6 +328,9 @@ struct Server<'c> {
     folder: String,
     watch: bool,
     kinds: bool,
+    folder_checks: bool,
+    /// whether a check of the whole folder ended since the pin was read
+    folder_checked: bool,
     program: Program,
     judging: Judging,
     limits: Limits,
@@ -361,6 +373,8 @@ impl<'c> Server<'c> {
             folder: init.folder,
             watch: init.watch,
             kinds: init.kinds,
+            folder_checks: init.folder_checks,
+            folder_checked: false,
             program,
             judging,
             limits: init.limits,
@@ -498,6 +512,7 @@ impl<'c> Server<'c> {
             return;
         }
         let before = self.pin.replace(read);
+        self.set_folder_checked(false);
         let pin = self.pin.as_ref().expect("just read");
         if let Some(before) = &before {
             let version = |p: &Pin| match p {
@@ -612,7 +627,13 @@ impl<'c> Server<'c> {
                 if self.is_pin_file(&path) {
                     self.read_pin();
                 }
-                if self.served.is_some() && self.in_root(&path) {
+                if self.served.is_none() {
+                    return;
+                }
+                // a pin is of no part, and may be outside the graphs: what it changes is how the folder is checked
+                if self.is_pin_file(&path) {
+                    self.check_whole(&path);
+                } else if self.in_root(&path) {
                     self.saved(&path);
                 }
             }
@@ -882,6 +903,11 @@ impl<'c> Server<'c> {
             self.ask_part(file, Why::Saved);
             return;
         }
+        self.check_whole(file);
+    }
+
+    /// T2, asked for by the save of `file`
+    fn check_whole(&mut self, file: &str) {
         let Some((root, settings)) = self.served.clone() else { return };
         self.preparing.retain(|_, p| p.tier != Tier::T2);
         self.prepare(Tier::T2, Why::Saved, file, move |_, _| {
@@ -926,7 +952,7 @@ impl<'c> Server<'c> {
                 }
                 self.found(Tiered::folder(), outcome, &pending.snap, pending.age, &pending.file);
                 if again {
-                    self.saved(&pending.file);
+                    self.check_whole(&pending.file);
                 }
             }
         }
@@ -959,8 +985,19 @@ impl<'c> Server<'c> {
                 tiered.failed = Some(self.failure(snap, age, tiered.tier, file, code, message));
             }
         }
+        let is_checked = tiered.tier == Tier::T2 && tiered.failed.is_none();
         self.findings.put(tiered);
         self.publish_all();
+        if is_checked {
+            self.set_folder_checked(true);
+        }
+    }
+
+    /// tells an editor that asked whether the whole folder was checked, when that is not what it was told last
+    fn set_folder_checked(&mut self, is_checked: bool) {
+        if std::mem::replace(&mut self.folder_checked, is_checked) != is_checked && self.folder_checks {
+            self.notify(FOLDER_CHECKED, json!({ "isChecked": is_checked }));
+        }
     }
 
     /// whether a check that came back is not of the release that judges on save

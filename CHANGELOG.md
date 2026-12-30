@@ -5,6 +5,7 @@ While the version is 0.x, a release that can judge the same graphs differently (
 ## Unreleased
 
 - On Windows a path with a drive or a share (`D:\shop`, `\\server\share\shop`) is read as absolute, and is written with `/` (`D:/shop`). `delurio lsp` took one for a path from the working directory and found no graph in the folder it was opened on.
+- `delurio lsp` checks the whole folder when `delurio.yaml` is saved, as it does when a graph is. The file is mostly outside the graphs' folder, so a pin put right and saved left the folder unchecked. An editor that says `delurioFolderChecks` under its experimental capabilities is told with `delurio/folderChecked` whether the folder was checked, since a check that finds nothing publishes nothing.
 
 ## 0.31.1 (2026-12-30)
 

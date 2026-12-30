@@ -308,9 +308,7 @@ impl MainView {
             Did::Saved => {
                 view.look_at_files(cx);
                 view.show_text_to_language(file, cx);
-                if let Some(language) = view.judges.of(file.read(cx).path()) {
-                    language.read(cx).saved(file.read(cx).path());
-                }
+                view.tell_saved(file.read(cx).path().clone(), cx);
             }
         })
         .detach();
@@ -427,6 +425,7 @@ impl MainView {
                 }
                 self.list_found(cx);
             }
+            News::Checked => self.list_found(cx),
             News::Said(words) => {
                 self.say(words.clone(), cx);
                 self.said_by = Some(language.entity_id());
@@ -775,7 +774,8 @@ impl MainView {
         let note = (standing == Standing::Unpinned).then(|| words!("Problems.unpinned", own = VERSION));
         let empty = match standing.awaited() {
             Some(version) => words!("Problems.none", version = version),
-            None => words!("Problems.clean"),
+            None if self.judges.all().all(|judge| judge.read(cx).is_checked()) => words!("Problems.clean"),
+            None => words!("Problems.notCheckedYet"),
         };
         self.side(Side::Problems).update(cx, |panel, cx| {
             panel.list(rows, empty, cx);

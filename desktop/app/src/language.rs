@@ -164,6 +164,8 @@ pub(crate) enum News {
     Found(String),
     /// Something of the folder, for the person to read.
     Said(String),
+    /// Whether the whole folder was checked is not what it was.
+    Checked,
     /// It ended, and says nothing any more.
     Stopped,
 }
@@ -187,6 +189,10 @@ pub(crate) struct Language {
     found: BTreeMap<String, Vec<Found>>,
     /// Says the ages anew, while there are any.
     ages: Option<Task<()>>,
+    /// Whether the whole folder was checked since the server read its pin.
+    is_checked: bool,
+    /// Whether the server says so itself. A release from before it could is taken to check on every save.
+    tells_of_checks: bool,
 }
 
 impl EventEmitter<News> for Language {}
@@ -254,6 +260,8 @@ impl Language {
                 open: HashMap::new(),
                 found: BTreeMap::new(),
                 ages: None,
+                is_checked: false,
+                tells_of_checks: !matches!(judge, Judge::Release(_) | Judge::OwnCopy(_)),
             };
             drop(language.ask(
                 "initialize",
@@ -262,6 +270,7 @@ impl Language {
                     "capabilities": { "experimental": {
                         (delurio_lsp::AGES_CAPABILITY): true,
                         (delurio_lsp::KINDS_CAPABILITY): true,
+                        (delurio_lsp::FOLDER_CHECKS_CAPABILITY): true,
                     } },
                 }),
             ));
@@ -342,6 +351,11 @@ impl Language {
                 self.found.insert(file.clone(), found);
                 self.follow_ages(cx);
                 cx.emit(News::Found(file));
+            }
+            Message::Notification(said) if said.method == delurio_lsp::FOLDER_CHECKED => {
+                self.tells_of_checks = true;
+                self.is_checked = said.params["isChecked"] == true;
+                cx.emit(News::Checked);
             }
             // what it shows, and of what it logs the errors: a check that did not start finds nothing
             Message::Notification(said)
@@ -431,8 +445,17 @@ impl Language {
     }
 
     /// Says that a file was saved: the folder is checked.
-    pub(crate) fn saved(&self, file: &str) {
+    pub(crate) fn saved(&mut self, file: &str) {
+        // an older release does not say when its check ended, and does not check when a pin is saved
+        if !self.tells_of_checks && !judges::is_pin_file(file) {
+            self.is_checked = true;
+        }
         self.tell("textDocument/didSave", json!({ "textDocument": { "uri": self.uri(file) } }));
+    }
+
+    /// Whether the whole folder was checked since the server read its pin.
+    pub(crate) fn is_checked(&self) -> bool {
+        self.is_checked
     }
 
     /// Says that a file was closed, its edits with it.

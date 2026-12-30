@@ -234,6 +234,34 @@ fn a_folder_with_no_pin_is_served_in_tiers_each_saying_so() {
 }
 
 #[test]
+fn a_saved_pin_checks_the_folder_and_an_editor_that_asks_is_told_whether_it_was_checked() {
+    let own = format!("delurio: {VERSION}\ngraphs: [g]\n");
+    let root = folder("pinsave", &[("delurio.yaml", "delurio: 0.26.0\ngraphs: [g]\n"), ("g/düzenle/flow.yaml", FLOW)]);
+    let (pin, flow) = (format!("{root}/delurio.yaml"), format!("{root}/g/düzenle/flow.yaml"));
+    let asks = json!({ (delurio_lsp::FOLDER_CHECKS_CAPABILITY): true });
+    let (mut c, _) = Client::start_as(&root, json!({}), this_binary(), asks);
+    c.open(&pin, "delurio: 0.26.0\ngraphs: [g]\n");
+
+    // the pin is read as it is typed, and nothing is checked yet; saved, it is no other pin than the one read
+    let range = json!({ "start": { "line": 0, "character": 9 }, "end": { "line": 0, "character": 15 } });
+    c.change(&pin, 2, range, VERSION);
+    c.diagnostics(&uri_of(&pin), <[Value]>::is_empty);
+    std::fs::write(&pin, own).unwrap();
+    c.notify("textDocument/didSave", json!({ "textDocument": { "uri": uri_of(&pin) } }));
+    let checked =
+        |is: bool| move |n: &Notification| n.method == delurio_lsp::FOLDER_CHECKED && n.params["isChecked"] == is;
+    let found = c.diagnostics(&uri_of(&flow), |d| codes(d).contains(&"state-unreachable"));
+    assert_eq!(with_code(&found, "state-unreachable")["source"], "delurio T2");
+    c.until(checked(true));
+
+    // another pin takes back what was found, and that it was checked
+    let range = json!({ "start": { "line": 1, "character": 9 }, "end": { "line": 1, "character": 10 } });
+    c.change(&pin, 3, range, "h");
+    c.until(checked(false));
+    assert_eq!(c.shutdown(), 0);
+}
+
+#[test]
 fn a_pause_checks_the_unit_being_edited() {
     let root = folder(
         "pause",
