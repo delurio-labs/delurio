@@ -25,6 +25,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    design_view::DesignView,
     graph_view::GraphView,
     history::Edit,
     language::Found,
@@ -33,7 +34,7 @@ use crate::{
     places,
     rows::{self, Branch, Row},
     tongue,
-    views::View,
+    views::{Drawing, View},
     words::words,
 };
 
@@ -503,6 +504,8 @@ pub struct FilePanel {
     view: View,
     /// None until it is first shown.
     graph: Option<Entity<GraphView>>,
+    /// The same.
+    design: Option<Entity<DesignView>>,
     _framed: Subscription,
     _edited: Subscription,
     _moved: Subscription,
@@ -606,6 +609,7 @@ impl FilePanel {
             keeps_caret: false,
             view: View::Text,
             graph: None,
+            design: None,
             _framed: framed,
             _edited: edited,
             _moved: moved,
@@ -775,17 +779,19 @@ impl FilePanel {
         }
     }
 
-    /// What takes the keyboard in the panel: its text, or the graph shown in its place.
+    /// What takes the keyboard in the panel: its text, or what is shown in its place.
     pub(crate) fn content(&self, cx: &App) -> FocusHandle {
-        match &self.graph {
-            Some(graph) if self.view == View::Graph => graph.focus_handle(cx),
-            _ => self.editor.focus_handle(cx),
+        match self.view {
+            View::Graph => self.graph.as_ref().map(|graph| graph.focus_handle(cx)),
+            View::Design => self.design.as_ref().map(|design| design.focus_handle(cx)),
+            View::Text => None,
         }
+        .unwrap_or_else(|| self.editor.focus_handle(cx))
     }
 
-    /// Shows the file as its text, or the flow it is of as a graph.
-    /// Gives the graph when it was not there before.
-    pub(crate) fn show_view(&mut self, view: View, cx: &mut Context<'_, Self>) -> Option<Entity<GraphView>> {
+    /// Shows the file as its text, or the flow it is of as a graph or as its screens.
+    /// Gives the view of the flow when it was not there before.
+    pub(crate) fn show_view(&mut self, view: View, cx: &mut Context<'_, Self>) -> Option<Drawing> {
         if self.view == view {
             return None;
         }
@@ -796,11 +802,24 @@ impl FilePanel {
             View::Text => self.keeps_caret = true,
             View::Graph if self.graph.is_none() => {
                 self.graph = Some(cx.new(GraphView::new));
-                return self.graph.clone();
+                return self.drawing();
             }
-            View::Graph => {}
+            View::Design if self.design.is_none() => {
+                self.design = Some(cx.new(DesignView::new));
+                return self.drawing();
+            }
+            View::Graph | View::Design => {}
         }
         None
+    }
+
+    /// The view of the flow that is shown in the text's place.
+    pub(crate) fn drawing(&self) -> Option<Drawing> {
+        match self.view {
+            View::Text => None,
+            View::Graph => self.graph.clone().map(Drawing::Graph),
+            View::Design => self.design.clone().map(Drawing::Design),
+        }
     }
 
     /// The graph of the flow the file is of, once it was asked to be shown.
@@ -1010,6 +1029,10 @@ impl FilePanel {
             let now = self.caret(cx);
             graph.update(cx, |graph, _| graph.caret_moved_by_itself(before, now));
         }
+        if let Some(design) = &self.design {
+            let now = self.caret(cx);
+            design.update(cx, |design, _| design.caret_moved_by_itself(before, now));
+        }
         self.mark_found(cx);
     }
 
@@ -1121,8 +1144,8 @@ impl Render for FilePanel {
             // the text's new height is known once this frame is laid out
             cx.on_next_frame(window, |this, _, cx| this.show_caret(cx));
         }
-        let graph = self.graph.clone().filter(|_| self.view == View::Graph);
-        let is_text = graph.is_none();
+        let drawing = self.drawing().map(Drawing::into_element);
+        let is_text = drawing.is_none();
         let panel = div()
             .id("file")
             .role(Role::TabPanel)
@@ -1156,7 +1179,7 @@ impl Render for FilePanel {
                     .text_color(cx.theme().muted_foreground)
                     .child(text)
             }))
-            .children(graph.map(|graph| div().flex_1().min_h(px(0.)).child(graph)))
+            .children(drawing.map(|drawing| div().flex_1().min_h(px(0.)).child(drawing)))
             .children(is_text.then(|| {
                 div().relative().flex_1().min_h(px(0.)).children(self.text_node(window, cx)).child(
                     Editor::new(&self.editor)

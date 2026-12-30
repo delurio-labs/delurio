@@ -51,6 +51,39 @@ impl Spans {
     }
 }
 
+/// A key of a file, and all that it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Key {
+    pub(crate) name: String,
+    /// The key itself.
+    pub(crate) range: lsp_types::Range,
+    /// Whole lines.
+    pub(crate) block: Range<Position>,
+}
+
+/// The keys under one at the left edge of a file, such as the nodes of a ui.yaml. One whose keys are written on its own
+/// line gives none.
+pub(crate) fn keys_under(section: &str, text: &str) -> Vec<Key> {
+    let lines = Lines(text.lines().collect());
+    let is_it = |line: &&str| line.strip_prefix(section).is_some_and(|rest| rest.starts_with(':'));
+    let Some(first) = lines.0.iter().position(is_it) else { return Vec::new() };
+    let inside = || first + 1..lines.block(start_of(first)).end.line as usize;
+    let Some(depth) = inside().find_map(|line| lines.depth(line)) else { return Vec::new() };
+    let key = |line: usize| {
+        let words = &lines.0[line][depth..];
+        let quote = words.chars().next().filter(|first| matches!(first, '"' | '\''));
+        let end = match quote {
+            Some(quote) => words[1..].find(quote)? + 2,
+            None => words.find(':')?,
+        };
+        let at = |column: usize| Some(Position { character: u32::try_from(column).ok()?, ..start_of(line) });
+        let (from, to) = (at(depth)?, at(depth + words[..end].encode_utf16().count())?);
+        let name = words[..end].trim_end().trim_matches(['"', '\'']).to_owned();
+        Some(Key { name, range: lsp_types::Range::new(from, to), block: start_of(line)..lines.block(from).end })
+    };
+    inside().filter(|line| lines.depth(*line) == Some(depth)).filter_map(key).collect()
+}
+
 struct Lines<'a>(Vec<&'a str>);
 
 impl Lines<'_> {
@@ -163,6 +196,23 @@ guards:
             ],
         });
         Flow::read(flow).expect("it is a flow")
+    }
+
+    #[test]
+    fn the_keys_of_a_section_are_given_with_what_they_hold() {
+        let text =
+            "id: a\nnodes: # the screen\n  # one\n  title: { in: [a] }\n\n  \"ödeme\":\n    in: [a]\nrules:\n  x: 1\n";
+        let at = |line, character| Position::new(line, character);
+        let keys = keys_under("nodes", text);
+        let said: Vec<_> = keys.iter().map(|key| (&*key.name, key.range.start, key.range.end, key.block.end)).collect();
+        assert!(
+            keys.iter().all(|key| key.block.start == at(key.range.start.line, 0)),
+            "the caret is in one at its line's start"
+        );
+        assert_eq!(said, [("title", at(3, 2), at(3, 7), at(5, 0)), ("ödeme", at(5, 2), at(5, 9), at(7, 0))]);
+        for text in ["", "nodes:", "nodes: { a: { in: [x] } }\n", "nodesmore:\n  a: 1\n", "x:\n  nodes:\n    a: 1\n"] {
+            assert_eq!(keys_under("nodes", text), [], "{text}");
+        }
     }
 
     #[test]
