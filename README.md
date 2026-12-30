@@ -415,7 +415,7 @@ trusted it (`/hooks`). Where `delurio` is not on the agent's `PATH`, write how i
 | ends its session | the end of its acts. Those of a session that died are ended by the next one that writes |
 
 An act that lacks evidence, or a step, is asked for it once, in the answer to the edit: how it is given is said in full
-once an hour, and in a line after that. The hook always exits 0. What keeps it from its work it says on stderr, which the
+the first time and again after an hour, and in a line in between. The hook always exits 0. What keeps it from its work it says on stderr, which the
 agent is not shown, and the agent's work goes on. A subagent's acts are its session's, unless it was started with a
 `DELURIO_SESSION` of its own.
 

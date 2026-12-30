@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use super::patch::{Piece, line};
 
+/// Codex, by its own name
+pub const CODEX: &str = "Codex";
+
 /// what the event says happened
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Told {
@@ -30,7 +33,7 @@ pub struct Edit {
     pub what: What,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum What {
     Pieces(Vec<Piece>),
     /// the file is new
@@ -65,7 +68,7 @@ pub fn read(text: &str) -> Option<Told> {
     let mut told = Told {
         session: word("session_id").map(str::to_string),
         // only Codex numbers its turns
-        agent: if event["turn_id"].is_string() { "Codex" } else { "Claude Code" },
+        agent: if event["turn_id"].is_string() { CODEX } else { "Claude Code" },
         is_over: name == "SessionEnd",
         ..Told::default()
     };
@@ -121,28 +124,38 @@ fn pieces(patch: &Value) -> Option<Vec<Piece>> {
     patch.as_array()?.iter().map(piece).collect()
 }
 
-/// the git commands that put a commit's files in the worktree: the agent did not write what they bring
-const BRINGS_FILES: [&str; 14] = [
-    "checkout",
-    "switch",
-    "merge",
-    "pull",
-    "rebase",
-    "reset",
-    "restore",
-    "stash",
-    "cherry-pick",
-    "revert",
-    "clone",
-    "worktree",
-    "submodule",
-    "am",
+/// The git commands that put no commit's files in the worktree. Any other may (`pull`, `checkout`, an alias of one), and
+/// the agent did not write what it brings.
+#[rustfmt::skip]
+const BRINGS_NONE: [&str; 32] = [
+    "add", "apply", "blame", "branch", "cat-file", "check-ignore", "commit", "config", "describe", "diff", "fetch",
+    "for-each-ref", "format-patch", "grep", "hash-object", "init", "log", "ls-files", "ls-tree", "merge-base", "mv",
+    "push", "reflog", "remote", "rev-list", "rev-parse", "rm", "shortlog", "show", "status", "tag", "version",
 ];
 
-/// Whether a command's changes may be a commit's and not the agent's.
+/// Whether a command's changes may be a commit's and not the agent's. Only the word after `git` or `gh` tells: another
+/// may be of a message or a file's name.
 fn brings_files(command: &str) -> bool {
-    let mut words = command.split(|c: char| !c.is_alphanumeric() && c != '-');
-    words.clone().any(|w| w == "git") && words.any(|w| BRINGS_FILES.contains(&w))
+    let words: Vec<&str> = command.split(|c: char| c.is_whitespace() || "'\"`;|&(){}".contains(c)).collect();
+    let is_program = |word: &str, name: &str| word == name || word.ends_with(&format!("/{name}"));
+    words.iter().enumerate().any(|(i, word)| {
+        let mut after = words[i + 1..].iter().filter(|w| !w.is_empty());
+        if is_program(word, "gh") {
+            let of = (after.next().copied(), after.next().copied());
+            return matches!(of, (Some("pr" | "co"), Some("checkout" | "co")) | (Some("repo"), Some("clone" | "sync")));
+        }
+        if !is_program(word, "git") {
+            return false;
+        }
+        while let Some(said) = after.next() {
+            match *said {
+                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => drop(after.next()),
+                option if option.starts_with('-') => {}
+                named => return !BRINGS_NONE.contains(&named),
+            }
+        }
+        false
+    })
 }
 
 /// What a shell command changed, where the program found it out: a best effort of its own.
@@ -259,7 +272,13 @@ mod tests {
             edit("/shop/d.ts", What::Gone),
         ];
         assert_eq!(by("sed -i s/a/b/ a.ts", &diff), all);
-        assert_eq!(by("git -C /shop pull --ff-only", &diff), []);
+        for brings in ["git -C /shop pull --ff-only", "cd /shop && /usr/bin/git co main", "sh -c 'git merge x'"] {
+            assert_eq!(by(brings, &diff), [], "{brings}");
+        }
+        assert_eq!(by("gh pr checkout 12", &diff), []);
+        for own in ["sed -i s/a/b/ a.ts && git -c a.b=c commit -am 'restore the total'", "make widgit pull"] {
+            assert_eq!(by(own, &diff), all, "{own}");
+        }
         let mut shared = diff.clone();
         shared["shared"] = json!(true);
         assert_eq!(by("sed -i s/a/b/ a.ts", &shared), []);

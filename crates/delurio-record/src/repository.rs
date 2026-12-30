@@ -49,8 +49,9 @@ impl Checkout {
     }
 }
 
-/// a folder's one spelling: links are followed as far as it is there, so a worktree that is gone keeps the name it had
-pub(crate) fn written(folder: &Path) -> String {
+/// A path's one spelling: links are followed as far as it is there, so a worktree that is gone keeps the name it had.
+#[must_use]
+pub fn written(folder: &Path) -> String {
     let whole = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
     let found = whole.ancestors().find_map(|above| Some((above, std::fs::canonicalize(above).ok()?)));
     let spelled = found.and_then(|(above, real)| {

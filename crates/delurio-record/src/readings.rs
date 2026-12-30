@@ -225,7 +225,7 @@ impl Readings {
 }
 
 /// the lines with `word` in them: the others are not parsed, as most of a long record is of other sessions
-fn holding<'b>(bytes: &'b [u8], word: &'b str) -> impl Iterator<Item = &'b [u8]> {
+pub(crate) fn holding<'b>(bytes: &'b [u8], word: &'b str) -> impl Iterator<Item = &'b [u8]> {
     let has = move |line: &&[u8]| std::str::from_utf8(line).is_ok_and(|line| line.contains(word));
     bytes.split(|b| *b == b'\n').filter(has)
 }

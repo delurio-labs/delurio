@@ -97,6 +97,11 @@ pub(crate) fn print(text: &str) {
     let _ = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush());
 }
 
+/// Said to the person, where anyone listens: one that cannot be written to is no reason to stop.
+fn say(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
 /// why something was not kept, by the domain's name where it has one
 #[derive(Debug, Serialize)]
 struct Refused {
