@@ -1,0 +1,77 @@
+{
+  "id": "corpus.long-words",
+  "initial": "hesabi-dogrulama",
+  "states": [
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "hesabi-dogrulama",
+      "invokes": null,
+      "title": "Hesabın doğrulanması için gönderilen kodu gir ğ ş ı İ"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "checking",
+      "invokes": null,
+      "title": "確認しています 😀"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "a-state-whose-id-is-wider-than-its-title",
+      "invokes": null,
+      "title": "Done"
+    }
+  ],
+  "title": "Uzun adlar 日本語 😀",
+  "transitions": [
+    {
+      "effects": [],
+      "event": "VERIFICATION_CODE_ENTERED",
+      "from": "hesabi-dogrulama",
+      "guard": null,
+      "say": null,
+      "target": "checking"
+    },
+    {
+      "effects": [],
+      "event": "SHORT",
+      "from": "hesabi-dogrulama",
+      "guard": null,
+      "say": null,
+      "target": "checking"
+    },
+    {
+      "effects": [],
+      "event": "EXACTLY_NINETEEN_CH",
+      "from": "hesabi-dogrulama",
+      "guard": null,
+      "say": null,
+      "target": "checking"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.tooManyAttemptsInOneDay",
+      "from": "checking",
+      "guard": null,
+      "say": null,
+      "target": "hesabi-dogrulama"
+    },
+    {
+      "effects": [],
+      "event": "EXACTLY_TWENTY_CHARS",
+      "from": "checking",
+      "guard": null,
+      "say": null,
+      "target": "a-state-whose-id-is-wider-than-its-title"
+    }
+  ],
+  "version": 1
+}

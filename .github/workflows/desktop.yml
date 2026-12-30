@@ -1,8 +1,8 @@
 # The desktop editor's own bar (desktop/, a workspace of its own): format, clippy, docs, the headless UI tests and a
 # build on Linux, macOS and Windows, cargo-deny, each crate's age, and what a published build may not have among its
 # features. It runs when desktop/ changes or something its build reads does: the crates it takes by path, the root
-# manifest they inherit from and the schemas delurio-core embeds. A change to the CLI alone (crates/delurio) does not
-# start it, so none of its jobs can be a required check. No secrets.
+# manifest they inherit from, the schemas delurio-core embeds and the editor corpus its tests read. A change to the CLI
+# alone (crates/delurio) does not start it, so none of its jobs can be a required check. No secrets.
 name: desktop
 
 on:
@@ -15,6 +15,7 @@ on:
       - crates/delurio-check/**
       - crates/delurio-attest/**
       - schemas/**
+      - tests/editor-corpus/**
       - Cargo.toml
       - tests/supply-chain/crates-age.mjs
       - .github/workflows/desktop.yml
@@ -28,6 +29,7 @@ on:
       - crates/delurio-check/**
       - crates/delurio-attest/**
       - schemas/**
+      - tests/editor-corpus/**
       - Cargo.toml
       - tests/supply-chain/crates-age.mjs
       - .github/workflows/desktop.yml

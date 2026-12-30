@@ -1,0 +1,193 @@
+{
+  "width": 655,
+  "height": 564,
+  "nodes": [
+    {
+      "id": "__start__",
+      "x": 313,
+      "y": 24,
+      "width": 14,
+      "height": 14
+    },
+    {
+      "id": "hesabi-dogrulama",
+      "x": 90,
+      "y": 94,
+      "width": 460,
+      "height": 58
+    },
+    {
+      "id": "checking",
+      "x": 148.8,
+      "y": 292,
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "a-state-whose-id-is-wider-than-its-title",
+      "x": 79.8,
+      "y": 482,
+      "width": 324,
+      "height": 58
+    }
+  ],
+  "edges": [
+    {
+      "id": "__start__|initial",
+      "points": [
+        {
+          "x": 320,
+          "y": 38
+        },
+        {
+          "x": 320,
+          "y": 94
+        }
+      ],
+      "label": null
+    },
+    {
+      "id": "hesabi-dogrulama|VERIFICATION_CODE_ENTERED|0",
+      "points": [
+        {
+          "x": 182,
+          "y": 152
+        },
+        {
+          "x": 182,
+          "y": 174
+        },
+        {
+          "x": 186,
+          "y": 174
+        },
+        {
+          "x": 186,
+          "y": 292
+        }
+      ],
+      "label": {
+        "x": 24,
+        "y": 208,
+        "width": 156,
+        "height": 20
+      }
+    },
+    {
+      "id": "hesabi-dogrulama|SHORT|0",
+      "points": [
+        {
+          "x": 274,
+          "y": 152
+        },
+        {
+          "x": 274,
+          "y": 250
+        },
+        {
+          "x": 223.2,
+          "y": 250
+        },
+        {
+          "x": 223.2,
+          "y": 292
+        }
+      ],
+      "label": {
+        "x": 203,
+        "y": 208,
+        "width": 65,
+        "height": 20
+      }
+    },
+    {
+      "id": "hesabi-dogrulama|EXACTLY_NINETEEN_CH|0",
+      "points": [
+        {
+          "x": 366,
+          "y": 152
+        },
+        {
+          "x": 366,
+          "y": 184
+        },
+        {
+          "x": 453,
+          "y": 184
+        },
+        {
+          "x": 453,
+          "y": 260
+        },
+        {
+          "x": 260.4,
+          "y": 260
+        },
+        {
+          "x": 260.4,
+          "y": 292
+        }
+      ],
+      "label": {
+        "x": 291,
+        "y": 208,
+        "width": 156,
+        "height": 20
+      }
+    },
+    {
+      "id": "checking|FAIL.tooManyAttemptsInOneDay|0",
+      "points": [
+        {
+          "x": 297.6,
+          "y": 292
+        },
+        {
+          "x": 297.6,
+          "y": 270
+        },
+        {
+          "x": 630,
+          "y": 270
+        },
+        {
+          "x": 630,
+          "y": 174
+        },
+        {
+          "x": 458,
+          "y": 174
+        },
+        {
+          "x": 458,
+          "y": 152
+        }
+      ],
+      "label": {
+        "x": 470,
+        "y": 208,
+        "width": 154,
+        "height": 20
+      }
+    },
+    {
+      "id": "checking|EXACTLY_TWENTY_CHARS|0",
+      "points": [
+        {
+          "x": 241.8,
+          "y": 350
+        },
+        {
+          "x": 241.8,
+          "y": 482
+        }
+      ],
+      "label": {
+        "x": 81.80000000000001,
+        "y": 406,
+        "width": 154,
+        "height": 20
+      }
+    }
+  ]
+}

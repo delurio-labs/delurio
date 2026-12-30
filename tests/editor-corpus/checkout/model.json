@@ -1,0 +1,690 @@
+{
+  "id": "corpus.checkout",
+  "initial": "opening",
+  "states": [
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "opening",
+      "invokes": "action readCart",
+      "title": "Open the cart"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "offline",
+      "invokes": null,
+      "title": "No connection"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "failed",
+      "invokes": null,
+      "title": "It could not be read"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "signingIn",
+      "invokes": "flow corpus.sign-in",
+      "title": "Sign in"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "cart",
+      "invokes": null,
+      "title": "Look at the cart"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "changing",
+      "invokes": "action changeCart",
+      "title": "Change it"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "empty",
+      "invokes": null,
+      "title": "Nothing in it"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "gone",
+      "invokes": null,
+      "title": "Something is sold out"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "address",
+      "invokes": null,
+      "title": "Where it goes"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "checkingAddress",
+      "invokes": "action checkAddress",
+      "title": "Check the address"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "notServed",
+      "invokes": null,
+      "title": "We do not deliver there"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "payment",
+      "invokes": null,
+      "title": "How to pay"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "transfer",
+      "invokes": null,
+      "title": "How to transfer the money"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "paying",
+      "invokes": "action takePayment",
+      "title": "Take the money"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "bank",
+      "invokes": null,
+      "title": "The bank asks"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "declined",
+      "invokes": null,
+      "title": "The card was declined"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "unknown",
+      "invokes": "action readPayment",
+      "title": "Was it paid?"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "ordering",
+      "invokes": "action placeOrder",
+      "title": "Place the order"
+    },
+    {
+      "by": "ai",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "refunding",
+      "invokes": null,
+      "title": "Give the money back"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "support",
+      "invokes": null,
+      "title": "A person looks at it"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "routing",
+      "invokes": null,
+      "title": "Which page"
+    },
+    {
+      "by": "human",
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "waiting",
+      "invokes": null,
+      "title": "It is on its way to us"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": true,
+      "id": "ordered",
+      "invokes": null,
+      "title": "Ordered"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "left",
+      "invokes": null,
+      "title": "They left"
+    }
+  ],
+  "title": "Pay for a cart",
+  "transitions": [
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "opening",
+      "guard": "signedIn",
+      "say": null,
+      "target": "cart"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "opening",
+      "guard": "not signedIn",
+      "say": null,
+      "target": "signingIn"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.offline",
+      "from": "opening",
+      "guard": null,
+      "say": null,
+      "target": "offline"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "opening",
+      "guard": null,
+      "say": null,
+      "target": "failed"
+    },
+    {
+      "effects": [],
+      "event": "RETRY",
+      "from": "offline",
+      "guard": null,
+      "say": null,
+      "target": "opening"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "offline",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "RETRY",
+      "from": "failed",
+      "guard": null,
+      "say": null,
+      "target": "opening"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "failed",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "signingIn",
+      "guard": null,
+      "say": null,
+      "target": "opening"
+    },
+    {
+      "effects": [],
+      "event": "CANCEL",
+      "from": "signingIn",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "CHANGE_AMOUNT",
+      "from": "cart",
+      "guard": null,
+      "say": null,
+      "target": "changing"
+    },
+    {
+      "effects": [],
+      "event": "REMOVE",
+      "from": "cart",
+      "guard": null,
+      "say": null,
+      "target": "changing"
+    },
+    {
+      "effects": [],
+      "event": "EMPTY",
+      "from": "cart",
+      "guard": null,
+      "say": null,
+      "target": "empty"
+    },
+    {
+      "effects": [],
+      "event": "ADDRESS",
+      "from": "cart",
+      "guard": null,
+      "say": null,
+      "target": "address"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "cart",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "changing",
+      "guard": null,
+      "say": null,
+      "target": "cart"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.gone",
+      "from": "changing",
+      "guard": null,
+      "say": null,
+      "target": "gone"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "changing",
+      "guard": null,
+      "say": null,
+      "target": "failed"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "empty",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "REMOVE",
+      "from": "gone",
+      "guard": null,
+      "say": null,
+      "target": "changing"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "gone",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "SAVE",
+      "from": "address",
+      "guard": null,
+      "say": null,
+      "target": "checkingAddress"
+    },
+    {
+      "effects": [],
+      "event": "BACK",
+      "from": "address",
+      "guard": null,
+      "say": null,
+      "target": "cart"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "address",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "checkingAddress",
+      "guard": null,
+      "say": null,
+      "target": "payment"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.unknown",
+      "from": "checkingAddress",
+      "guard": null,
+      "say": null,
+      "target": "address"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.notServed",
+      "from": "checkingAddress",
+      "guard": null,
+      "say": null,
+      "target": "notServed"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "checkingAddress",
+      "guard": null,
+      "say": null,
+      "target": "failed"
+    },
+    {
+      "effects": [],
+      "event": "BACK",
+      "from": "notServed",
+      "guard": null,
+      "say": null,
+      "target": "address"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "notServed",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "CARD",
+      "from": "payment",
+      "guard": null,
+      "say": null,
+      "target": "paying"
+    },
+    {
+      "effects": [],
+      "event": "TRANSFER",
+      "from": "payment",
+      "guard": null,
+      "say": null,
+      "target": "transfer"
+    },
+    {
+      "effects": [],
+      "event": "BACK",
+      "from": "payment",
+      "guard": null,
+      "say": null,
+      "target": "address"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "payment",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "CONFIRM",
+      "from": "transfer",
+      "guard": null,
+      "say": null,
+      "target": "ordering"
+    },
+    {
+      "effects": [],
+      "event": "BACK",
+      "from": "transfer",
+      "guard": null,
+      "say": null,
+      "target": "payment"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "paying",
+      "guard": null,
+      "say": null,
+      "target": "ordering"
+    },
+    {
+      "effects": [],
+      "event": "ASK_BANK",
+      "from": "paying",
+      "guard": null,
+      "say": null,
+      "target": "bank"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.declined",
+      "from": "paying",
+      "guard": null,
+      "say": null,
+      "target": "declined"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.offline",
+      "from": "paying",
+      "guard": null,
+      "say": null,
+      "target": "unknown"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "bank",
+      "guard": null,
+      "say": null,
+      "target": "paying"
+    },
+    {
+      "effects": [],
+      "event": "CANCEL",
+      "from": "bank",
+      "guard": null,
+      "say": null,
+      "target": "payment"
+    },
+    {
+      "effects": [],
+      "event": "RETRY",
+      "from": "declined",
+      "guard": null,
+      "say": null,
+      "target": "paying"
+    },
+    {
+      "effects": [],
+      "event": "OTHER",
+      "from": "declined",
+      "guard": null,
+      "say": null,
+      "target": "payment"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "declined",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "PAID",
+      "from": "unknown",
+      "guard": null,
+      "say": null,
+      "target": "ordering"
+    },
+    {
+      "effects": [],
+      "event": "NOT_PAID",
+      "from": "unknown",
+      "guard": null,
+      "say": null,
+      "target": "declined"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "unknown",
+      "guard": null,
+      "say": null,
+      "target": "unknown"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "ordering",
+      "guard": null,
+      "say": null,
+      "target": "routing"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.gone",
+      "from": "ordering",
+      "guard": null,
+      "say": null,
+      "target": "refunding"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "ordering",
+      "guard": null,
+      "say": null,
+      "target": "refunding"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "refunding",
+      "guard": null,
+      "say": null,
+      "target": "gone"
+    },
+    {
+      "effects": [],
+      "event": "FAIL",
+      "from": "refunding",
+      "guard": null,
+      "say": null,
+      "target": "support"
+    },
+    {
+      "effects": [],
+      "event": "SOLVED",
+      "from": "support",
+      "guard": null,
+      "say": null,
+      "target": "routing"
+    },
+    {
+      "effects": [],
+      "event": "REFUNDED",
+      "from": "support",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": null,
+      "from": "routing",
+      "guard": "stock == 'there'",
+      "say": null,
+      "target": "ordered"
+    },
+    {
+      "effects": [],
+      "event": null,
+      "from": "routing",
+      "guard": null,
+      "say": null,
+      "target": "waiting"
+    },
+    {
+      "effects": [],
+      "event": "SEE",
+      "from": "waiting",
+      "guard": null,
+      "say": null,
+      "target": "ordered"
+    }
+  ],
+  "version": 1
+}

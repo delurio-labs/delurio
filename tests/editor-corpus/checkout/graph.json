@@ -1,0 +1,1088 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.direction": "DOWN",
+    "elk.edgeRouting": "ORTHOGONAL",
+    "elk.padding": "[top=24,left=24,bottom=24,right=24]",
+    "elk.spacing.nodeNode": "36",
+    "elk.spacing.edgeNode": "22",
+    "elk.spacing.edgeEdge": "16",
+    "elk.spacing.edgeLabel": "6",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "56",
+    "elk.layered.spacing.edgeNodeBetweenLayers": "22",
+    "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES"
+  },
+  "children": [
+    {
+      "id": "__start__",
+      "width": 14,
+      "height": 14
+    },
+    {
+      "id": "opening",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "offline",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "failed",
+      "width": 196,
+      "height": 58
+    },
+    {
+      "id": "signingIn",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "cart",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "changing",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "empty",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "gone",
+      "width": 204,
+      "height": 58
+    },
+    {
+      "id": "address",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "checkingAddress",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "notServed",
+      "width": 220,
+      "height": 58
+    },
+    {
+      "id": "payment",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "transfer",
+      "width": 236,
+      "height": 58
+    },
+    {
+      "id": "paying",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "bank",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "declined",
+      "width": 204,
+      "height": 58
+    },
+    {
+      "id": "unknown",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "ordering",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "refunding",
+      "width": 188,
+      "height": 58
+    },
+    {
+      "id": "support",
+      "width": 196,
+      "height": 58
+    },
+    {
+      "id": "routing",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "waiting",
+      "width": 212,
+      "height": 58
+    },
+    {
+      "id": "ordered",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    },
+    {
+      "id": "left",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "__start__|initial",
+      "sources": [
+        "__start__"
+      ],
+      "targets": [
+        "opening"
+      ]
+    },
+    {
+      "id": "opening|DONE|0",
+      "sources": [
+        "opening"
+      ],
+      "targets": [
+        "cart"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "opening|DONE|1",
+      "sources": [
+        "opening"
+      ],
+      "targets": [
+        "signingIn"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "opening|FAIL.offline|0",
+      "sources": [
+        "opening"
+      ],
+      "targets": [
+        "offline"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.offline",
+          "width": 98,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "opening|FAIL|0",
+      "sources": [
+        "opening"
+      ],
+      "targets": [
+        "failed"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "offline|RETRY|0",
+      "sources": [
+        "offline"
+      ],
+      "targets": [
+        "opening"
+      ],
+      "labels": [
+        {
+          "text": "RETRY",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "offline|LEAVE|0",
+      "sources": [
+        "offline"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "failed|RETRY|0",
+      "sources": [
+        "failed"
+      ],
+      "targets": [
+        "opening"
+      ],
+      "labels": [
+        {
+          "text": "RETRY",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "failed|LEAVE|0",
+      "sources": [
+        "failed"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "signingIn|DONE|0",
+      "sources": [
+        "signingIn"
+      ],
+      "targets": [
+        "opening"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "signingIn|CANCEL|0",
+      "sources": [
+        "signingIn"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "CANCEL",
+          "width": 72,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "cart|CHANGE_AMOUNT|0",
+      "sources": [
+        "cart"
+      ],
+      "targets": [
+        "changing"
+      ],
+      "labels": [
+        {
+          "text": "CHANGE_AMOUNT",
+          "width": 121,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "cart|REMOVE|0",
+      "sources": [
+        "cart"
+      ],
+      "targets": [
+        "changing"
+      ],
+      "labels": [
+        {
+          "text": "REMOVE",
+          "width": 72,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "cart|EMPTY|0",
+      "sources": [
+        "cart"
+      ],
+      "targets": [
+        "empty"
+      ],
+      "labels": [
+        {
+          "text": "EMPTY",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "cart|ADDRESS|0",
+      "sources": [
+        "cart"
+      ],
+      "targets": [
+        "address"
+      ],
+      "labels": [
+        {
+          "text": "ADDRESS",
+          "width": 79,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "cart|LEAVE|0",
+      "sources": [
+        "cart"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "changing|DONE|0",
+      "sources": [
+        "changing"
+      ],
+      "targets": [
+        "cart"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "changing|FAIL.gone|0",
+      "sources": [
+        "changing"
+      ],
+      "targets": [
+        "gone"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.gone",
+          "width": 77,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "changing|FAIL|0",
+      "sources": [
+        "changing"
+      ],
+      "targets": [
+        "failed"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "empty|LEAVE|0",
+      "sources": [
+        "empty"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "gone|REMOVE|0",
+      "sources": [
+        "gone"
+      ],
+      "targets": [
+        "changing"
+      ],
+      "labels": [
+        {
+          "text": "REMOVE",
+          "width": 72,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "gone|LEAVE|0",
+      "sources": [
+        "gone"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "address|SAVE|0",
+      "sources": [
+        "address"
+      ],
+      "targets": [
+        "checkingAddress"
+      ],
+      "labels": [
+        {
+          "text": "SAVE",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "address|BACK|0",
+      "sources": [
+        "address"
+      ],
+      "targets": [
+        "cart"
+      ],
+      "labels": [
+        {
+          "text": "BACK",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "address|LEAVE|0",
+      "sources": [
+        "address"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "checkingAddress|DONE|0",
+      "sources": [
+        "checkingAddress"
+      ],
+      "targets": [
+        "payment"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "checkingAddress|FAIL.unknown|0",
+      "sources": [
+        "checkingAddress"
+      ],
+      "targets": [
+        "address"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.unknown",
+          "width": 98,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "checkingAddress|FAIL.notServed|0",
+      "sources": [
+        "checkingAddress"
+      ],
+      "targets": [
+        "notServed"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.notServed",
+          "width": 112,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "checkingAddress|FAIL|0",
+      "sources": [
+        "checkingAddress"
+      ],
+      "targets": [
+        "failed"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "notServed|BACK|0",
+      "sources": [
+        "notServed"
+      ],
+      "targets": [
+        "address"
+      ],
+      "labels": [
+        {
+          "text": "BACK",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "notServed|LEAVE|0",
+      "sources": [
+        "notServed"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "payment|CARD|0",
+      "sources": [
+        "payment"
+      ],
+      "targets": [
+        "paying"
+      ],
+      "labels": [
+        {
+          "text": "CARD",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "payment|TRANSFER|0",
+      "sources": [
+        "payment"
+      ],
+      "targets": [
+        "transfer"
+      ],
+      "labels": [
+        {
+          "text": "TRANSFER",
+          "width": 86,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "payment|BACK|0",
+      "sources": [
+        "payment"
+      ],
+      "targets": [
+        "address"
+      ],
+      "labels": [
+        {
+          "text": "BACK",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "payment|LEAVE|0",
+      "sources": [
+        "payment"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "transfer|CONFIRM|0",
+      "sources": [
+        "transfer"
+      ],
+      "targets": [
+        "ordering"
+      ],
+      "labels": [
+        {
+          "text": "CONFIRM",
+          "width": 79,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "transfer|BACK|0",
+      "sources": [
+        "transfer"
+      ],
+      "targets": [
+        "payment"
+      ],
+      "labels": [
+        {
+          "text": "BACK",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "paying|DONE|0",
+      "sources": [
+        "paying"
+      ],
+      "targets": [
+        "ordering"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "paying|ASK_BANK|0",
+      "sources": [
+        "paying"
+      ],
+      "targets": [
+        "bank"
+      ],
+      "labels": [
+        {
+          "text": "ASK_BANK",
+          "width": 70,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "paying|FAIL.declined|0",
+      "sources": [
+        "paying"
+      ],
+      "targets": [
+        "declined"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.declined",
+          "width": 105,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "paying|FAIL.offline|0",
+      "sources": [
+        "paying"
+      ],
+      "targets": [
+        "unknown"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.offline",
+          "width": 98,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "bank|DONE|0",
+      "sources": [
+        "bank"
+      ],
+      "targets": [
+        "paying"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "bank|CANCEL|0",
+      "sources": [
+        "bank"
+      ],
+      "targets": [
+        "payment"
+      ],
+      "labels": [
+        {
+          "text": "CANCEL",
+          "width": 72,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "declined|RETRY|0",
+      "sources": [
+        "declined"
+      ],
+      "targets": [
+        "paying"
+      ],
+      "labels": [
+        {
+          "text": "RETRY",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "declined|OTHER|0",
+      "sources": [
+        "declined"
+      ],
+      "targets": [
+        "payment"
+      ],
+      "labels": [
+        {
+          "text": "OTHER",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "declined|LEAVE|0",
+      "sources": [
+        "declined"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "unknown|PAID|0",
+      "sources": [
+        "unknown"
+      ],
+      "targets": [
+        "ordering"
+      ],
+      "labels": [
+        {
+          "text": "PAID",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "unknown|NOT_PAID|0",
+      "sources": [
+        "unknown"
+      ],
+      "targets": [
+        "declined"
+      ],
+      "labels": [
+        {
+          "text": "NOT_PAID",
+          "width": 70,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "unknown|FAIL|0",
+      "sources": [
+        "unknown"
+      ],
+      "targets": [
+        "unknown"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "ordering|DONE|0",
+      "sources": [
+        "ordering"
+      ],
+      "targets": [
+        "routing"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "ordering|FAIL.gone|0",
+      "sources": [
+        "ordering"
+      ],
+      "targets": [
+        "refunding"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.gone",
+          "width": 77,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "ordering|FAIL|0",
+      "sources": [
+        "ordering"
+      ],
+      "targets": [
+        "refunding"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "refunding|DONE|0",
+      "sources": [
+        "refunding"
+      ],
+      "targets": [
+        "gone"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "refunding|FAIL|0",
+      "sources": [
+        "refunding"
+      ],
+      "targets": [
+        "support"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "support|SOLVED|0",
+      "sources": [
+        "support"
+      ],
+      "targets": [
+        "routing"
+      ],
+      "labels": [
+        {
+          "text": "SOLVED",
+          "width": 72,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "support|REFUNDED|0",
+      "sources": [
+        "support"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "REFUNDED",
+          "width": 86,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "routing|always|0",
+      "sources": [
+        "routing"
+      ],
+      "targets": [
+        "ordered"
+      ],
+      "labels": [
+        {
+          "text": "always",
+          "width": 56,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "routing|always|1",
+      "sources": [
+        "routing"
+      ],
+      "targets": [
+        "waiting"
+      ],
+      "labels": [
+        {
+          "text": "always",
+          "width": 56,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "waiting|SEE|0",
+      "sources": [
+        "waiting"
+      ],
+      "targets": [
+        "ordered"
+      ],
+      "labels": [
+        {
+          "text": "SEE",
+          "width": 51,
+          "height": 20
+        }
+      ]
+    }
+  ]
+}

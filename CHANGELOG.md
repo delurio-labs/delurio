@@ -2,6 +2,10 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+- The package holds `tests/editor-corpus`: flows with the model, the graph and the places an editor draws of each. The desktop editor and delurio's panel are held to the same files.
+
 ## 0.33.0 (2026-12-30)
 
 An agent's work on a repository that has graphs is kept on the person's machine: which steps each act is about, and what it rests on. No graph is judged differently; new commands bump the minor.

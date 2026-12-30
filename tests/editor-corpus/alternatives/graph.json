@@ -1,0 +1,217 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.direction": "DOWN",
+    "elk.edgeRouting": "ORTHOGONAL",
+    "elk.padding": "[top=24,left=24,bottom=24,right=24]",
+    "elk.spacing.nodeNode": "36",
+    "elk.spacing.edgeNode": "22",
+    "elk.spacing.edgeEdge": "16",
+    "elk.spacing.edgeLabel": "6",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "56",
+    "elk.layered.spacing.edgeNodeBetweenLayers": "22",
+    "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES"
+  },
+  "children": [
+    {
+      "id": "__start__",
+      "width": 14,
+      "height": 14
+    },
+    {
+      "id": "reading",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "saving",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "routing",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "left",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "__start__|initial",
+      "sources": [
+        "__start__"
+      ],
+      "targets": [
+        "reading"
+      ]
+    },
+    {
+      "id": "reading|ADD|0",
+      "sources": [
+        "reading"
+      ],
+      "targets": [
+        "saving"
+      ],
+      "labels": [
+        {
+          "text": "ADD",
+          "width": 51,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "reading|ADD|1",
+      "sources": [
+        "reading"
+      ],
+      "targets": [
+        "reading"
+      ],
+      "labels": [
+        {
+          "text": "ADD",
+          "width": 51,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "reading|REFRESH|0",
+      "sources": [
+        "reading"
+      ],
+      "targets": [
+        "reading"
+      ],
+      "labels": [
+        {
+          "text": "REFRESH",
+          "width": 79,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "reading|LEAVE|0",
+      "sources": [
+        "reading"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "reading|LEAVE|1",
+      "sources": [
+        "reading"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "saving|DONE|0",
+      "sources": [
+        "saving"
+      ],
+      "targets": [
+        "routing"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "saving|FAIL.offline|0",
+      "sources": [
+        "saving"
+      ],
+      "targets": [
+        "reading"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.offline",
+          "width": 98,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "saving|FAIL.refused|0",
+      "sources": [
+        "saving"
+      ],
+      "targets": [
+        "reading"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.refused",
+          "width": 98,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "routing|always|0",
+      "sources": [
+        "routing"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "always",
+          "width": 56,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "routing|always|1",
+      "sources": [
+        "routing"
+      ],
+      "targets": [
+        "reading"
+      ],
+      "labels": [
+        {
+          "text": "always",
+          "width": 56,
+          "height": 20
+        }
+      ]
+    }
+  ]
+}

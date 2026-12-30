@@ -1,0 +1,132 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.direction": "DOWN",
+    "elk.edgeRouting": "ORTHOGONAL",
+    "elk.padding": "[top=24,left=24,bottom=24,right=24]",
+    "elk.spacing.nodeNode": "36",
+    "elk.spacing.edgeNode": "22",
+    "elk.spacing.edgeEdge": "16",
+    "elk.spacing.edgeLabel": "6",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "56",
+    "elk.layered.spacing.edgeNodeBetweenLayers": "22",
+    "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES"
+  },
+  "children": [
+    {
+      "id": "__start__",
+      "width": 14,
+      "height": 14
+    },
+    {
+      "id": "hesabi-dogrulama",
+      "width": 460,
+      "height": 58
+    },
+    {
+      "id": "checking",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "a-state-whose-id-is-wider-than-its-title",
+      "width": 324,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "__start__|initial",
+      "sources": [
+        "__start__"
+      ],
+      "targets": [
+        "hesabi-dogrulama"
+      ]
+    },
+    {
+      "id": "hesabi-dogrulama|VERIFICATION_CODE_ENTERED|0",
+      "sources": [
+        "hesabi-dogrulama"
+      ],
+      "targets": [
+        "checking"
+      ],
+      "labels": [
+        {
+          "text": "VERIFICATION_CODE…",
+          "width": 156,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "hesabi-dogrulama|SHORT|0",
+      "sources": [
+        "hesabi-dogrulama"
+      ],
+      "targets": [
+        "checking"
+      ],
+      "labels": [
+        {
+          "text": "SHORT",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "hesabi-dogrulama|EXACTLY_NINETEEN_CH|0",
+      "sources": [
+        "hesabi-dogrulama"
+      ],
+      "targets": [
+        "checking"
+      ],
+      "labels": [
+        {
+          "text": "EXACTLY_NINETEEN_…",
+          "width": 156,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "checking|FAIL.tooManyAttemptsInOneDay|0",
+      "sources": [
+        "checking"
+      ],
+      "targets": [
+        "hesabi-dogrulama"
+      ],
+      "labels": [
+        {
+          "text": "FAIL.tooManyAttempt…",
+          "width": 154,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "checking|EXACTLY_TWENTY_CHARS|0",
+      "sources": [
+        "checking"
+      ],
+      "targets": [
+        "a-state-whose-id-is-wider-than-its-title"
+      ],
+      "labels": [
+        {
+          "text": "EXACTLY_TWENTY_CHARS",
+          "width": 154,
+          "height": 20
+        }
+      ]
+    }
+  ]
+}

@@ -26,11 +26,14 @@ format; [README.md](README.md) is what the commands do.
   (RLIMIT_DATA, `oom_score_adj`) and coalesced. The child is the binary's hidden `delurio __check`.
 - `desktop/`: the desktop editor, a Cargo workspace of its own (below): `app` draws the window and its views, `source`
   opens a folder of graphs, reads, saves and watches its files, keeps the journal of unsaved edits and asks git about
-  the folder, `licences` writes the page of its crates' licences. `desktop/install-local` builds and installs it for one
-  user, and `desktop/checks-by-hand.md` is what no test sees. Its workflow is `.github/workflows/desktop.yml`.
+  the folder, `layout` gives a flow's states and transitions their places in the graph view, `licences` writes the
+  page of its crates' licences. `desktop/install-local` builds and installs it for one user, and
+  `desktop/checks-by-hand.md` is what no test sees. Its workflow is `.github/workflows/desktop.yml`.
 - `editors/vscode`: a dev extension that starts the pinned `delurio lsp` in VS Code (its README.md); never published.
 - `editors/zed`: the same for Zed (its README.md): a Cargo workspace of its own, built to WebAssembly, which chooses the
   delurio and the schemas with `editors/vscode`'s `server.js` and `schemas.js`; never published.
+- `tests/editor-corpus`: flows with what an editor draws of each, which the desktop editor's tests and the panel's hold
+  their code to (its README.md); it ships in the npm package.
 - `schemas/`, `examples/`, `js/`, `npm/`, `tests/`: the schemas the checker embeds, the examples its tests read, the
   npm package's JavaScript, its packages per platform, and the tests run outside Cargo.
 - `alias/`: the npm package `delurio`, @delurio/cli at the same version under its own name (`pnpm dlx delurio init`).

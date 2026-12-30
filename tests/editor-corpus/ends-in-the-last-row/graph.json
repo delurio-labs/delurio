@@ -1,0 +1,190 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.direction": "DOWN",
+    "elk.edgeRouting": "ORTHOGONAL",
+    "elk.padding": "[top=24,left=24,bottom=24,right=24]",
+    "elk.spacing.nodeNode": "36",
+    "elk.spacing.edgeNode": "22",
+    "elk.spacing.edgeEdge": "16",
+    "elk.spacing.edgeLabel": "6",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "56",
+    "elk.layered.spacing.edgeNodeBetweenLayers": "22",
+    "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES"
+  },
+  "children": [
+    {
+      "id": "__start__",
+      "width": 14,
+      "height": 14
+    },
+    {
+      "id": "start",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "second",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "third",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "fourth",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "left",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    },
+    {
+      "id": "failed",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    },
+    {
+      "id": "done",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "__start__|initial",
+      "sources": [
+        "__start__"
+      ],
+      "targets": [
+        "start"
+      ]
+    },
+    {
+      "id": "start|LEAVE|0",
+      "sources": [
+        "start"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "start|NEXT|0",
+      "sources": [
+        "start"
+      ],
+      "targets": [
+        "second"
+      ],
+      "labels": [
+        {
+          "text": "NEXT",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "second|LEAVE|0",
+      "sources": [
+        "second"
+      ],
+      "targets": [
+        "left"
+      ],
+      "labels": [
+        {
+          "text": "LEAVE",
+          "width": 65,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "second|NEXT|0",
+      "sources": [
+        "second"
+      ],
+      "targets": [
+        "third"
+      ],
+      "labels": [
+        {
+          "text": "NEXT",
+          "width": 58,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "third|DONE|0",
+      "sources": [
+        "third"
+      ],
+      "targets": [
+        "fourth"
+      ],
+      "labels": [
+        {
+          "text": "DONE",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "third|FAIL|0",
+      "sources": [
+        "third"
+      ],
+      "targets": [
+        "failed"
+      ],
+      "labels": [
+        {
+          "text": "FAIL",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "fourth|always|0",
+      "sources": [
+        "fourth"
+      ],
+      "targets": [
+        "done"
+      ],
+      "labels": [
+        {
+          "text": "always",
+          "width": 56,
+          "height": 20
+        }
+      ]
+    }
+  ]
+}

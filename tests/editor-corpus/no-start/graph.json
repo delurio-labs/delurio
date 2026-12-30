@@ -1,0 +1,96 @@
+{
+  "id": "root",
+  "layoutOptions": {
+    "elk.algorithm": "layered",
+    "elk.direction": "DOWN",
+    "elk.edgeRouting": "ORTHOGONAL",
+    "elk.padding": "[top=24,left=24,bottom=24,right=24]",
+    "elk.spacing.nodeNode": "36",
+    "elk.spacing.edgeNode": "22",
+    "elk.spacing.edgeEdge": "16",
+    "elk.spacing.edgeLabel": "6",
+    "elk.layered.spacing.nodeNodeBetweenLayers": "56",
+    "elk.layered.spacing.edgeNodeBetweenLayers": "22",
+    "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES"
+  },
+  "children": [
+    {
+      "id": "first",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "second",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "alone",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "other",
+      "width": 186,
+      "height": 58
+    },
+    {
+      "id": "end",
+      "width": 186,
+      "height": 58,
+      "layoutOptions": {
+        "elk.layered.layering.layerConstraint": "LAST"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "first|GO|0",
+      "sources": [
+        "first"
+      ],
+      "targets": [
+        "second"
+      ],
+      "labels": [
+        {
+          "text": "GO",
+          "width": 28,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "second|BACK|0",
+      "sources": [
+        "second"
+      ],
+      "targets": [
+        "first"
+      ],
+      "labels": [
+        {
+          "text": "BACK",
+          "width": 42,
+          "height": 20
+        }
+      ]
+    },
+    {
+      "id": "other|GO|0",
+      "sources": [
+        "other"
+      ],
+      "targets": [
+        "end"
+      ],
+      "labels": [
+        {
+          "text": "GO",
+          "width": 28,
+          "height": 20
+        }
+      ]
+    }
+  ]
+}

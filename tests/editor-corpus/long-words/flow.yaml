@@ -1,0 +1,19 @@
+schema: delurio-graph/0
+kind: flow
+id: corpus.long-words
+title: Uzun adlar 日本語 😀
+initial: hesabi-dogrulama
+states:
+  hesabi-dogrulama:
+    title: Hesabın doğrulanması için gönderilen kodu gir ğ ş ı İ
+    by: human
+    on:
+      VERIFICATION_CODE_ENTERED: checking
+      SHORT: checking
+      EXACTLY_NINETEEN_CH: checking
+  checking:
+    title: 確認しています 😀
+    on:
+      FAIL.tooManyAttemptsInOneDay: hesabi-dogrulama
+      EXACTLY_TWENTY_CHARS: a-state-whose-id-is-wider-than-its-title
+  a-state-whose-id-is-wider-than-its-title: { type: final, title: Done }

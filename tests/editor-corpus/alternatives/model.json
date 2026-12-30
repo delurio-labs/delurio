@@ -1,0 +1,128 @@
+{
+  "id": "corpus.alternatives",
+  "initial": "reading",
+  "states": [
+    {
+      "by": "human",
+      "description": "They read it, and add to it.",
+      "ends": false,
+      "goal": false,
+      "id": "reading",
+      "invokes": null,
+      "title": "Read the list"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "saving",
+      "invokes": "action saveItem",
+      "title": "Save it"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": false,
+      "goal": false,
+      "id": "routing",
+      "invokes": null,
+      "title": "Decide where to go"
+    },
+    {
+      "by": null,
+      "description": null,
+      "ends": true,
+      "goal": false,
+      "id": "left",
+      "invokes": null,
+      "title": "They left"
+    }
+  ],
+  "title": "Alternatives, always, and a state that goes to itself",
+  "transitions": [
+    {
+      "effects": [],
+      "event": "ADD",
+      "from": "reading",
+      "guard": "not full",
+      "say": "they add one",
+      "target": "saving"
+    },
+    {
+      "effects": [],
+      "event": "ADD",
+      "from": "reading",
+      "guard": "full",
+      "say": "there is no room",
+      "target": "reading"
+    },
+    {
+      "effects": [],
+      "event": "REFRESH",
+      "from": "reading",
+      "guard": null,
+      "say": null,
+      "target": "reading"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "reading",
+      "guard": null,
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "LEAVE",
+      "from": "reading",
+      "guard": "full",
+      "say": null,
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": "DONE",
+      "from": "saving",
+      "guard": null,
+      "say": null,
+      "target": "routing"
+    },
+    {
+      "effects": [],
+      "event": "FAIL.offline",
+      "from": "saving",
+      "guard": null,
+      "say": null,
+      "target": "reading"
+    },
+    {
+      "effects": [
+        "refused"
+      ],
+      "event": "FAIL.refused",
+      "from": "saving",
+      "guard": null,
+      "say": null,
+      "target": "reading"
+    },
+    {
+      "effects": [],
+      "event": null,
+      "from": "routing",
+      "guard": "full",
+      "say": "it is full",
+      "target": "left"
+    },
+    {
+      "effects": [],
+      "event": null,
+      "from": "routing",
+      "guard": null,
+      "say": null,
+      "target": "reading"
+    }
+  ],
+  "version": 1
+}
