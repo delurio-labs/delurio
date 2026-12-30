@@ -314,6 +314,75 @@ With none of them, as in a person's terminal, nothing is kept. The notes are in 
 `%LOCALAPPDATA%\delurio` on Windows), readable by your account alone. delurio sends them nowhere, and one older than 90
 days is erased the next time `cite` runs. Delete the file whenever you like.
 
+## Keep what agents did, and what it rests on
+
+An agent that works in a repository with graphs can say what it did as it does it, and the person whose machine it is can
+read, later, which step of which graph each change is about and what it rests on. The agent uses `delurio act`:
+
+```
+$ delurio act change examples/notes/app/notes.js --graphs examples/notes --for Ada --job "Restore older notes too"
+a2ba0ac428f6d0142 kept: changed code in examples/notes/app/notes.js:21 (restoreNote)
+  steps: F(example.restoreNote) `restoring`
+  a2ba0ac428f6d0142.1 rests on D:restoreNote
+```
+
+| Command | Keeps |
+|---|---|
+| `act change <path>...` | that it changed these files, as they differ from the last commit or from `--since <commit>`; a change of a graph and one of code are an act each |
+| `act review <citation>...` | that it compared the repository, or the files of `--at <path>`, with these parts of the graphs |
+| `act evidence <act> <citation>...` | what an act rests on: a part of a graph. A change of a graph follows a need, `--word "<their words>" --by <who> --when <time>`, or `--app "<what it does today>"` |
+| `act judge <evidence> agrees\|differs\|silent` | whether the repository does what the evidence says. A session does not judge its own change, only its own review |
+| `act end [<act>...]` | that these acts, or all of the session's, are over |
+
+**The step is never guessed.** The changed lines of a graph are in a step, or in what steps use; changed code cites a part
+of a graph (above) that leads to one. Where nothing does, the step is kept as unknown and the agent is asked, once, for
+what the act rests on. Nothing waits for its answer: a record that cannot be written, or a repository without graphs, is
+said on stderr and exits 0. What is refused exits 2, a name that no graph has with the nearest ones.
+
+**Who acts** is what the command or the environment says, and is shown as said: it proves nothing.
+
+| Option | Variable | Says |
+|---|---|---|
+| `--session` | `DELURIO_SESSION`, or the agent program's own (above) | the session; needed |
+| `--agent` | `DELURIO_AGENT` | the agent program; needed but in Claude Code and Codex |
+| `--parent` | `DELURIO_PARENT_SESSION` | the session that started this one |
+| `--for` | `DELURIO_FOR` | the person it works for |
+| `--job` | `DELURIO_JOB` | what it was asked to do |
+| `--why` | | why it did this |
+
+The person reads with `delurio acts`, which lists the acts of the repository in all its worktrees, newest first:
+
+```
+$ delurio acts show a2ba0ac428f6d0142 --graphs examples/notes
+a2ba0ac428f6d0142: changed code, 2026-12-30 19:59 (at work)
+  Claude Code, for Ada, as it said
+  job: Restore older notes too
+  session 3d718ec2
+  in /home/ada/notes, at c7c3e5c8
+  examples/notes/app/notes.js:21 (restoreNote)
+  steps: F(example.restoreNote) `restoring`
+
+a2ba0ac428f6d0142.1 rests on D:restoreNote, which the code cites
+  is it there: yes
+  read before: yes
+  still the same: yes
+  does the repository do it: yes, by an agent
+```
+
+The four answers are told from the graphs as they are now in the act's worktree (in yours once that is gone), and are kept
+nowhere. `read before` is yes only where the session asked `delurio cite` for the same text before the act.
+
+- `delurio acts on "D:restoreNote"` lists every act that rests on a part of a graph: look before you change it.
+- `delurio acts shares` counts the acts whose step is known, and those whose evidence holds: every part of a graph they
+  rest on is there, is the same, and was found to be what the repository does.
+- `delurio acts erase --all`, `--repository` or `--folder <worktree>` erases acts, with their evidence and their sessions'
+  readings. It does not run in an agent's session.
+
+**What is kept** is in `acts.jsonl`, beside the readings of `cite`: names, places, digests, times, and the words given as a
+job, a reason or evidence. No file's content, no diff, no command and no conversation is in it. It is readable by your
+account alone, delurio sends it nowhere, and an act is erased 90 days after it ended. Nothing is kept unless `delurio act`
+is run. `--json` writes `delurio-act/0`, `delurio-acts/0` and `delurio-acts-shares/0`.
+
 ## What the tests reached
 
 ```sh

@@ -19,6 +19,9 @@ use delurio_core::release::{
 /// the first release that gives a graph's clauses
 pub const CITES_SINCE: (u64, u64, u64) = (0, 30, 0);
 
+/// the first release that keeps and lists agents' acts
+pub const ACTS_SINCE: (u64, u64, u64) = (0, 33, 0);
+
 /// the first release that replays from the command line
 pub const REPLAYS_SINCE: (u64, u64, u64) = (0, 29, 0);
 
@@ -70,8 +73,8 @@ fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
 pub fn start_folder(command: &str, args: &[String]) -> String {
     let given = if command == "affected" {
         value(args, "--graphs").or_else(|| value(args, "--repo")).map(str::to_string)
-    } else if command == "cite" {
-        // its words are citations
+    } else if matches!(command, "cite" | "act" | "acts") {
+        // their words are citations, acts and paths
         value(args, "--graphs").map(str::to_string)
     } else if command == "replay" {
         // its words are flows, not folders
@@ -91,7 +94,7 @@ fn from_here(abs: &str) -> String {
 /// The arguments of `command` (without it) with the file's settings, where the arguments say nothing of them: the
 /// graphs folders, `check.strict`, `check.baseline` (or delurio.baseline.sarif beside the file, where it exists) and
 /// `check.app` for `check`; the first graphs folder, `page.kit` and `page.locale` for `page`; the graphs folders and
-/// `check.app` for `extract` and `claims`; the graphs folders for `cite`. A flag given wins, and so do folders given.
+/// `check.app` for `extract` and `claims`; the graphs folders for `cite`, `act` and `acts`. A flag given wins, and so do folders given.
 /// Other commands are given nothing.
 pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<String> {
     let mut out: Vec<String> = args.to_vec();
@@ -121,7 +124,7 @@ pub fn with_settings(command: &str, args: &[String], config: &Config) -> Vec<Str
                 }
             }
         }
-        "cite" => {
+        "cite" | "act" | "acts" => {
             if !has(args, "--graphs") {
                 out.extend(config.graph_folders().iter().flat_map(|g| ["--graphs".to_string(), from_here(g)]));
             }
@@ -374,6 +377,13 @@ pub fn before(command: &str, rest: &[String], no_switch: bool) -> Before {
     if command == "cite" && numbers(version).is_some_and(|n| n < CITES_SINCE) {
         eprintln!(
             "{} pins delurio {version}, which has no cite (0.30.0 and later): move the pin to a release that has it, or read its graphs with this one, delurio {VERSION}, by {NO_SWITCH}.",
+            config.pin_place(".")
+        );
+        return Before::Ran(1);
+    }
+    if matches!(command, "act" | "acts") && numbers(version).is_some_and(|n| n < ACTS_SINCE) {
+        eprintln!(
+            "{} pins delurio {version}, which keeps no acts (0.33.0 and later): move the pin to a release that does, or run this one, delurio {VERSION}, by {NO_SWITCH}.",
             config.pin_place(".")
         );
         return Before::Ran(1);

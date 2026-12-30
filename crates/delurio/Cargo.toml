@@ -24,7 +24,10 @@ delurio-lsp = { path = "../delurio-lsp" }
 delurio-page = { path = "../delurio-page" }
 delurio-record = { path = "../delurio-record" }
 delurio-replay = { path = "../delurio-replay" }
+# the acts' times: read and written as RFC 3339, and shown in the person's own time zone
+jiff = "1.1.1"
 regex = "1"
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 # On musl (the static binary the container image holds), Rust's allocations go to mimalloc rather than musl's own

@@ -298,6 +298,31 @@ impl Worktree {
         }
     }
 
+    /// The clause a citation names, given as one argument as `delurio cite` takes it: as evidence, and the part itself.
+    fn cited(&self, text: &str, link: Link) -> Result<(NewEvidence, Named), Miss> {
+        let unknown = |why: &str| Miss::Unknown { why: why.to_string(), nearest: Vec::new() };
+        let cited = argument(text).ok_or_else(|| unknown("is no citation (SPEC.md §16)"))?;
+        let named = self.graphs.find(&cited)?.ok_or_else(|| unknown("is a pattern, which names no one part"))?;
+        if named.hit.kind.is_index() {
+            return Err(unknown("is a whole graph or a section of one: name the part itself"));
+        }
+        let (clause, clause_digest) = (clause_of(&named), clause::digest(&named));
+        let rests = Rests::Clause { clause, clause_digest, graph_commit: self.commit_with(&named) };
+        Ok((NewEvidence { rests, link }, named))
+    }
+
+    /// What an act rests on by this citation, and the steps it leads to, by flow and state.
+    ///
+    /// # Errors
+    /// Why it names no one part (`D:giveEvidence.CLAUSE_UNKNOWN`), or that its graph does not load.
+    pub fn evidence(&self, text: &str, link: Link) -> Result<(NewEvidence, Vec<(String, String)>), Miss> {
+        parsing_once(|| {
+            let (evidence, named) = self.cited(text, link)?;
+            let (steps, _) = clause::steps(&named, &self.graphs);
+            Ok((evidence, steps.into_iter().map(|s| (s.flow, s.state)).collect()))
+        })
+    }
+
     /// The steps of the clauses a review compared, each citation one argument as `delurio cite` takes it, and what the
     /// act then rests on.
     ///
@@ -307,17 +332,9 @@ impl Worktree {
         parsing_once(|| {
             let (mut touches, mut evidence) = (Vec::new(), Vec::new());
             for text in citations {
-                let unknown = |why: &str| (text.clone(), Miss::Unknown { why: why.to_string(), nearest: Vec::new() });
-                let cited = argument(text).ok_or_else(|| unknown("is no citation"))?;
-                let named = self.graphs.find(&cited).map_err(|miss| (text.clone(), miss))?;
-                let named = named.ok_or_else(|| unknown("is a pattern, which names no one part"))?;
-                if named.hit.kind.is_index() {
-                    return Err(unknown("is a whole graph or a section of one: name the part that was compared"));
-                }
+                let (new, named) = self.cited(text, Link::ComparedWith).map_err(|miss| (text.clone(), miss))?;
                 lead(&mut touches, &named, &self.graphs, How::Comparison);
-                let (clause, clause_digest) = (clause_of(&named), clause::digest(&named));
-                let rests = Rests::Clause { clause, clause_digest, graph_commit: self.commit_with(&named) };
-                evidence.push(NewEvidence { rests, link: Link::ComparedWith });
+                evidence.push(new);
             }
             Ok((touches, evidence))
         })
@@ -381,7 +398,7 @@ fn lead(touches: &mut Vec<Touch>, named: &Named, graphs: &Graphs, how: How) {
     }
 }
 
-fn clause_of(named: &Named) -> Clause {
+pub(crate) fn clause_of(named: &Named) -> Clause {
     let (graph, kind) = (named.graph.id.clone(), named.hit.kind.as_str().to_string());
     Clause { graph, kind, name: named.hit.name.clone() }
 }

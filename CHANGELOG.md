@@ -2,6 +2,13 @@
 
 While the version is 0.x, a release that can judge the same graphs differently (a new check, a stricter schema) bumps the minor; a fix that judges nothing differently bumps the patch.
 
+## Unreleased
+
+- `delurio act` keeps what an agent did in a repository that has graphs, on the person's machine: `change` the files it changed, `review` the parts of the graphs it compared, `evidence` what an act rests on, `judge` whether the repository does it, `end`. It tells the steps an act is about from the changed lines and from what the code cites, and says that a step is unknown rather than guess one. A record that cannot be written stops nothing (exit 0).
+- `delurio acts` reads them: the acts of a repository in all its worktrees, `show` one with four answers under what it rests on (is it there, was it read before, is it still the same, does the repository do it), `on` every act that rests on a part of a graph, `shares` how many have a known step and evidence that holds, and `erase`. All but `erase` take `--json` (README.md, Keep what agents did, and what it rests on).
+- The record is `acts.jsonl` in the person's state folder, readable by their account alone, sent nowhere, and erased 90 days after an act ended. It holds no file's content, no diff, no command and no conversation.
+- What to do on an upgrade: nothing. Nothing is kept unless `delurio act` is run.
+
 ## 0.32.1 (2026-12-30)
 
 `delurio replay` takes the states an exit names with its cause, and `--here` walks the flows with no screen and reads `{env.NAME}`. It judges nothing differently, so it bumps the patch.

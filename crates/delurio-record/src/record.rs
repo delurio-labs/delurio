@@ -19,9 +19,6 @@ use crate::{file, state_folder_or_why};
 const FILE: &str = "acts.jsonl";
 const LOCK: &str = "acts.lock";
 
-/// How long a session whose program cannot be looked for may be silent before it is taken for over.
-const SILENCE_MILLIS: u64 = 24 * 60 * 60 * 1000;
-
 /// the lengths of D:AgentAct and D:ActEvidence, in characters
 const JOB: usize = 200;
 const WHY: usize = 500;
@@ -297,12 +294,7 @@ impl Record {
         let _held = self.hold()?;
         let mut acts = Acts::default();
         acts.take(&self.bytes()?);
-        let is_over = |act: &&Act| {
-            let silent = || acts.last_seen(&act.who.session).is_none_or(|last| last.0 + SILENCE_MILLIS < at.0);
-            let runs = act.who.program.as_ref().and_then(crate::Program::runs);
-            act.ended.is_none() && runs.map_or_else(silent, |runs| !runs)
-        };
-        let over: Vec<&Act> = acts.all().iter().filter(is_over).collect();
+        let over: Vec<&Act> = acts.all().iter().filter(|act| acts.is_left(act, at)).collect();
         let line = |act: &&Act| Line::new(at, Event::End { act: act.id.clone(), by: EndedBy::Delurio }).written();
         let lines: io::Result<String> = over.iter().map(line).collect();
         if !over.is_empty() {

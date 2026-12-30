@@ -3,12 +3,16 @@
 //! `logout` and `replay` (delurio-replay) meet delurio's own service. The port of cli.ts: `run` is the whole command
 //! line, for the binary and the npm package's bin. Only `extract` (delurio-extract) runs a project's code.
 
+pub mod act;
+pub mod acts;
 pub mod affected;
 pub mod cite;
 pub mod claims;
 pub mod project;
 pub mod steps;
 
+use act::{ACT_USAGE, act_main};
+use acts::{ACTS_USAGE, acts_main};
 use affected::affected_main;
 use cite::{CITE_USAGE, cite_main};
 use claims::{CLAIMS_USAGE, claims_main};
@@ -35,8 +39,10 @@ const LSP: &str = "lsp";
 /// stand between a person and their sign-in
 const SIGN_IN: [&str; 3] = ["login", "whoami", "logout"];
 
-const COMMANDS: [&str; 11] =
-    ["check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite"];
+const COMMANDS: [&str; 13] = [
+    "check", "diff", "affected", "claims", "coverage", "openapi", "extract", "page", "init", "replay", "cite", "act",
+    "acts",
+];
 
 /// whether the arguments ask for help and not for a run
 fn asks_help(args: &[String]) -> bool {
@@ -57,6 +63,8 @@ fn usage_of(command: &str) -> Option<&'static str> {
         "init" => INIT_USAGE,
         "replay" => REPLAY_USAGE,
         "cite" => CITE_USAGE,
+        "act" => ACT_USAGE,
+        "acts" => ACTS_USAGE,
         LSP => delurio_lsp::LSP_USAGE,
         c if SIGN_IN.contains(&c) => LOGIN_USAGE,
         _ => return None,
@@ -85,7 +93,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     let Some(command) = args.first().map(String::as_str).filter(|c| COMMANDS.contains(c)) else {
         eprintln!(
-            "{}\n{CITE_USAGE}\n{}\n{CLAIMS_USAGE}\n{EXTRACT_USAGE}\n{LOGIN_USAGE}\n{REPLAY_USAGE}",
+            "{}\n{CITE_USAGE}\n{ACT_USAGE}\n{ACTS_USAGE}\n{}\n{CLAIMS_USAGE}\n{EXTRACT_USAGE}\n{LOGIN_USAGE}\n{REPLAY_USAGE}",
             usage(),
             delurio_lsp::LSP_USAGE
         );
@@ -130,6 +138,8 @@ pub fn run(args: &[String]) -> i32 {
         "extract" => extract_main(&rest),
         "page" => page_main(&rest),
         "cite" => cite_main(&rest),
+        "act" => act_main(&rest),
+        "acts" => acts_main(&rest),
         "replay" => replay_main(&rest, file.as_deref()),
         _ => init_main(&rest, no_switch),
     }

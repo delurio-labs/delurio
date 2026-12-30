@@ -521,10 +521,12 @@ dependencies = [
  "delurio-page",
  "delurio-record",
  "delurio-replay",
+ "jiff",
  "libmimalloc-sys2",
  "lsp-server",
  "mimalloc-safe",
  "regex",
+ "serde",
  "serde_json",
 ]
 
