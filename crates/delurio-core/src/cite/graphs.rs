@@ -380,11 +380,33 @@ impl Graphs {
         listed.loaded.get_or_init(read).clone()
     }
 
-    /// every flow's id and its flow.yaml, read as YAML alone, and a line for each that cannot be read
-    pub(super) fn every_flow(&self) -> (Vec<(&str, Value)>, Vec<String>) {
+    /// the id of the flow whose folder this is
+    pub(super) fn flow_in(&self, dir: &str) -> Option<&str> {
+        self.flows.iter().find(|f| f.dir == dir).map(|f| f.id.as_str())
+    }
+
+    /// the nodes of a flow's screens that say one of these messages of its catalog
+    pub(super) fn nodes_saying(&self, flow: &str, keys: &[String]) -> Vec<String> {
+        let Some(g) = self.flows.iter().find(|f| f.id == flow).and_then(|f| self.load(f).ok()) else {
+            return Vec::new();
+        };
+        let nodes = g.ui.as_ref().and_then(|ui| ui.value.get_object("nodes")).into_iter().flat_map(Object::iter);
+        let says = |node: &Value| message_keys(node).any(|k| keys.iter().any(|key| key == k));
+        nodes.filter(|(_, node)| says(node)).map(|(name, _)| name.clone()).collect()
+    }
+
+    /// The id and the flow.yaml of every flow whose text has `word` in it, read as YAML alone, and a line for each that
+    /// cannot be read: a flow that never writes an action's name does not invoke it, and reading it takes most of the
+    /// time of an answer.
+    pub(super) fn flows_with(&self, word: &str) -> (Vec<(&str, Value)>, Vec<String>) {
         let (mut read, mut not) = (Vec::new(), Vec::new());
         for listed in &self.flows {
-            match part(&join2(&listed.dir, "flow.yaml")) {
+            let file = join2(&listed.dir, "flow.yaml");
+            // a name written with an escape in it is not found by its letters
+            if sources::read_text(&file).is_ok_and(|text| !text.contains(word) && !text.contains('\\')) {
+                continue;
+            }
+            match part(&file) {
                 Ok(p) => read.push((listed.id.as_str(), p.value)),
                 Err(why) => not.push(why),
             }
@@ -698,16 +720,20 @@ pub(super) fn under(g: &Loaded, key: &str, name: &str) -> Option<Hit> {
 pub(super) fn messages(g: &Loaded, node: &Value) -> Object {
     let mut out = Object::new();
     let Some((_, catalog)) = &g.catalog else { return out };
-    for name in ["name", "text", "value"] {
-        let Some(words) = node.get(name) else { continue };
-        let one_of = words.get_array("oneOf").into_iter().flatten().filter_map(Value::as_str);
-        for key in words.get_str("key").into_iter().chain(one_of) {
-            if let Some(message) = catalog.get(key) {
-                out.insert(key, message.clone());
-            }
+    for key in message_keys(node) {
+        if let Some(message) = catalog.get(key) {
+            out.insert(key, message.clone());
         }
     }
     out
+}
+
+/// the keys of the messages a node says
+fn message_keys(node: &Value) -> impl Iterator<Item = &str> {
+    ["name", "text", "value"].into_iter().filter_map(|name| node.get(name)).flat_map(|words| {
+        let one_of = words.get_array("oneOf").into_iter().flatten().filter_map(Value::as_str);
+        words.get_str("key").into_iter().chain(one_of)
+    })
 }
 
 /// a whole flow, its screens and its needs with it

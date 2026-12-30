@@ -152,7 +152,12 @@ impl Record {
                 How::Affected => true,
                 How::Evidence => false,
             };
-            if !is_told || touch.step.is_none() != (touch.how == How::Affected) {
+            // a cited or compared part that leads to no step still tells its flow
+            let is_whole = match touch.step {
+                Some(_) => touch.how != How::Affected,
+                None => matches!(touch.how, How::Affected | How::Citation | How::Comparison),
+            };
+            if !is_told || !is_whole {
                 return Err(NotKept::NotSoTold(touch.clone()));
             }
         }

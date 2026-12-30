@@ -258,7 +258,7 @@ fn invoking(named: &Named, all: &Graphs) -> (Vec<Step>, Vec<String>) {
         return (Vec::new(), Vec::new());
     }
     let action = named.hit.name.split('.').next().unwrap_or_default();
-    let (flows, unread) = all.every_flow();
+    let (flows, unread) = all.flows_with(action);
     let mut out = Vec::new();
     for (id, value) in &flows {
         let flow = Flow(value);
