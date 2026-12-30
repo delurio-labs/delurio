@@ -1552,6 +1552,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "delurio-desktop-layout"
+version = "0.1.0"
+dependencies = [
+ "delurio-core",
+ "delurio-lang",
+ "ferrigura-elk",
+ "lsp-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "delurio-desktop-licences"
 version = "0.1.0"
 dependencies = [
@@ -2033,6 +2046,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "ferrigura-elk"
+version = "0.17.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2114e487f04e5e4e949a3b5d4ec64df9607b9ca770a288a3e2640193258dbbfa"
+dependencies = [
+ "indexmap",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4020,6 +4044,8 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.2",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

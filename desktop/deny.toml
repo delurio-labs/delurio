@@ -24,6 +24,10 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.9
+# The layout of the graph view, a translation of the Eclipse Layout Kernel (as is elkjs, which the CLI ships under the
+# same licence). The EPL is copyleft by the module: the crate is taken unmodified from crates.io, and the app's own code
+# keeps its licence.
+exceptions = [{ crate = "ferrigura-elk", allow = ["EPL-2.0"] }]
 
 [bans]
 multiple-versions = "allow"           # GPUI's tree brings several versions of many crates

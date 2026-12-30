@@ -2,7 +2,7 @@
 # never holds it, so a change to the CLI builds none of GPUI; it reaches the CLI's crates by path.
 [workspace]
 resolver = "3"
-members = ["app", "licences", "source"]
+members = ["app", "layout", "licences", "source"]
 exclude = ["vendor"]
 
 [workspace.package]
@@ -19,9 +19,11 @@ anyhow = "1.0.105"
 delurio-attest = { path = "../crates/delurio-attest" }
 delurio-check = { path = "../crates/delurio-check" }
 delurio-core = { path = "../crates/delurio-core" }
+delurio-desktop-layout = { path = "layout" }
 delurio-desktop-source = { path = "source" }
 delurio-lang = { path = "../crates/delurio-lang" }
 delurio-lsp = { path = "../crates/delurio-lsp" }
+ferrigura-elk = "0.17.1" # EPL-2.0, the one crate of that licence: deny.toml
 futures = "0.3.34"
 gpui-kit = { version = "1.0.0", features = ["tree-sitter-yaml"] }
 insta = "1.49.0"
