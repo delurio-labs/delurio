@@ -1,7 +1,8 @@
 #!/bin/sh
 # A release's binary as the app runs it, `delurio lsp`: it finds one thing in every file it is shown, "judged by" the
-# folder it is kept in, which is named after its version, and the folder it serves. It dies when a `!` is typed. As
-# `delurio check <folder> --format sarif` it finds the same in the folder's flow.yaml, with the first line of that.
+# folder it is kept in, which is named after its version, and the folder it serves. It dies when a `!` is typed, and
+# asks for more memory than it may have when a `^` is, and dies of being refused. As `delurio check <folder> --format
+# sarif` it finds the same in the folder's flow.yaml, with the first line of that.
 LC_ALL=C
 if [ "$1" = check ]; then
     echo "$@" >> "$(dirname "$0")/ran"
@@ -24,6 +25,8 @@ while IFS= read -r header; do
     body=$(dd bs=1 count="$size" 2>/dev/null)
     id=$(printf '%s' "$body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
     case $body in *'"text":"!"'*) exit 3 ;; esac
+    # 3 GiB in one piece: it is refused before any of it is used
+    case $body in *'"text":"^"'*) dd bs=3221225472 count=1 if=/dev/zero of=/dev/null 2> "$(dirname "$0")/refused" || exit 4 ;; esac
     case $body in
     *'"method":"initialize"'*)
         root=$(printf '%s' "$body" | sed -n 's/.*"rootUri":"\([^"]*\)".*/\1/p')
