@@ -1,6 +1,10 @@
 # Crates taken before they are a week old, only for a security fix: `<name> <version> <why>`. Read by crates-age.mjs. A line
 # is taken out once its version is a week old.
-zbus 5.19.1 RUSTSEC-2026-0724: one message with an unknown header field cuts the app off from D-Bus (old from 4 Jan 2027)
-zbus_macros 5.19.1 released with zbus 5.19.1, which asks for it (old from 4 Jan 2027)
-zbus 6.9.0 RUSTSEC-2026-0724, the same fix for zbus 6 (old from 2 Jan 2027)
-zbus_macros 6.9.0 released with zbus 6.9.0, which asks for it (old from 2 Jan 2027)
+zbus 5.19.2 RUSTSEC-2026-0740: one message cuts the app off from D-Bus or uses up its memory (old from 5 Jan 2027)
+zbus_macros 5.19.2 released with zbus 5.19.2, which asks for it (old from 5 Jan 2027)
+zbus 6.10.0 RUSTSEC-2026-0740, the same fix for zbus 6 (old from 5 Jan 2027)
+zbus_macros 6.10.0 released with zbus 6.10.0, which asks for it (old from 5 Jan 2027)
+zbus_utils 6.2.1 the oldest that zbus 6.10.0 takes (old from 5 Jan 2027)
+zruntime 0.3.0 the oldest that zbus 6.10.0 takes (old from 3 Jan 2027)
+zvariant 5.15.2 RUSTSEC-2026-0741: untrusted data uses up memory or panics (old from 5 Jan 2027)
+zvariant_utils 4.2.1 released with zvariant 5.15.2, which asks for it (old from 5 Jan 2027)
