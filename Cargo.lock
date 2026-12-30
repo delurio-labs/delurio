@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "delurio-record"
-version = "0.32.0"
+version = "0.32.1"
 dependencies = [
  "serde",
  "serde_json",
