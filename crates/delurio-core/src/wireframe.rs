@@ -305,7 +305,7 @@ pub const TONE_CSS: &str = "
 @media (prefers-color-scheme: dark) { .wf-tone-warning { --wf-tone: #fbbf24; } }
 :is(.wf-tone-neutral, .wf-tone-info, .wf-tone-success, .wf-tone-warning, .wf-tone-danger), :is(.wf-tone-neutral, .wf-tone-info, .wf-tone-success, .wf-tone-warning, .wf-tone-danger) :is(.wf-h, .wf-t, .wf-status, .wf-alert, .wf-btn, .wf-link, .wf-check, .wf-field > span) { color: var(--wf-tone); }
 :is(.wf-tone-neutral, .wf-tone-info, .wf-tone-success, .wf-tone-warning, .wf-tone-danger) :is(.wf-btn, .wf-alert, .wf-input, .wf-unmapped) { border-color: var(--wf-tone); }
-:is(.wf-tone-neutral, .wf-tone-info, .wf-tone-success, .wf-tone-warning, .wf-tone-danger) .wf-confirm { background: var(--wf-tone); color: var(--bg, #fafaf9); }
+:is(.wf-tone-neutral, .wf-tone-info, .wf-tone-success, .wf-tone-warning, .wf-tone-danger) .wf-btn.wf-confirm { background: var(--wf-tone); color: var(--bg, #fafaf9); }
 ";
 
 /// whether a node of the flow's screens has a `tone`, so that a page adds TONE_CSS
@@ -715,14 +715,31 @@ impl<'a, 'k> Wireframe<'a, 'k> {
                 if component == Some("Button") {
                     self.in_row = true;
                 }
+                self.warn_first_of(it, warn);
                 let html = self.node_html(it, kit, t.first().map_or("", String::as_str), row, warn);
                 self.out.push(html);
             }
         }
     }
 
+    /// Where the situation is known (the stage), a node drawn with the first of several words (`oneOf`) is said: the format does not say which of
+    /// them a situation shows, so the picture may say another than the app does there.
+    fn warn_first_of(&self, it: &Item<'_>, warn: Warn) {
+        let Some(keys) = it.node.text().filter(|t| key_of(*t, "key").is_none()).and_then(one_of) else { return };
+        if self.ctx.is_some() && keys.len() > 1 {
+            warn(&format!(
+                "{}: its words are one of {} (oneOf), and the graph does not say which of them {} shows; drawn with the first, {}",
+                it.id,
+                keys.len(),
+                self.state,
+                keys[0]
+            ));
+        }
+    }
+
     /// a node drawn in a row beside others: as alone, a ListItem for its first text only
     fn cell(&self, it: &Item<'_>, row: Option<&Object>, warn: Warn) -> String {
+        self.warn_first_of(it, warn);
         let t = texts(self.g, it.node, row, warn);
         let first = t.first().map_or("", String::as_str);
         let kit = self.kit_for(it, warn);
@@ -743,6 +760,7 @@ impl<'a, 'k> Wireframe<'a, 'k> {
             }
             let others: String = members[1..].iter().map(|&m| self.cell(&items[m], row, warn)).collect();
             let beside = format!("<div class=\"wf-cells\" style=\"{BESIDE}\">{others}</div>");
+            self.warn_first_of(&lead, warn);
             let t = texts(self.g, lead.node, row, warn);
             let kit = self.kit_for(&lead, warn);
             self.list_item(&lead, kit, t.first().map_or("", String::as_str), row, &beside, warn)
@@ -1542,6 +1560,43 @@ nodes:
         let check = render_check_screens(&g, None, &mut |_| {});
         let plain = render_check_screens(&graph::load(&format!("{}/edit", notes())).expect("loads"), None, &mut |_| {});
         assert_eq!(check.expected, plain.expected);
+    }
+
+    // a confirm button in a tone is filled with it: its words take the page's background colour, so the rule that
+    // colours the words of a tone (whose `.wf-field > span` gives the whole list its specificity) may not win
+    #[test]
+    fn a_confirm_button_in_a_tone_keeps_its_words_readable() {
+        let rule = TONE_CSS.lines().find(|l| l.contains("wf-confirm")).expect("the rule of a confirm button");
+        assert!(
+            rule.contains(".wf-btn.wf-confirm { background: var(--wf-tone); color: var(--bg, #fafaf9); }"),
+            "{rule}"
+        );
+    }
+
+    // the format does not say which words of a `oneOf` a situation shows: the stage draws the first, and says so
+    #[test]
+    fn the_stage_says_which_words_it_drew_of_several() {
+        let t = NotesCopy::new("one-of");
+        t.edit(
+            "edit/ui.yaml",
+            "    text: { key: Discard.discard }\n",
+            "    text: { oneOf: [Discard.discard, Edit.save] }\n",
+        );
+        let g = graph::load(&format!("{}/edit", t.0)).expect("the graph loads");
+        let state =
+            g.ui().node("discard").and_then(|n| n.0.get_array("in")).and_then(|a| a[0].as_str()).expect("a state");
+        let said = |ctx: Option<&Object>| {
+            let mut warnings = Vec::new();
+            render_stage_screen(&g, state, &[], &mut |m| warnings.push(m.to_string()), None, ctx);
+            warnings
+        };
+        assert_eq!(
+            said(Some(&Object::new())),
+            [format!(
+                "discard: its words are one of 2 (oneOf), and the graph does not say which of them {state} shows; drawn with the first, Discard.discard"
+            )]
+        );
+        assert_eq!(said(None), Vec::<String>::new());
     }
 
     #[test]
