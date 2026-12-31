@@ -327,7 +327,7 @@ fn said_of(err: &Error) -> String {
     first.strip_suffix(':').unwrap_or(first).to_string()
 }
 
-/// how many graphs are written at once: one per core, at most 8 (each holds its model and its own elkjs), or
+/// how many graphs are written at once: one per core, at most 8 (each holds its model), or
 /// `DELURIO_PAGE_THREADS`
 fn jobs(graphs: usize) -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
@@ -335,7 +335,7 @@ fn jobs(graphs: usize) -> usize {
     cores.clamp(1, 8).min(graphs.max(1))
 }
 
-// the stack a page is written on: elkjs may recurse deeply in QuickJS, whose own limit is 64 MB (elk.rs)
+// the stack a page is written on: the layout engine follows a flow's steps by calling itself (elk.rs)
 const STACK: usize = 256 * 1024 * 1024;
 
 /// one graph of a folder: its page written, and what it says

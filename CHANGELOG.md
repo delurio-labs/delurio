@@ -4,6 +4,7 @@ While the version is 0.x, a release that can judge the same graphs differently (
 
 ## Unreleased
 
+- `delurio page` lays a flow's diagram out with a Rust port of ELK (ferrigura-elk), in milliseconds, in place of elkjs in an embedded JavaScript engine, which took up to 8 seconds a flow and more for the largest. The drawing is the same. The few flows whose page takes minutes still take them: that time is not the layout's.
 - The package holds `tests/editor-corpus`: flows with the model, the graph and the places an editor draws of each. The desktop editor and delurio's panel are held to the same files.
 - `delurio replay` walks a binding that another extends only through the one that extends it, as delurio does. Until now it waited for a result of the base too, and exited 2 with "the run ended with no result for …" though every step had matched. A flow whose only binding is a base of another flow's is said not to be walked.
 - `delurio replay` says why its tunnel could not be opened ("delurio's edge answered 502"). Until now it said "the tunnel closed".
