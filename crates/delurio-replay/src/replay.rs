@@ -671,6 +671,15 @@ fn print(text: &str) {
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
+/// how a run ended whose tunnel did before it, `was_up` when the tunnel had been open
+fn closed(ended: Result<Result<(), TunnelError>, tokio::task::JoinError>, was_up: bool) -> End {
+    End::Not(match ended {
+        Ok(Err(TunnelError::Dial(DialError::TicketInvalid))) if was_up => "the run was given up".into(),
+        Ok(Err(e)) => e.to_string(),
+        _ => "the tunnel closed".into(),
+    })
+}
+
 /// Follows the run through the tunnel until it ends (F(cli.replay) `connecting`, `replaying`).
 async fn follow(job: &mut Job<'_>, run: &Run, interrupts: &mut Interrupts) -> End {
     let Some(given) = &run.tunnel else { return End::Not("the panel gave the run no tunnel".into()) };
@@ -735,15 +744,15 @@ async fn follow(job: &mut Job<'_>, run: &Run, interrupts: &mut Interrupts) -> En
                         verdict(&job.sent.names, &results, failure)
                     };
                 }
-                None => break End::Not("the tunnel closed".into()),
+                // the events end with the tunnel, which holds their sender: how it ended says why
+                None => {
+                    tunnel_over = true;
+                    break closed((&mut tunnel).await, up.load(Ordering::Relaxed));
+                }
             },
             ended = &mut tunnel => {
                 tunnel_over = true;
-                break End::Not(match ended {
-                    Ok(Err(TunnelError::Dial(DialError::TicketInvalid))) if up.load(Ordering::Relaxed) => "the run was given up".into(),
-                    Ok(Err(e)) => e.to_string(),
-                    _ => "the tunnel closed".into(),
-                });
+                break closed(ended, up.load(Ordering::Relaxed));
             }
             () = &mut give_up, if waiting => {
                 break End::Not(format!("no engine took the run within {} seconds (--queue-timeout)", job.asked.queue.as_secs()));
@@ -994,6 +1003,44 @@ mod tests {
         assert!(sent.notes[0].starts_with("shop.read is not walked"), "{:?}", sent.notes);
         assert!(gathered(&f, &[], &["shop.pay", "shop.read"]).unwrap_err().contains("shop.read has no binding"));
         assert!(gathered(&f, &[], &["shop.read"]).is_ok());
+    }
+
+    struct KeepsNothing;
+    impl Keeps for KeepsNothing {
+        fn begins(&self, _: &Path, _: &[&str]) {}
+        fn walked(&self, _: &str, _: &[crate::kept::Step]) {}
+        fn ends(&self) {}
+    }
+
+    #[tokio::test]
+    async fn a_tunnel_that_never_opened_says_why() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("ws://{}/", listener.local_addr().unwrap());
+        // an answer of the edge's that is not dialled again: a 502 ends the same way, after 15 seconds of it
+        tokio::spawn(async move {
+            let (mut c, _) = listener.accept().await.unwrap();
+            let _ = c.read(&mut [0; 2048]).await;
+            c.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        });
+        let f = checkout_of(&[]);
+        let sent = gathered(&f, &[], &[]).unwrap();
+        let mut job = Job {
+            keeps: &KeepsNothing,
+            asked: asked(&words("--project p"), |_| None).unwrap(),
+            panel: Panel::at("http://127.0.0.1:1").unwrap(),
+            root: f.path(""),
+            commit: String::new(),
+            allowed: allowed(&sent, &[]).unwrap(),
+            sent,
+            out: f.path("out"),
+            gallery: None,
+        };
+        let tunnel = Some(Tunnel { address, ticket: "t1".into() });
+        let run = Run { id: "r".into(), url: String::new(), tunnel, report: None };
+        let (_tx, rx) = mpsc::channel(1);
+        let end = follow(&mut job, &run, &mut Interrupts(rx)).await;
+        assert_eq!(end, End::Not("delurio's edge answered 403".into()));
     }
 
     #[test]
