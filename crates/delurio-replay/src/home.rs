@@ -105,6 +105,16 @@ pub struct Problem {
     pub showed: String,
 }
 
+/// A walk that was not made and is no problem: its scenario is skipped, or none leads to it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NotWalked {
+    /// the walk, by its title
+    pub walk: String,
+    /// why it was not made
+    #[serde(default)]
+    pub why: String,
+}
+
 /// How a flow's replay came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,6 +156,9 @@ pub struct FlowResult {
     /// each step that did not match, or why it could not run
     #[serde(default)]
     pub problems: Vec<Problem>,
+    /// each walk that was not made, which `walks` does not count
+    #[serde(default)]
+    pub not_walked: Vec<NotWalked>,
     /// the replay's reports, by name (replay.md, replay.json, coverage.json)
     #[serde(default)]
     pub reports: BTreeMap<String, String>,
