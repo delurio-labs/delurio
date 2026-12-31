@@ -2,7 +2,7 @@
 //! exits 0 only when every step matched, 1 when one did not, 2 when it could not run or was refused, 130 when it was
 //! interrupted; whatever happened, what it started comes down.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -276,13 +276,16 @@ fn gather(
             chosen.insert(binding.file.clone(), binding);
         }
     }
+    let mut notes = only_walked(&mut chosen);
     if let Some(unbound) = flows.iter().find(|f| !chosen.values().any(|b| b.flow == **f)) {
         return Err(format!("{unbound} has no binding: a replay needs one to know how to walk the app (SPEC.md §7)"));
     }
     if chosen.is_empty() {
         return Err(format!("no flow in {} has a binding: a replay needs one (SPEC.md §7)", list(graphs, root)));
     }
-    let notes = if gallery { of_gallery(root, &at_flow, &mut chosen)? } else { Vec::new() };
+    if gallery {
+        notes.extend(of_gallery(root, &at_flow, &mut chosen)?);
+    }
     let mut paths: HashSet<PathBuf> = HashSet::new();
     for binding in chosen.values() {
         paths.extend(binding.files.iter().cloned());
@@ -328,16 +331,26 @@ fn gather(
     Ok(Sent { files, bindings, names: named, flows: walked.into_values().collect(), notes })
 }
 
-/// Leaves of the bindings those a gallery is captured through: of each flow with a screen, the first by its path that no
-/// other one extends, as a runner takes them. What it leaves out is said.
+/// Leaves of the bindings those that no other one extends, as the panel does: a base is walked through what extends it,
+/// and no result comes for it alone. A flow left with none is said.
+fn only_walked(chosen: &mut BTreeMap<PathBuf, Binding>) -> Vec<String> {
+    let extended: HashSet<PathBuf> = chosen.values().flat_map(|b| b.files.iter().skip(1).cloned()).collect();
+    let before: BTreeSet<String> = chosen.values().map(|b| b.flow.clone()).collect();
+    chosen.retain(|file, _| !extended.contains(file));
+    let left = before.iter().filter(|f| !chosen.values().any(|b| b.flow == **f));
+    left.map(|f| format!("{f} is not walked: its binding is only a base, which another flow's binding extends"))
+        .collect()
+}
+
+/// Leaves of the bindings those a gallery is captured through: of each flow with a screen, the first by its path, as a
+/// runner takes them. What it leaves out is said.
 fn of_gallery(
     root: &Path,
     at_flow: &BTreeMap<String, PathBuf>,
     chosen: &mut BTreeMap<PathBuf, Binding>,
 ) -> Result<Vec<String>, String> {
-    let extended: HashSet<PathBuf> = chosen.values().flat_map(|b| b.files.iter().skip(1).cloned()).collect();
     let mut by_flow: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
-    for binding in chosen.values().filter(|b| !extended.contains(&b.file)) {
+    for binding in chosen.values() {
         let of = by_flow.entry(binding.flow.clone()).or_default();
         of.push((in_checkout(root, &binding.file)?, binding.file.clone()));
     }
@@ -782,7 +795,7 @@ async fn replayed(job: &mut Job<'_>) -> End {
     if let Some(line) = job.asked.start.clone() {
         let ready: Vec<Url> = if job.asked.ready.is_empty() {
             let apps = job.sent.bindings.values().flat_map(Binding::apps).filter_map(|(_, u)| ready_address(&u));
-            apps.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+            apps.collect::<BTreeSet<_>>().into_iter().collect()
         } else {
             job.asked.ready.clone()
         };
@@ -961,6 +974,26 @@ mod tests {
         assert_eq!(sent.names["test/dev/read.binding.yaml"], "shop.read");
         assert_eq!(allowed(&sent, &[]).unwrap().list(), ["localhost:81", "localhost:5173"]);
         assert_eq!(gathered(&f, &[], &[]).unwrap().names.len(), 1);
+    }
+
+    #[test]
+    fn a_binding_that_another_extends_is_sent_and_not_waited_for() {
+        let f = checkout_of(&[
+            ("graphs/pay/binding.slow.yaml", "kind: binding\nflow: shop.pay\nextends: binding.yaml\n"),
+            ("graphs/read/binding.yaml", "kind: binding\nflow: shop.read\napps: { web: http://localhost:5173 }\n"),
+        ]);
+        let sent = gathered(&f, &[], &["shop.pay"]).unwrap();
+        assert!(sent.files.contains_key("graphs/pay/binding.yaml"));
+        assert_eq!(sent.names, BTreeMap::from([("graphs/pay/binding.slow.yaml".into(), "shop.pay".into())]));
+        assert_eq!(sent.flows[0].bindings, ["graphs/pay/binding.slow.yaml"]);
+        assert_eq!(sent.notes, [""; 0]);
+        // a base of another flow's binding: its own flow is not walked, which is said, or refused where it was named
+        f.write("graphs/pay/binding.slow.yaml", "kind: binding\nflow: shop.pay\nextends: ../read/binding.yaml\n");
+        let sent = gathered(&f, &[], &[]).unwrap();
+        assert_eq!(sent.flows.iter().map(|f| f.flow.as_str()).collect::<Vec<_>>(), ["shop.pay"]);
+        assert!(sent.notes[0].starts_with("shop.read is not walked"), "{:?}", sent.notes);
+        assert!(gathered(&f, &[], &["shop.pay", "shop.read"]).unwrap_err().contains("shop.read has no binding"));
+        assert!(gathered(&f, &[], &["shop.read"]).is_ok());
     }
 
     #[test]

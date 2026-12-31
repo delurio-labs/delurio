@@ -5,6 +5,7 @@ While the version is 0.x, a release that can judge the same graphs differently (
 ## Unreleased
 
 - The package holds `tests/editor-corpus`: flows with the model, the graph and the places an editor draws of each. The desktop editor and delurio's panel are held to the same files.
+- `delurio replay` walks a binding that another extends only through the one that extends it, as delurio does. Until now it waited for a result of the base too, and exited 2 with "the run ended with no result for …" though every step had matched. A flow whose only binding is a base of another flow's is said not to be walked.
 
 ## 0.33.0 (2026-12-30)
 
