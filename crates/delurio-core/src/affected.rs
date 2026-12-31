@@ -32,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
 
+use crate::config::DEFAULT_BASELINE;
 use crate::domain::{DomainPart, in_reading_order, is_domain_text, may_be_domain, merge_domain};
 use crate::js::{self, Object, Value};
 use crate::nodepath::{basename, dirname, is_absolute, join2, normalize};
@@ -1231,6 +1232,9 @@ fn select(change: &Change<'_>, known: &Known) -> Affected {
             let name = basename(p);
             if generated(&graphs_dir, p) || is_doc(p) || name == "needs.gaps.yaml" || name.starts_with('.') {
                 continue; // written by the tools, words for people, or the needs' check: nothing a replay reads
+            }
+            if from_folder(&graphs_dir, p) == DEFAULT_BASELINE {
+                continue; // the findings the check leaves out, which no replay reads
             }
             let text = || change.head.read(p).or_else(|| change.base.and_then(|b| b.read(p)));
             if name == CLAIMS_FILE && !text().is_some_and(|text| is_domain_text(&text)) {
