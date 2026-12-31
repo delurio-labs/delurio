@@ -445,7 +445,7 @@ fn refusal(answer: &Answer, in_ci: bool) -> String {
         "FORK_REFUSED" => "a pull request from a fork is not replayed yet",
         "GRAPHS_INVALID" => "the graphs do not load: run delurio check",
         "NOT_BOUND" => "no flow to replay has a binding",
-        "LIMIT_REACHED" => "the workspace has as many replays at work, or has started as many this hour, as it may",
+        "LIMIT_REACHED" => "the workspace has started as many replays this hour as it may: try again later",
         "ENGINE_NOT_GIVEN" => "delurio does not give its engine to this project's workspace yet: leave out --here",
         "REPLAY_UNAVAILABLE" => "delurio cannot take a replay now: try again later",
         _ if answer.status == 401 && !in_ci => "nobody is signed in: run delurio login",
@@ -1041,6 +1041,13 @@ mod tests {
         let (_tx, rx) = mpsc::channel(1);
         let end = follow(&mut job, &run, &mut Interrupts(rx)).await;
         assert_eq!(end, End::Not("delurio's edge answered 403".into()));
+    }
+
+    #[test]
+    fn a_refusal_at_the_limit_names_the_hour_alone() {
+        let answer = Answer { status: 429, body: serde_json::json!({ "error": "LIMIT_REACHED" }) };
+        let said = refusal(&answer, false);
+        assert!(said.contains("this hour") && !said.contains("at work"), "{said}");
     }
 
     #[test]
