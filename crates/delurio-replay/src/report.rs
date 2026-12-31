@@ -51,6 +51,10 @@ pub fn lines(flow: &str, r: &FlowResult) -> String {
             }
         }
     }
+    for n in &r.not_walked {
+        let why = if n.why.is_empty() { String::new() } else { format!(": {}", plain(&n.why)) };
+        let _ = writeln!(out, "  not walked: {}{why}", plain(&n.walk));
+    }
     out
 }
 
@@ -113,6 +117,20 @@ mod tests {
         assert_eq!(names.len(), 3, "{names:?}");
         assert!(names[0].ends_with(".png") && names[1..] == ["replay.json", "replay.md"], "{names:?}");
         assert_eq!(std::fs::read_dir(f.path("")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_walk_that_was_not_made_is_said_with_why() {
+        let r: FlowResult = serde_json::from_value(serde_json::json!({
+            "binding": "b", "outcome": "matched", "walks": 2, "steps": 5,
+            "notWalked": [{ "walk": "Ends with: The code is wrong", "why": "wrongCode is skipped:\u{1b} no code is wrong here" }]
+        }))
+        .unwrap();
+        assert_eq!(
+            lines("shop.pay", &r),
+            "shop.pay: matched (2 walks, 5 steps)\n  \
+             not walked: Ends with: The code is wrong: wrongCode is skipped:  no code is wrong here\n"
+        );
     }
 
     #[test]
