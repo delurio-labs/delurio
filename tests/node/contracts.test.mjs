@@ -347,21 +347,27 @@ test('the page CSS keeps the lines the video stage reads out of it', () => {
   assert.throws(() => html.renderPage({}), /delurio page/);
 });
 
-test('renderSpine draws the diagram the page draws', async () => {
-  const g = graph.load('examples/notes/edit');
-  const m = new model.Model(g.flow);
-  const ex = model.explore(m);
-  // the main story as the page finds it, the same steps cli.ts hands renderSpine: the declared one, else the found one
-  const declared = g.flow.main === undefined ? null : story.stepsByEvents(m, g.flow.main);
-  const index = story.mainStoryIndex(g, ex);
-  const steps = declared ?? (index === null ? null : story.stepsTo(m, ex, index));
-  const svg = await spine.renderSpine(g, ex, 'full', steps);
-  assert.match(svg, /viewBox="0 0 (\d+) (\d+)"/);
-  const page = mkdtempSync(join(tmpdir(), 'delurio-page-'));
-  const r = spawnSync(process.execPath, [join(pkgRoot, 'js/cli.js'), 'page', 'examples/notes/edit', '--out', page], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.ok(readFileSync(join(page, 'index.html'), 'utf8').includes(svg));
-});
+// renderSpine lays the diagram out with elkjs, the page with the Rust port of ELK: the two give one drawing
+for (const flow of ['members', 'notes/archive', 'notes/edit', 'notes/restore', 'payment-bridge/pay', 'qauth-authorize', 'sign-out']) {
+  test(`renderSpine draws the diagrams the page draws: ${flow}`, async () => {
+    const g = graph.load(`examples/${flow}`);
+    const m = new model.Model(g.flow);
+    const ex = model.explore(m);
+    // the main story as the page finds it, the same steps cli.ts hands renderSpine: the declared one, else the found one
+    const declared = g.flow.main === undefined ? null : story.stepsByEvents(m, g.flow.main);
+    const index = story.mainStoryIndex(g, ex);
+    const steps = declared ?? (index === null ? null : story.stepsTo(m, ex, index));
+    const page = mkdtempSync(join(tmpdir(), 'delurio-page-'));
+    const r = spawnSync(process.execPath, [join(pkgRoot, 'js/cli.js'), 'page', `examples/${flow}`, '--out', page], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const text = readFileSync(join(page, 'index.html'), 'utf8');
+    for (const view of ['main', 'full']) {
+      const svg = await spine.renderSpine(g, ex, view, steps);
+      assert.match(svg, /viewBox="0 0 (\d+) (\d+)"/);
+      assert.ok(text.includes(svg), view);
+    }
+  });
+}
 
 test('every entry point resolves for require and import, beside package.json and SPEC.md', async () => {
   const require = createRequire(import.meta.url);

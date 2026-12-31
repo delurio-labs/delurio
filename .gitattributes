@@ -1,4 +1,3 @@
-crates/delurio-page/vendor/** linguist-vendored -diff
 desktop/vendor/*/** linguist-vendored -diff
 # attested by their digest: a changed line ending is another file
 crates/delurio-attest/tests/attested/* -text

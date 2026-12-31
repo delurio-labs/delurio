@@ -1,6 +1,6 @@
-//! The flow's diagram as an SVG, laid out by elkjs. The port of spine.ts, split in two so that a caller with its own
-//! elkjs (the Node bindings) can lay it out there: `spine_graph` is the graph ELK is given, `spine_svg` draws what ELK
-//! gave back, and `render_spine` does both with the elkjs of `crate::elk`.
+//! The flow's diagram as an SVG, laid out as elkjs lays it out. The port of spine.ts, split in two so that a caller with
+//! its own elkjs (the Node bindings) can lay it out there: `spine_graph` is the graph ELK is given, `spine_svg` draws
+//! what ELK gave back, and `render_spine` does both with the engine of `crate::elk`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -414,7 +414,7 @@ fn node_kind_name(k: NodeKind) -> &'static str {
     }
 }
 
-/// `await renderSpine(g, ex, view, story)`: the diagram laid out by the elkjs of this crate
+/// `await renderSpine(g, ex, view, story)`: the diagram laid out by the engine of this crate
 pub fn render_spine(
     g: &Graph,
     ex: &Exploration,
