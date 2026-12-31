@@ -484,6 +484,16 @@ fn the_graph_files_of_a_flow_touch_it_and_generated_files_and_words_for_people_t
 }
 
 #[test]
+fn the_baseline_at_the_top_of_the_graphs_folder_touches_nothing_and_another_place_s_does() {
+    let a = changed(|f| put(f, "graphs/delurio.baseline.sarif", "{}\n"));
+    assert_eq!(a.all, None);
+    assert_eq!(ids(&a), Vec::<&str>::new());
+    assert_eq!(a.unmapped, ["graphs/delurio.baseline.sarif"]);
+    let stray = changed(|f| put(f, "graphs/shop/delurio.baseline.sarif", "{}\n"));
+    assert!(stray.all.is_some());
+}
+
+#[test]
 fn a_shared_catalog_and_a_kit_touch_the_graphs_that_name_them() {
     let a = changed(|f| put(f, "graphs/shop/shared/catalog/tr.json", "{ \"Pay.go\": \"Ödeme yap\" }\n"));
     assert_eq!(ids(&a), ["shop.pay"]);
