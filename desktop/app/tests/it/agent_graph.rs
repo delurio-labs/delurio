@@ -397,6 +397,15 @@ mod pinned {
     }
 
     #[gpui_kit::test]
+    async fn a_graph_of_a_version_this_app_does_not_draw_says_which(cx: &mut TestAppContext) {
+        let cache = Cache::of(&["0.99.0"], cx);
+        let (mut desk, _kept) = shop_pinned_to("0.99.0", &cache, cx).await;
+        let tree = until(&mut desk, "This worktree pins 0.99.0, whose graphs this app can't draw.");
+        assert!(!tree.contains("Application"), "{tree}");
+        assert!(tree.contains("Button \"charging. Claude Code changes its code\""), "its steps are named: {tree}");
+    }
+
+    #[gpui_kit::test]
     async fn nothing_reads_the_worktree_once_the_screen_is_left(cx: &mut TestAppContext) {
         let cache = Cache::of(&["0.31.0"], cx);
         let (mut desk, _kept) = shop_pinned_to("0.31.0", &cache, cx).await;
