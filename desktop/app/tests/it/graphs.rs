@@ -275,8 +275,8 @@ async fn agents_on_no_known_graph_are_counted(cx: &mut TestAppContext) {
 async fn without_the_record_the_graphs_are_there_and_it_can_be_tried_again(cx: &mut TestAppContext) {
     let (mut desk, kept, shop) = shop(cx).await;
     // a folder is in the record's place
-    let record = kept.dir.path().join("delurio");
-    fs::write(&record, "").expect("a file in its folder's place");
+    let record = kept.file();
+    fs::create_dir_all(&record).expect("a folder in its place");
     show(&mut desk);
     let tree = until(&mut desk, "Alert \"The record of the agents' work can't be read");
     assert_eq!(options(&mut desk, REST).0, ["Pay, shop.pay, 3 steps", "Ship, shop.ship, 2 steps"]);
@@ -284,7 +284,7 @@ async fn without_the_record_the_graphs_are_there_and_it_can_be_tried_again(cx: &
     open(&mut desk, REST, "Pay");
     steps(&mut desk);
     assert!(!desk.tree().contains("No agent is at work"), "{}", desk.tree());
-    fs::remove_file(&record).expect("it is there");
+    fs::remove_dir(&record).expect("it is there");
     kept.act("a", &shop, 2, json!({ "touches": touches("shop.pay", &["asking"]) }));
     let again = desk.node("Button", "Try again");
     desk.ask(Action::Click, again);
@@ -324,9 +324,9 @@ async fn a_record_lost_leaves_no_graph_among_those_worked_on(cx: &mut TestAppCon
     show(&mut desk);
     until(&mut desk, WORKED);
     desk.press("f6");
-    let record = kept.dir.path().join("delurio");
-    fs::remove_dir_all(&record).expect("it is there");
-    fs::write(&record, "").expect("a file in its folder's place");
+    let record = kept.file();
+    fs::remove_file(&record).expect("it is there");
+    fs::create_dir(&record).expect("a folder in its place");
     let tree = until_looked(&mut desk, "Alert \"The record of the agents' work can't be read");
     assert!(!tree.contains("with agents at work") && !tree.contains("No agent is at work"), "nobody knows: {tree}");
     assert_eq!(options(&mut desk, REST).0, ["Pay, shop.pay, 3 steps", "Ship, shop.ship, 2 steps"]);
@@ -488,7 +488,11 @@ async fn its_whole_tree(cx: &mut TestAppContext) {
     insta::assert_snapshot!(screen(&mut desk));
     open(&mut desk, WORKED, "Pay");
     steps(&mut desk);
-    insta::assert_snapshot!("opened", screen(&mut desk));
+    // how far it is zoomed out follows how wide the system's letters are
+    let opened = screen(&mut desk);
+    let (before, after) = opened.split_once("%, show in actual size").expect("it says how large it is drawn");
+    let before = before.trim_end_matches(|digit: char| digit.is_ascii_digit());
+    insta::assert_snapshot!("opened", format!("{before}[zoom]%, show in actual size{after}"));
 }
 
 /// Releases are kept by links, which Windows gives to few.

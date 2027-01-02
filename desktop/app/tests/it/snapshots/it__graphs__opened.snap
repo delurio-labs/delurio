@@ -1,6 +1,6 @@
 ---
 source: app/tests/it/graphs.rs
-expression: screen(& mut desk)
+expression: "format! (\"{before}[zoom]%, show in actual size{after}\")"
 ---
   Button "All graphs" on_action=["Click","Focus"]
   Heading "Pay" on_action=["Focus"] level=1 <- keyboard
@@ -16,7 +16,7 @@ expression: screen(& mut desk)
     Button "Paid, final" on_action=["Click","Focus","ScrollIntoView"] description="paid" toggled="False"
   Toolbar "Zoom"
     Button "Zoom out" on_action=["Click","Focus"]
-    Button "89%, show in actual size" on_action=["Click","Focus"]
+    Button "[zoom]%, show in actual size" on_action=["Click","Focus"]
     Button "Zoom in" on_action=["Click","Focus"]
     Button "Fit" on_action=["Click","Focus"]
   Label value="Each lit step says who works on it and how: edits the graph, changes its code, reviews it or tests it."
