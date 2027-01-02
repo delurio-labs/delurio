@@ -1,10 +1,11 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
-//! the parts its check runs in; a [`Place`] lists its files ([`Listing`]), reads and saves them ([`File`]), and is watched
-//! for changes ([`Watch`]); its flows are found by what they call themselves ([`FlowFile`]).
-//! [`Pins`] says which version of delurio each of its files is pinned to, and [`OwnCopy`] is the one installed in it.
-//! What is edited and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says
-//! what it knows of a folder. The person's [`Settings`] and the days they saved on ([`SaveDays`]) are kept here too.
-//! [`Releases`] fetches a version that is pinned. Nothing here draws, and opening a folder runs none of its code.
+//! the parts its check runs in; a [`Place`] lists its files ([`Listing`]), reads and saves them ([`File`]), and is
+//! watched for changes ([`Watch`]); its flows are found by what they call themselves ([`FlowFile`]). [`Pins`] says
+//! which version of delurio each of its files is pinned to, and [`OwnCopy`] is the one installed in it. What is edited
+//! and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says what it knows of
+//! a folder. The person's [`Settings`] and the days they saved on ([`SaveDays`]) are kept here too. [`Releases`]
+//! fetches a version that is pinned, and [`replay`] has it walk a flow on the running app. Nothing here draws, and
+//! opening a folder runs none of its code.
 
 mod file;
 mod flows;
@@ -15,6 +16,7 @@ mod own_copy;
 mod pins;
 mod recent;
 mod releases;
+pub mod replay;
 mod save;
 mod settings;
 mod spot;
