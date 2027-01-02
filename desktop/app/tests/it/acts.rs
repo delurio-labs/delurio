@@ -374,6 +374,61 @@ async fn a_clause_that_changed_says_when_as_the_history_has_it(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+async fn a_clause_met_before_it_was_in_a_commit_changed_only_after_that(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = till(cx).await;
+    let flow = shop.join(TILL);
+    let met = FLOW.replace("by == 'owner'", "by == 'owner' and paid");
+    fs::write(&flow, &met).expect("it is there");
+    let evidence = [clause(&shop, "guard", "mayRefund", json!({}))];
+    kept.act("a", &shop, 50, json!({ "evidence": evidence }));
+    commit(&shop, 40);
+    fs::write(&flow, FLOW.replace("by == 'owner'", "by == 'clerk'")).expect("it is there");
+    show_acts(&mut desk, 1);
+    // the commit that brought what the act met is no change of it
+    act(&mut desk, "ListItem \"The clause changed after this\"");
+    commit(&shop, 30);
+    fs::write(shop.join("till/notes.txt"), "").expect("its folder is there");
+    fs::write(&flow, FLOW.replace("by == 'owner'", "by == 'clerk' or paid")).expect("it is there");
+    act(&mut desk, "ListItem \"The clause changed after this, ");
+}
+
+#[gpui_kit::test]
+async fn a_time_past_every_calendar_is_shown_as_the_last_one(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = till(cx).await;
+    kept.act("a", &shop, 9, json!({ "places": place(), "at": u64::MAX }));
+    show_acts(&mut desk, 1);
+    let (rows, _) = options(&mut desk, LIST);
+    assert!(rows[0].contains(" 9999, "), "{rows:?}");
+}
+
+#[gpui_kit::test]
+async fn the_newest_act_is_picked_again_when_the_acts_are_shown_again(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = till(cx).await;
+    kept.act("a", &shop, 9, json!({ "places": place() }));
+    show_acts(&mut desk, 1);
+    assert_eq!(options(&mut desk, LIST).1, Some(0));
+    // to the other tab and back, by the keyboard: the files' own views have one of that name
+    desk.press("shift-tab shift-tab");
+    while !desk.keyboard().starts_with("Tab \"Acts") {
+        desk.press("shift-tab");
+    }
+    desk.press("left enter right enter");
+    desk.when(|desk| options(desk, LIST).1, |picked| *picked == Some(0));
+}
+
+#[gpui_kit::test]
+async fn a_review_of_several_places_says_which_of_them_it_was_of_none(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = till(cx).await;
+    let places = json!([{ "path": CODE, "name": "refund" }, { "path": CODE, "name": "ask" }]);
+    let compared = clause(&shop, "guard", "mayRefund", json!({ "link": "comparedWith" }));
+    kept.act("a", &shop, 9, json!({ "kind": "reviews", "places": places, "evidence": [compared] }));
+    judge(&kept, "a", "e", "differs", "agent");
+    show_acts(&mut desk, 1);
+    act(&mut desk, "The repository differs from guard mayRefund");
+    assert_eq!(items(&mut desk, "What it compared"), ["The repository differs from guard mayRefund"]);
+}
+
+#[gpui_kit::test]
 async fn an_act_with_no_evidence_or_no_step_says_so_and_what_can_be_done(cx: &mut TestAppContext) {
     let (mut desk, kept, shop) = till(cx).await;
     kept.act("a", &shop, 9, json!({ "places": place(), "evidence": [] }));

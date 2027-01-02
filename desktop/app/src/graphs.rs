@@ -172,6 +172,8 @@ struct Read {
     title: Option<SharedString>,
     stamp: Stamp,
     steps: Option<Steps>,
+    /// Its file said no flow at the last look.
+    is_left: bool,
 }
 
 impl Read {
@@ -181,7 +183,7 @@ impl Read {
         let steps = place.steps(&file).map(|steps| {
             Arc::new(steps.into_iter().map(|(id, title)| (id.into(), agents::plain(&title))).collect::<Vec<_>>())
         });
-        Self { file, title: title.map(agents::plain), stamp, steps }
+        Self { file, title: title.map(agents::plain), stamp, steps, is_left: false }
     }
 }
 
@@ -212,11 +214,21 @@ impl Flows {
         }
         let mut before = mem::take(&mut self.read);
         for (id, flow) in self.place.flows() {
-            let same = before
-                .remove(&id)
-                .filter(|read| read.file == flow.path && stamp_of(self.place.path(), &read.file) == read.stamp);
+            let same = before.remove(&id).filter(|read| {
+                !read.is_left && read.file == flow.path && stamp_of(self.place.path(), &read.file) == read.stamp
+            });
             let read = same.unwrap_or_else(|| Read::of(&self.place, flow.path, flow.title.as_deref()));
             self.read.insert(id, read);
+        }
+        // a file that says no flow may be half written: it is as it was until the next look
+        let is_passing = |read: &Read| {
+            let is_another_s = self.read.values().any(|other| other.file == read.file);
+            !read.is_left && !is_another_s && stamp_of(self.place.path(), &read.file).is_some()
+        };
+        let left: Vec<_> = before.into_iter().filter(|(_, read)| is_passing(read)).collect();
+        if !left.is_empty() {
+            self.looks = 0;
+            self.read.extend(left.into_iter().map(|(id, read)| (id, Read { is_left: true, ..read })));
         }
     }
 }

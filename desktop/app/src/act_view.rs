@@ -5,7 +5,7 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use delurio_desktop_source::Place as Folder;
-use delurio_record::{Act, Answer, Found, Judge, Kind, Link, Verdict};
+use delurio_record::{Act, Answer, Found, Judge, Kind, Known, Link, Verdict};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, EventEmitter, FocusHandle, FontWeight, InteractiveElement as _,
     IntoElement, KeyBinding, ParentElement as _, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
@@ -68,6 +68,8 @@ pub(crate) struct ActView {
     folder: PathBuf,
     ask: Option<Ask>,
     told: Option<Arc<Told>>,
+    /// What its clauses were when they were last read.
+    known: Known,
     /// Reads what is asked, and whether it is asked anew before the answer.
     telling: Option<Task<()>>,
     again: bool,
@@ -93,6 +95,7 @@ impl ActView {
             folder: folder.path().to_owned(),
             ask: None,
             told: None,
+            known: Known::default(),
             telling: None,
             again: false,
             following: None,
@@ -174,13 +177,16 @@ impl ActView {
             self.again = true;
             return;
         }
+        let known = std::mem::take(&mut self.known);
         self.telling = Some(cx.spawn(async move |view, cx| {
-            let session = ask.session.clone();
-            let told = cx.background_spawn(async move { acts::tell(&ask) }).await;
+            let (session, picked) = (ask.session.clone(), ask.picked.clone());
+            let (told, known) = cx.background_spawn(async move { acts::tell(&ask, known) }).await;
             // a view that is gone shows nothing
             let _ = view.update(cx, |view, cx| {
                 view.telling = None;
-                if view.ask.as_ref().is_some_and(|ask| ask.session == session) {
+                view.known = known;
+                // one that was asked about another act comes too late
+                if view.ask.as_ref().is_some_and(|ask| ask.session == session && ask.picked == picked) {
                     view.take(told, cx);
                 }
                 if std::mem::take(&mut view.again) {
@@ -192,6 +198,10 @@ impl ActView {
 
     fn take(&mut self, told: Told, cx: &mut Context<'_, Self>) {
         if self.told.as_deref() == Some(&told) {
+            if self.ask.as_ref().is_some_and(|ask| ask.picked.as_ref() != self.shown()) {
+                // the newest is picked anew, and it is the one that was there
+                cx.emit(Said::Told);
+            }
             return;
         }
         let before = self.shown().cloned();
@@ -594,8 +604,9 @@ fn answers_of(kind: Kind, basis: &Basis) -> Vec<(Answer, SharedString)> {
 /// What a review found of each clause it compared, and the guards it did not look at.
 fn review(shown: &Shown, cx: &App) -> Vec<AnyElement> {
     let place = match &*shown.places {
-        [] => words!("Review.repository"),
-        all => all.iter().map(|spot| place_of(spot).to_string()).collect::<Vec<_>>().join("; ").into(),
+        [one] => place_of(one),
+        // which of several it is was not recorded, and they are all named above
+        _ => words!("Review.repository"),
     };
     let compared = shown.rests.iter().enumerate().map(|(at, basis)| {
         let (clause, now) = match &basis.on {

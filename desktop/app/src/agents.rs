@@ -12,6 +12,7 @@ use std::{
 
 use delurio_record::{Act, Acts, Checkout, Ended, EndedBy, Kind, Program, Reader, Record, Time};
 use gpui_kit::{App, BorrowAppContext as _, Global, SharedString};
+use jiff::Timestamp;
 
 /// The person's record, once the app was told where it is.
 #[derive(Default)]
@@ -307,8 +308,10 @@ pub(crate) fn plain(text: &str) -> SharedString {
     text.chars().map(|letter| if letter.is_control() { ' ' } else { letter }).collect::<String>().into()
 }
 
+/// A time of the record. Anyone may have written it: one later than any calendar has is the last that one has.
 pub(crate) fn moment(at: Time) -> SystemTime {
-    UNIX_EPOCH + Duration::from_millis(at.0)
+    let last = u64::try_from(Timestamp::MAX.as_millisecond()).unwrap_or_default();
+    UNIX_EPOCH + Duration::from_millis(at.0.min(last))
 }
 
 /// After how many looks the agents are told anew when nothing was written: one may have gone without a word.

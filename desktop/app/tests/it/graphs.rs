@@ -2,6 +2,7 @@
 
 use std::{fs, path::Path};
 
+use delurio_core::check::VERSION;
 use delurio_desktop::views::Screen;
 use gpui_kit::{TestAppContext, accesskit::Action};
 use serde_json::json;
@@ -83,7 +84,7 @@ async fn an_act_that_ended_lights_nothing_while_its_agent_works_on(cx: &mut Test
 
 #[gpui_kit::test]
 async fn the_search_finds_a_title_or_an_id_in_either_case_also_the_turkish_way(cx: &mut TestAppContext) {
-    let (mut desk, _kept, shop) = shop(cx).await;
+    let (mut desk, kept, shop) = shop(cx).await;
     add(&shop, "shop.refund", "İade isteği");
     add(&shop, "shop.warm", "Isıtıcı");
     show(&mut desk);
@@ -106,6 +107,12 @@ async fn the_search_finds_a_title_or_an_id_in_either_case_also_the_turkish_way(c
     desk.draw();
     let tree = desk.tree();
     assert!(tree.contains("No graph matches.") && !tree.contains(REST), "{tree}");
+    // one that is found among those worked on is a match
+    kept.act("a", &shop, 1, json!({ "touches": touches("shop.pay", &["asking"]) }));
+    desk.press(&main_key("a"));
+    desk.cx.simulate_input("shop.pay");
+    let tree = until_looked(&mut desk, WORKED);
+    assert!(!tree.contains("No graph matches.") && !tree.contains(REST), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -296,12 +303,98 @@ async fn no_graph_moves_while_the_keyboard_is_on_the_lists(cx: &mut TestAppConte
     kept.end("a", 0, "session");
     kept.act("b", &shop, 1, json!({ "agent": "Bo", "touches": touches("shop.ship", &["packing"]) }));
     until_looked(&mut desk, "ListBoxOption \"Ship, shop.ship. Bo changes its code\"");
-    assert_eq!(options(&mut desk, WORKED).0, ["Pay, shop.pay, 3 steps"], "its words follow in its place");
-    assert_eq!(desk.keyboard(), "ListBoxOption \"Pay, shop.pay, 3 steps\"");
+    let left = "Pay, shop.pay. No agent is at work on this graph.";
+    assert_eq!(options(&mut desk, WORKED).0, [left], "its words follow in its place");
+    assert_eq!(desk.keyboard(), format!("ListBoxOption {left:?}"));
+    // one that is added meanwhile comes after those that are there
+    add(&shop, "shop.a", "A");
+    until_looked(&mut desk, "ListBoxOption \"A, shop.a, 2 steps\"");
+    assert_eq!(options(&mut desk, WORKED).0, [left]);
+    assert_eq!(options(&mut desk, REST).0, ["Ship, shop.ship. Bo changes its code", "A, shop.a, 2 steps"]);
     desk.press("f6");
     look_again(&mut desk);
     until_looked(&mut desk, WORKED);
     assert_eq!(options(&mut desk, WORKED).0, ["Ship, shop.ship. Bo changes its code"]);
+}
+
+#[gpui_kit::test]
+async fn a_record_lost_leaves_no_graph_among_those_worked_on(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = shop(cx).await;
+    kept.act("a", &shop, 2, json!({ "touches": touches("shop.pay", &["asking"]) }));
+    show(&mut desk);
+    until(&mut desk, WORKED);
+    desk.press("f6");
+    let record = kept.dir.path().join("delurio");
+    fs::remove_dir_all(&record).expect("it is there");
+    fs::write(&record, "").expect("a file in its folder's place");
+    let tree = until_looked(&mut desk, "Alert \"The record of the agents' work can't be read");
+    assert!(!tree.contains("with agents at work") && !tree.contains("No agent is at work"), "nobody knows: {tree}");
+    assert_eq!(options(&mut desk, REST).0, ["Pay, shop.pay, 3 steps", "Ship, shop.ship, 2 steps"]);
+    assert_eq!(desk.keyboard(), TITLE);
+}
+
+#[gpui_kit::test]
+async fn a_graph_half_written_stays_as_it_was_for_a_look(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = shop(cx).await;
+    kept.act("a", &shop, 2, json!({ "touches": touches("shop.pay", &["asking"]) }));
+    show(&mut desk);
+    until(&mut desk, WORKED);
+    open(&mut desk, WORKED, "Pay");
+    steps(&mut desk);
+    let flow = shop.join("pay/flow.yaml");
+    let whole = fs::read_to_string(&flow).expect("it is there");
+    fs::write(&flow, "schema: delurio-graph/0\n").expect("it is there");
+    look_again(&mut desk);
+    assert_eq!(desk.keyboard(), "Heading \"Pay\"");
+    fs::write(&flow, whole.replace("title: Paid", "title: It is paid")).expect("it is there");
+    until_looked(&mut desk, "Button \"It is paid, final\"");
+    assert_eq!(desk.keyboard(), "Heading \"Pay\"");
+    // one that stays so is a graph no more
+    fs::write(&flow, "schema: delurio-graph/0\n").expect("it is there");
+    until_looked(&mut desk, "ListBoxOption \"Ship, shop.ship, 2 steps\"");
+    assert_eq!(desk.keyboard(), TITLE);
+}
+
+#[gpui_kit::test]
+async fn a_graph_under_a_pin_of_its_own_is_drawn_with_no_file_of_it_open(cx: &mut TestAppContext) {
+    let (mut desk, _kept, shop) = shop(cx).await;
+    add(&shop.join("apps/till"), "graphs", "Till");
+    let pin = shop.join("apps/till/delurio.yaml");
+    fs::write(&pin, format!("delurio: {VERSION}\n")).expect("its file");
+    desk.come_back();
+    show(&mut desk);
+    until(&mut desk, "ListBoxOption \"Till, graphs, 2 steps\"");
+    open(&mut desk, REST, "Till");
+    until_looked(&mut desk, "Application \"Graph of Till\"");
+}
+
+#[gpui_kit::test]
+async fn a_graph_whose_pin_cannot_be_read_is_drawn_once_it_can(cx: &mut TestAppContext) {
+    let (mut desk, _kept, shop) = shop(cx).await;
+    let pin = shop.join("delurio.yaml");
+    let whole = fs::read_to_string(&pin).expect("it is there");
+    fs::write(&pin, "delurio: [\n").expect("it is there");
+    desk.come_back();
+    show(&mut desk);
+    until(&mut desk, "ListBoxOption \"Pay, ");
+    open(&mut desk, REST, "Pay");
+    until_looked(&mut desk, "This folder isn't checked.");
+    fs::write(&pin, whole).expect("it is there");
+    desk.come_back();
+    until_looked(&mut desk, "Application \"Graph of Pay\"");
+}
+
+#[gpui_kit::test]
+async fn a_graph_that_starts_another_is_drawn_as_itself(cx: &mut TestAppContext) {
+    let (mut desk, _kept, shop) = shop(cx).await;
+    let text = "schema: delurio-graph/0\nkind: flow\nid: shop.cart\ntitle: Fill the cart\ninitial: filling\nstates:\n  filling:\n    by: human\n    on: { PAY: { target: toPay, starts: { flow: shop.pay } } }\n  toPay:\n    type: final\n";
+    fs::create_dir_all(shop.join("cart")).expect("its folder");
+    fs::write(shop.join("cart/flow.yaml"), text).expect("its file");
+    show(&mut desk);
+    until(&mut desk, "ListBoxOption \"Fill the cart, ");
+    open(&mut desk, REST, "Fill the cart");
+    let drawn = steps(&mut desk);
+    assert!(drawn.iter().any(|step| step.starts_with("Filling, ")), "{drawn:?}");
 }
 
 #[gpui_kit::test]

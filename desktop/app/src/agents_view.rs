@@ -25,6 +25,7 @@ use crate::{
     lists::{self, Lists, Shown},
     moments,
     rows::Row,
+    scrolled::Scrolled,
     tongue,
     words::words,
 };
@@ -123,6 +124,8 @@ pub(crate) struct AgentsView {
     picked: Option<SharedString>,
     act: Entity<ActView>,
     title: FocusHandle,
+    /// What is said of the agent chosen, as it is scrolled.
+    head: Scrolled,
     lists: [Shown; 4],
     try_again: FocusHandle,
     /// Reads the record, for as long as the screen is shown.
@@ -157,6 +160,7 @@ impl AgentsView {
             picked: None,
             act,
             title: cx.focus_handle(),
+            head: Scrolled::new(cx),
             lists: std::array::from_fn(|_| Shown::new(cx)),
             try_again: cx.focus_handle(),
             following: None,
@@ -198,7 +202,7 @@ impl AgentsView {
             Step::Listed => {
                 let (agents, rest) = self.lists.split_at(Which::BOTH.len());
                 let [graphs, acts] = rest else { unreachable!("there are four lists") };
-                let agents = agents.iter().map(|list| alone(&list.keyboard));
+                let agents = agents.iter().map(|list| alone(&list.keyboard)).chain(self.head.place());
                 match self.tab {
                     Tab::Graph => {
                         let graphs = self.has_choice().then(|| alone(&graphs.keyboard));
@@ -331,10 +335,12 @@ impl AgentsView {
 
     /// F(desktop.agents.watch) `RECORD_CHANGED`: takes the agents as they are now. With none told, only time went by.
     fn take(&mut self, agents: Option<Agents>, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if let Some(agents) = agents {
-            self.agents = agents;
-            cx.notify();
+        match agents {
+            Some(agents) => self.agents = agents,
+            None if self.step == Step::Listed => return,
+            None => {}
         }
+        cx.notify();
         let Some(first) = self.agents.first().map(|agent| agent.session.clone()) else {
             (self.chosen, self.flow, self.picked) = (None, None, None);
             self.relist(cx);
@@ -416,7 +422,7 @@ impl AgentsView {
     }
 
     /// The agent chosen: what it does, for whom and why, as it said, and where.
-    fn head(&self, cx: &Context<'_, Self>) -> Option<impl IntoElement + use<>> {
+    fn head(&self, window: &Window, cx: &Context<'_, Self>) -> Option<impl IntoElement + use<>> {
         let agent = self.agent()?;
         let text = |id: &'static str, text: SharedString| {
             div().id(id).role(Role::Label).aria_value(text.clone()).test_support().child(text)
@@ -438,7 +444,8 @@ impl AgentsView {
             Some(job) => tongue::within(tongue::UNKNOWN, heading("job", 2, words!("Job.title", job = job))),
             None => tongue::within(tongue::own(), heading("job", 2, words!("Job.unsaid"))),
         };
-        let head = div().id("agent").flex_none().max_h(relative(0.35)).overflow_y_scroll().px_4().py_3().text_sm();
+        let head = div().id("agent").role(Role::Group).aria_label(name(agent));
+        let head = self.head.frame(head, window, cx).flex_none().max_h(relative(0.35)).px_4().py_3().text_sm();
         let head = head.flex().flex_col().gap_1();
         let head = head.child(title).child(text("job-for", whose)).child(text("job-why", why)).child(stands);
         let place = text("job-worktree", words!("Job.worktree", worktree = agent.worktree));
@@ -496,7 +503,7 @@ impl AgentsView {
                 let side = div().w(px(320.)).flex_none().h_full().flex().flex_col().bg(cx.theme().sidebar);
                 let side = side.text_color(cx.theme().sidebar_foreground).border_r_1().border_color(cx.theme().border);
                 let chosen = div().flex_1().min_w(px(0.)).h_full().flex().flex_col();
-                let chosen = chosen.children(self.head(cx)).child(self.tabs(cx));
+                let chosen = chosen.children(self.head(window, cx)).child(self.tabs(cx));
                 let chosen = match self.tab {
                     Tab::Graph => {
                         let graphs = self.has_choice().then(|| self.drawn_list(Which::Graphs, window, cx));
@@ -566,7 +573,8 @@ impl Lists for AgentsView {
         if which == Which::Acts {
             let Some(line) = self.act.read(cx).lines().get(at) else { return Empty.into_any_element() };
             let act = div().truncate().child(act_view::title_of(&line.done));
-            let whole = div().flex_1().min_w(px(0.)).child(act).child(muted().child(moments::at(line.at)));
+            let whole =
+                div().flex_1().min_w(px(0.)).child(act).child(muted().child(moments::within_a_sentence(line.at)));
             let verdict = muted().when(act_view::is_bad(line.verdict), |this| this.text_color(cx.theme().danger));
             let whole = whole.child(verdict.child(act_view::verdict_of(line.verdict)));
             return lists::framed(which, which.id(), at, has_keyboard, is_chosen, cx).child(whole).into_any_element();

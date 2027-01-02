@@ -422,6 +422,18 @@ impl MainView {
         self.show_found(file, cx);
     }
 
+    /// Has what the pin of a file asks for started, also where no file of that pin is open.
+    pub(crate) fn start_judge_of(&mut self, file: &str, cx: &mut Context<'_, Self>) {
+        if let Some(folder) = self.judges.pins.as_ref().map(|pins| pins.of(file).0.to_owned()) {
+            self.start_judge(&folder, cx);
+        }
+    }
+
+    /// Whether the pin of a file cannot be read, and so nothing tells what reads the file.
+    pub(crate) fn has_broken_pin(&self, file: &str) -> bool {
+        self.judges.pins.as_ref().is_some_and(|pins| *pins.of(file).1 == Pin::Broken)
+    }
+
     /// Starts the server for a folder with a pin, unless it was started before.
     fn start_judge(&mut self, folder: &str, cx: &mut Context<'_, Self>) {
         let Some(pin) = self.judges.pins.as_ref().and_then(|pins| pins.at(folder)) else { return };

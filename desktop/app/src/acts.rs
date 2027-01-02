@@ -15,17 +15,18 @@ use delurio_core::{
     cite::{
         at::written,
         blocks::blocks,
-        clause::{index, places},
+        clause::{digest, index, places},
         graphs::{Graphs, Named},
     },
     config::graph_folders,
     schemas::schema_kind_of,
+    sources::{self, Overlay, Sources},
     yaml::parsing_once,
 };
 use delurio_desktop_source::{Place as Folder, git::Repository};
 use delurio_record::{
-    Act, Answer, Answerer, Answers, Checkout, Clause, Evidence, Found, Judge, Kind, Link, Place, Readings, Rests,
-    Verdict,
+    Act, Answer, Answerer, Answers, Checkout, Clause, Evidence, Found, Judge, Kind, Known, Link, Place, Readings,
+    Rests, Verdict,
 };
 use gpui_kit::SharedString;
 
@@ -203,13 +204,13 @@ impl Told {
     }
 }
 
-/// Reads what a session did.
-pub(crate) fn tell(ask: &Ask) -> Told {
+/// Reads what a session did. What was known of the clauses the last time is taken, and given back for the next.
+pub(crate) fn tell(ask: &Ask, known: Known) -> (Told, Known) {
     parsing_once(|| {
         let own: Vec<&Act> = ask.acts.iter().filter(|act| act.who.session == *ask.session).collect();
         let here = Checkout::of(&ask.folder).folder;
         let folders = folders_of(&ask.folder, &here);
-        let mut answerer = Answerer::new(&here, &folders, &ask.readings);
+        let mut answerer = Answerer::new(&here, &folders, &ask.readings).knowing(known);
         let line = |act: &&Act| {
             let (answers, _) = answerer.answers(act);
             let verdict = Verdict::of(act, &answers);
@@ -220,7 +221,7 @@ pub(crate) fn tell(ask: &Ask) -> Told {
         let mut seen = BTreeSet::new();
         let shown = picked.or(own.first()).map(|act| shown(act, ask, &mut answerer, &mut seen));
         let seen = seen.into_iter().map(|file| (stamp(&file), file)).map(|(stamp, file)| (file, stamp)).collect();
-        Told { lines, shown, seen }
+        (Told { lines, shown, seen }, answerer.into_known())
     })
 }
 
@@ -238,9 +239,17 @@ fn shown(act: &Act, ask: &Ask, answerer: &mut Answerer<'_>, seen: &mut BTreeSet<
     let mut answers = answers.into_iter();
     let rests = act.evidence.iter().map(|evidence| {
         let on = match &evidence.rests {
-            Rests::Clause { clause, .. } => {
+            Rests::Clause { clause, clause_digest, .. } => {
                 let answers = answers.next();
-                On::Clause(Box::new(cited(act, clause, answers.as_ref(), graphs, &from, &ask.acts, seen)))
+                On::Clause(Box::new(cited(
+                    act,
+                    (clause, clause_digest),
+                    answers.as_ref(),
+                    graphs,
+                    &from,
+                    &ask.acts,
+                    seen,
+                )))
             }
             Rests::Word { word } => On::Word {
                 // a person's words keep their lines
@@ -274,7 +283,7 @@ fn shown(act: &Act, ask: &Ask, answerer: &mut Answerer<'_>, seen: &mut BTreeSet<
 
 fn cited(
     act: &Act,
-    clause: &Clause,
+    (clause, met): (&Clause, &str),
     answers: Option<&Answers>,
     graphs: &Graphs,
     worktree: &str,
@@ -296,7 +305,7 @@ fn cited(
         read_before: answers.map_or(Answer::Unknown, |answers| answers.read_before),
         read_at: answers.and_then(|answers| answers.read_at).map(moment),
         same,
-        changed_at: changed.and_then(|named| changed_at(named, worktree, moment(act.started_at))),
+        changed_at: changed.and_then(|named| changed_at(named, clause, met, worktree, moment(act.started_at))),
         resting: Arc::new(
             all.iter().filter(|other| other.id != act.id).filter_map(|other| rests_on(other, clause)).collect(),
         ),
@@ -394,25 +403,35 @@ fn last_of(name: &str) -> &str {
 /// How many commits are looked through for the one that changed a clause.
 const COMMITS: usize = 20;
 
-/// When a clause became another after this moment: the time of the first commit since in which its lines are others.
-/// None when no commit tells, as for a change that is in none yet.
-fn changed_at(named: &Named, worktree: &str, since: SystemTime) -> Option<SystemTime> {
+/// When a clause became another than the text an act met: the time of the first commit without that text after one that
+/// has it, of those about the act and since. None when no commit tells, as for a change that is in none yet.
+fn changed_at(named: &Named, clause: &Clause, met: &str, worktree: &str, since: SystemTime) -> Option<SystemTime> {
     let folder = Folder::of(Path::new(worktree)).ok()?;
     let repository = Repository::of(&folder).ok()??;
     let file = PathBuf::from(places(named).first()?.file.clone());
     let root = fs::canonicalize(worktree).ok()?;
-    let path = fs::canonicalize(file).ok()?.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/");
-    let kind = schema_kind_of(&path)?;
-    let lines_in = |commit| {
+    let path = fs::canonicalize(&file).ok()?.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/");
+    let of_graph = file.parent()?.to_str()?.to_owned();
+    let has_it = |commit| {
         let text = repository.file_at(commit, &path).ok()??;
-        let text = text.text();
-        let all: Vec<&str> = text.lines().collect();
-        let part = written(kind, text).into_iter().find(|part| last_of(&part.name) == named.hit.name)?;
-        Some(all.get(part.lines.start() - 1..(*part.lines.end()).min(all.len()))?.join("\n"))
+        let mut over = Overlay::on_disk();
+        over.put(file.to_str()?, text.text().to_owned());
+        sources::reading(Arc::new(over) as Arc<dyn Sources>, || {
+            let graphs = Graphs::under(std::slice::from_ref(&of_graph), false);
+            let named = graphs.clause(&clause.graph, &clause.kind, &clause.name).ok()?;
+            Some(named.is_some_and(|named| digest(&named) == met))
+        })
     };
     let commits = repository.commits_of(&path, since, COMMITS).ok()?;
-    let was = lines_in(commits.before.as_ref()?)?;
-    commits.after.iter().find(|(commit, _)| lines_in(commit).as_ref() != Some(&was)).map(|(_, at)| *at)
+    let mut was_met = commits.before.as_ref().and_then(&has_it).unwrap_or(false);
+    for (commit, at) in &commits.after {
+        let has = has_it(commit)?;
+        if was_met && !has {
+            return Some(*at);
+        }
+        was_met = has;
+    }
+    None
 }
 
 /// The guards of each flow a review compared, and those it did not look at.

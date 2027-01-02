@@ -225,6 +225,65 @@ async fn a_step_picked_says_who_works_on_it_and_what_was_done(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn the_keyboard_stays_on_an_act_as_newer_ones_come(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = shop(cx).await;
+    let act = |id: &str, minutes: u64, path: &str, step: &str| {
+        let of = json!({ "session": "a", "places": at(path), "touches": touches("shop.pay", &[step]) });
+        kept.act(id, &shop, minutes, of);
+    };
+    act("1", 9, "src/first.rs", "charging");
+    act("2", 8, "src/first.rs", "voided");
+    show(&mut desk);
+    steps(&mut desk);
+    let first = "Button \"Open the act: Changed code in src/first.rs, ";
+    let charge = desk.node("Button", "Charge it, runs on the server. Claude Code changes its code");
+    desk.ask(Action::Click, charge);
+    let press_to = |desk: &mut Desk, there: &str| {
+        let came = (0..40).any(|_| {
+            desk.press("tab");
+            desk.keyboard().starts_with(there)
+        });
+        assert!(came, "{}", desk.tree());
+    };
+    press_to(&mut desk, first);
+    act("3", 7, "src/second.rs", "charging");
+    until_looked(&mut desk, "Changed code in src/second.rs");
+    assert!(desk.keyboard().starts_with(first), "{}", desk.keyboard());
+
+    // the same of a step that is not in the drawing, once another of those comes before it
+    press_to(&mut desk, "Button \"voided. Claude Code changes its code\"");
+    desk.press("enter tab");
+    assert!(desk.keyboard().starts_with(first), "{}", desk.keyboard());
+    act("4", 6, "src/third.rs", "voided");
+    act("5", 5, "src/third.rs", "refused");
+    until_looked(&mut desk, "Button \"refused. Claude Code changes its code\"");
+    assert!(desk.keyboard().starts_with(first), "{}", desk.keyboard());
+}
+
+#[gpui_kit::test]
+async fn many_acts_about_a_step_are_listed_a_part_at_a_time(cx: &mut TestAppContext) {
+    let (mut desk, kept, shop) = shop(cx).await;
+    for nth in 0..130 {
+        let of = json!({ "session": "a", "touches": touches("shop.pay", &["charging", "voided"]) });
+        kept.act(&format!("m{nth}"), &shop, 200 - nth, of);
+    }
+    show(&mut desk);
+    steps(&mut desk);
+    let count = |tree: &str| tree.matches("Button \"Open the act: ").count();
+    for step in ["Charge it, runs on the server. Claude Code changes its code", "voided. Claude Code changes its code"]
+    {
+        let step = desk.node("Button", step);
+        let before = count(&desk.tree());
+        desk.ask(Action::Click, step);
+        assert_eq!(count(&desk.tree()) - before, 100);
+        let more = desk.node("Button", "Show 30 more");
+        desk.ask(Action::Click, more);
+        assert_eq!(count(&desk.tree()) - before, 130);
+        assert!(!desk.tree().contains(" more\""), "{}", desk.tree());
+    }
+}
+
+#[gpui_kit::test]
 async fn a_step_nobody_told_is_said_to_be_unknown_and_none_is_lit(cx: &mut TestAppContext) {
     let (mut desk, kept, shop) = shop(cx).await;
     kept.act("a", &shop, 2, json!({ "touches": [{ "flow": "shop.pay", "how": "affected" }] }));

@@ -2,12 +2,12 @@
 //! worktree it was done. The folder may be anyone's, so the walk follows no link to a folder, and a flow is read no
 //! further than its own name.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
 use delurio_core::graph::{Flow, title_of};
-use delurio_core::{sources, yaml};
+use delurio_core::{config, sources, yaml};
 
 use crate::{Place, watch};
 
@@ -27,14 +27,38 @@ pub struct FlowFile {
 }
 
 impl Place {
-    /// The folder's flows by their ids. Of two with one id it is the one nearest to the folder. Left out are the folders
+    /// The folder's flows by their ids. Of two with one id it is the one in the folders of its graphs, which its
+    /// delurio.yaml names, and then the one nearest to the folder. Left out are the folders
     /// a [`Watch`](crate::Watch) leaves out, other repositories and worktrees within this one, and a flow that says no
     /// id. A folder that cannot be read has none.
     #[must_use]
     pub fn flows(&self) -> BTreeMap<String, FlowFile> {
         let mut flows = BTreeMap::new();
-        let mut folders = VecDeque::from([(self.real.clone(), String::new())]);
+        let mut been = BTreeSet::new();
+        for start in self.graph_folders().chain([String::new()]) {
+            self.find_flows(start, &mut been, &mut flows);
+        }
+        flows
+    }
+
+    /// The folders of its graphs, each by its path from it with a `/` at its end.
+    fn graph_folders(&self) -> impl Iterator<Item = String> + use<'_> {
+        let named = self.real.to_str().map_or_default(config::graph_folders);
+        named.into_iter().filter_map(|folder| {
+            let real = fs::canonicalize(folder).ok()?;
+            let within: Vec<_> = real.strip_prefix(&self.real).ok()?.iter().map(|part| part.to_str()).collect();
+            let within = within.into_iter().collect::<Option<Vec<_>>>()?;
+            (!within.is_empty()).then(|| within.join("/") + "/")
+        })
+    }
+
+    /// Finds the flows from here on down, in the folders where nobody has been.
+    fn find_flows(&self, start: String, been: &mut BTreeSet<String>, flows: &mut BTreeMap<String, FlowFile>) {
+        let mut folders = VecDeque::from([(self.real.join(&start), start)]);
         while let Some((folder, within)) = folders.pop_front() {
+            if !been.insert(within.clone()) {
+                continue;
+            }
             let mut inner = Vec::new();
             for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
                 let Ok(name) = entry.file_name().into_string() else { continue };
@@ -53,7 +77,6 @@ impl Place {
             inner.sort();
             folders.extend(inner);
         }
-        flows
     }
 
     /// The steps of a flow of the folder, by its file's path, in the order the file gives them: each one's id and what
@@ -133,6 +156,25 @@ mod tests {
                 ("shop.öde", "graphs/öde/flow.yaml", Some("Two lines")),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_flow_is_the_one_in_the_folders_of_the_graphs() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        for (path, text) in [
+            ("delurio.yaml", "delurio: 0.33.0\ngraphs: [docs/ours/graphs, gone]\n"),
+            ("sample/flow.yaml", "id: shop.pay\ntitle: A sample\n"),
+            ("sample/more/flow.yaml", "id: shop.more\n"),
+            ("docs/ours/graphs/pay/flow.yaml", "id: shop.pay\ntitle: Ours\n"),
+        ] {
+            let file = dir.path().join(path);
+            fs::create_dir_all(file.parent().ok_or("it is in the folder")?)?;
+            fs::write(file, text)?;
+        }
+        let flows = Place::of(dir.path())?.flows();
+        let found: Vec<_> = flows.iter().map(|(id, flow)| (id.as_str(), flow.path.as_str())).collect();
+        assert_eq!(found, [("shop.more", "sample/more/flow.yaml"), ("shop.pay", "docs/ours/graphs/pay/flow.yaml")]);
         Ok(())
     }
 
