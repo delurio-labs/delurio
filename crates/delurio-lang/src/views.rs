@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use delurio_core::graph::{self, Flow, alternatives};
 use delurio_core::nodepath;
+use delurio_core::schemas::{SchemaKind, schema_kind_of};
 use delurio_core::wireframe::{self, Screen};
 
 use crate::find::Location;
@@ -185,8 +186,10 @@ pub fn screens(index: &Index, snap: &Snapshot, path: &str, offset: Option<usize>
 /// the folder of the flow a file is of: its own (a catalog's, the folder above catalog/), or the folder of the flow a
 /// binding binds; it must hold a flow.yaml
 fn flow_folder(index: &Index, snap: &Snapshot, path: &str) -> Result<String, String> {
+    // a flow names others too, as those its transitions start, and is of none of them
+    let is_binding = schema_kind_of(path) == Some(SchemaKind::Binding);
     let bound = match index.home(&Scope::Bound(path.into()), Kind::State) {
-        Scope::Folder(dir) => Some(dir.to_string()),
+        Scope::Folder(dir) if is_binding => Some(dir.to_string()),
         _ => None,
     };
     let dir = nodepath::dirname(path);

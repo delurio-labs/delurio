@@ -189,6 +189,36 @@ fn the_flow_at_the_caret_is_the_files_folder_or_the_one_a_binding_binds() {
 }
 
 #[test]
+fn a_flow_that_starts_another_is_drawn_as_itself() {
+    let start = "schema: delurio-graph/0
+kind: flow
+id: demo.start
+initial: choosing
+states:
+  choosing: { by: human, on: { EDIT: { target: editing, starts: { flow: demo.edit } } } }
+  editing: { type: final, goal: true }
+";
+    let needs = "schema: delurio-graph/0
+kind: needs
+flow: demo.start
+needs: []
+";
+    let mut ws = made_up();
+    for (rel, text) in [("start/flow.yaml", start), ("start/needs.yaml", needs)] {
+        ws.open(&file(rel), text.to_owned(), 1);
+    }
+    let snap = ws.snapshot();
+    let (index, mut t0) = indexed(&snap);
+    for rel in ["start/flow.yaml", "start/needs.yaml"] {
+        let m = model(&index, &mut t0, &snap, &file(rel), None).unwrap();
+        assert_eq!((m.id.as_deref(), &*m.file), (Some("demo.start"), &*file("start/flow.yaml")), "{rel}");
+    }
+    let caret = at(&snap, "start/flow.yaml", "by: human");
+    let m = model(&index, &mut t0, &snap, &file("start/flow.yaml"), Some(caret)).unwrap();
+    assert_eq!(m.at.as_deref(), Some("choosing"));
+}
+
+#[test]
 fn the_screens_are_each_state_that_shows_a_node_read_through_the_unsaved_buffer() {
     let mut ws = made_up();
     let snap = ws.snapshot();

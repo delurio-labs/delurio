@@ -11,6 +11,7 @@ While the version is 0.x, a release that can judge the same graphs differently (
 - `delurio replay` prints under a flow's result each walk that was not made, with why; before, only `replay.md` had them. The exit code is unchanged.
 - `delurio replay`, refused for the workspace's fair use, names the hour's limit alone: how many run at once is limited no more.
 - `delurio affected`: a change to `delurio.baseline.sarif` at the top of the graphs folder touches no graph. It touched every one.
+- The editor server draws a flow that starts or invokes another as itself. It answered with the model and the screens of the other one.
 
 ## 0.33.0 (2026-12-30)
 
