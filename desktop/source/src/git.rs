@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, io, thread};
 
 use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
@@ -324,6 +324,39 @@ impl Repository {
             _ => Ok(None),
         }
     }
+
+    /// The commits of the folder's history that touched a file: the last one until this moment, and those after it, the
+    /// first of them first and no more than so many, each with its time.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError`] when git does not say, as of a repository with no commit.
+    pub fn commits_of(&self, file: &str, moment: SystemTime, most: usize) -> Result<Commits> {
+        let moment = moment.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        // a setting may have each signature checked, which starts a program
+        let plain = ["--no-show-signature", "--no-follow", "--format=%H %ct"];
+        let ask = |which: &[&str]| -> Result<Vec<(Commit, SystemTime)>> {
+            let said = self.ask("log", &[&plain[..], which, &["--", file]].concat())?;
+            let commit = |line: &str| {
+                let (id, at) = line.split_once(' ')?;
+                Some((Commit(id.to_owned()), UNIX_EPOCH + Duration::from_secs(at.parse().ok()?)))
+            };
+            String::from_utf8_lossy(&said).lines().map(|line| commit(line).ok_or(GitError::Unknown("log"))).collect()
+        };
+        let before = ask(&["--max-count=1", &format!("--until=@{moment} +0000")])?;
+        let mut after = ask(&["--reverse", &format!("--since=@{} +0000", moment + 1)])?;
+        after.truncate(most);
+        Ok(Commits { before: before.into_iter().next().map(|(commit, _)| commit), after })
+    }
+}
+
+/// The commits that touched a file, about a moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commits {
+    /// The last one until then, when there is one.
+    pub before: Option<Commit>,
+    /// Those after it with their times, the first of them first.
+    pub after: Vec<(Commit, SystemTime)>,
 }
 
 /// Runs a program to its end, and gives how it ended and what it said on its two outputs. None when it goes on for longer
