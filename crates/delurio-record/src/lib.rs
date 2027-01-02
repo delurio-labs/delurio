@@ -11,9 +11,12 @@
 //!   is now is its lines put together ([`Reader`]).
 //! - `readings.jsonl` ([`Readings`]): one JSON line a reading, as delurio 0.30.0 began it.
 //!
+//! Whether an act's evidence holds is kept in neither: it is told from the graphs as they are now ([`Answerer`]).
+//!
 //! What was written longer ago than [`KEPT_DAYS`] is erased as the record is next written.
 
 mod act;
+mod answers;
 mod file;
 mod fold;
 mod program;
@@ -28,6 +31,7 @@ pub use act::{
     Act, Clause, Ended, EndedBy, Evidence, Found, GivenBy, How, Judge, Judgement, Kind, Link, NewAct, NewEvidence,
     Place, Rests, Touch, Who, Word,
 };
+pub use answers::{Answer, Answerer, Answers, Verdict};
 pub use fold::{Acts, Reader};
 pub use program::Program;
 pub use readings::{Read, ReadHow, Reading, Readings};

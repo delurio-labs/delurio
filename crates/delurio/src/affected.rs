@@ -11,8 +11,9 @@ use std::process::{Command, Stdio};
 use delurio_core::affected::{
     AFFECTED_USAGE, Change, ChangeStatus, ChangedFile, Hunk, Label, Tree, affected, inside, parse_hunks,
 };
+use delurio_core::config::under;
 use delurio_core::js;
-use delurio_core::nodepath::{dirname, is_absolute, join2, normalize, relative, resolve, resolve1};
+use delurio_core::nodepath::{dirname, is_absolute, join2, normalize, resolve, resolve1};
 
 /// `git -C <repo> -c core.quotePath=false <args>`: its output, None when it fails
 pub(crate) fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
@@ -332,20 +333,6 @@ pub(crate) fn read_change(repo: &str, base: &str, head: Option<&str>) -> Read {
 /// the root of the checkout a folder is in; None when it is in none
 pub(crate) fn top_of(repo: &str) -> Option<String> {
     git_text(repo, &["rev-parse", "--show-toplevel"]).map(|t| js::trim(&t).to_string())
-}
-
-/// `relative(top, dir)`, read again through the links on the way when it climbs out of `top` (a temporary folder
-/// that is a link to another, as on macOS)
-pub(crate) fn under(top: &str, dir: &str) -> String {
-    let rel = relative(top, dir);
-    if !rel.starts_with("..") {
-        return rel;
-    }
-    let real = |p: &str| std::fs::canonicalize(p).ok().map(|p| p.to_string_lossy().into_owned());
-    match (real(top), real(dir)) {
-        (Some(t), Some(d)) => relative(&t, &d),
-        _ => rel,
-    }
 }
 
 /// `delurio affected <args>`: 0 once it has answered, 1 when the arguments or the checkout keep it from answering

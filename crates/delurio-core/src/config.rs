@@ -2,6 +2,7 @@
 //! checked, written in one place. A command finds it from the folder it is given up to the repository's root, and reads
 //! it as data: nothing in it runs. It is not a graph, and `check` does not load it as one.
 
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -155,6 +156,28 @@ fn string(v: Option<&Value>) -> Option<String> {
 /// is (SPEC.md §1), or names no exact release.
 pub fn read(file: &str) -> Result<Config, LoadError> {
     yaml::with_stack(|| read_here(file))
+}
+
+/// The folders of a project's graphs, absolute, those that are there: the ones its file names, else `graphs` at the root.
+pub fn graph_folders(root: &str) -> Vec<String> {
+    let project = find(root).and_then(|file| read(&file).ok());
+    let named = project.map(|p| p.graph_folders()).filter(|folders| !folders.is_empty());
+    let named = named.unwrap_or_else(|| vec![join2(root, DEFAULT_GRAPHS)]);
+    named.into_iter().filter(|folder| Path::new(folder).is_dir()).collect()
+}
+
+/// `relative(top, dir)`, read again through the links on the way when it climbs out of `top` (a temporary folder
+/// that is a link to another, as on macOS)
+pub fn under(top: &str, dir: &str) -> String {
+    let rel = relative(top, dir);
+    if !rel.starts_with("..") {
+        return rel;
+    }
+    let real = |p: &str| std::fs::canonicalize(p).ok().map(|p| p.to_string_lossy().into_owned());
+    match (real(top), real(dir)) {
+        (Some(t), Some(d)) => relative(&t, &d),
+        _ => rel,
+    }
 }
 
 fn read_here(file: &str) -> Result<Config, LoadError> {

@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+# a clause's text is its graph's: whether it is still the one an act met is asked there
+delurio-core = { path = "../delurio-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
