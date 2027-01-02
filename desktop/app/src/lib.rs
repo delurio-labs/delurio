@@ -21,6 +21,8 @@ mod files;
 mod fold;
 pub mod folders;
 pub mod graph_view;
+mod graphs;
+mod graphs_view;
 mod history;
 pub mod instance;
 pub mod journal;

@@ -1,0 +1,14 @@
+---
+source: app/tests/it/graphs.rs
+expression: screen(& mut desk)
+---
+  Heading "Graphs" on_action=["Focus"] level=1 <- keyboard
+  Status "1 agent is at work on something no graph is known for. See the Agents screen." value="1 agent is at work on something no graph is known for. See the Agents screen."
+  Heading "1 graph with agents at work" level=2
+  ListBox "1 graph with agents at work" on_action=["Focus"] size_of_set=1
+    ListBoxOption "Pay, shop.pay. Ann edits the graph; Bo tests it" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=0
+  Heading "Every other graph" level=2
+  SearchInput "Search the graphs" on_action=["Focus","SetValue"] value=""
+    TextRun value=""
+  ListBox "Every other graph" on_action=["Focus"] size_of_set=1
+    ListBoxOption "Ship, shop.ship, 2 steps" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=0

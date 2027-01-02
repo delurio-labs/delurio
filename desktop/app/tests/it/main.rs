@@ -14,6 +14,7 @@ mod disk;
 mod drawing;
 mod files;
 mod graph;
+mod graphs;
 mod instance;
 mod journal;
 mod judges;

@@ -54,6 +54,8 @@ pub(crate) struct Deed {
     pub(crate) path: Option<SharedString>,
     /// The steps of the graph it is about, by their ids. None when only the graph is known (D:act-step-never-invented).
     pub(crate) steps: Vec<SharedString>,
+    /// It is not ended: the agent is at it still.
+    pub(crate) is_open: bool,
 }
 
 /// What an agent did about one graph.
@@ -211,6 +213,7 @@ fn works(acts: &[&Act]) -> Vec<Work> {
                 at: moment(act.started_at),
                 path: act.places.first().map(|place| plain(&place.path)),
                 steps: of_it.filter_map(|touch| touch.step.clone()).map(Into::into).collect(),
+                is_open: act.ended.is_none(),
             };
             let at = *places.entry(flow).or_insert(works.len());
             let (folder, worktree) = (PathBuf::from(&act.checkout.folder), name_of(&act.checkout));

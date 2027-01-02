@@ -59,7 +59,7 @@ impl View {
 pub enum Screen {
     /// Who works in the repository, F(desktop.agents.watch).
     Agents,
-    /// Every graph of the folder, F(desktop.graphs.overview). So far it has its title alone.
+    /// Every graph of the folder, those agents are at work on first, F(desktop.graphs.overview).
     Graphs,
 }
 
@@ -70,14 +70,6 @@ impl Screen {
         match self {
             Self::Agents => words!("Views.agents"),
             Self::Graphs => words!("Views.graphs"),
-        }
-    }
-
-    /// What the window's content is called while it is shown.
-    pub(crate) fn page(self, folder: &str) -> SharedString {
-        match self {
-            Self::Agents => words!("Agents.page", folder = folder),
-            Self::Graphs => words!("Graphs.page", folder = folder),
         }
     }
 }
@@ -247,27 +239,38 @@ impl MainView {
         if self.screen != Some(screen) {
             self.leave_screen(cx);
             self.screen = Some(screen);
-            if screen == Screen::Agents {
-                self.agents.update(cx, AgentsView::show);
+            match screen {
+                Screen::Agents => self.agents.update(cx, AgentsView::show),
+                Screen::Graphs => self.graphs.update(cx, |graphs, cx| graphs.show(window, cx)),
             }
         }
         self.go_to_screen(screen, window, cx);
         cx.notify();
     }
 
+    /// What the window's content is called while a screen is shown.
+    pub(crate) fn page(&self, screen: Screen, cx: &App) -> SharedString {
+        match screen {
+            Screen::Agents => words!("Agents.page", folder = self.folder().name()),
+            Screen::Graphs => self.graphs.read(cx).page(),
+        }
+    }
+
     /// Moves the keyboard to a screen's title.
     pub(crate) fn go_to_screen(&self, screen: Screen, window: &mut Window, cx: &mut App) {
         let title = match screen {
             Screen::Agents => self.agents.read(cx).title().clone(),
-            Screen::Graphs => self.graphs_title.clone(),
+            Screen::Graphs => self.graphs.read(cx).title().clone(),
         };
         title.focus(window, cx);
     }
 
     /// F(desktop.agents.watch) `SHOW_VIEW`: brings the files back, in the view they were in.
     pub(crate) fn leave_screen(&mut self, cx: &mut Context<'_, Self>) {
-        if self.screen.take() == Some(Screen::Agents) {
-            self.agents.update(cx, AgentsView::hide);
+        match self.screen.take() {
+            Some(Screen::Agents) => self.agents.update(cx, AgentsView::hide),
+            Some(Screen::Graphs) => self.graphs.update(cx, |graphs, _| graphs.hide()),
+            None => {}
         }
         cx.notify();
     }
