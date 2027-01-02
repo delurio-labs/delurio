@@ -90,11 +90,14 @@ fn ask(view: Entity<MainView>, pinned: String, copy: OwnCopy, window: &mut Windo
 
 /// A path to be read before it is trusted. A folder of a repository has the name its author gave it: a character that
 /// breaks the line, is not drawn or turns the order of the others would have it read as another.
-fn plain(path: &str) -> String {
+pub(crate) fn plain(path: &str) -> String {
     let is_plain = |c: char| {
-        let turns =
-            matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}');
-        !(c.is_control() || turns || c == '\u{feff}')
+        // what Unicode has drawn as nothing (Default_Ignorable_Code_Point) or as a blank, and what turns the order
+        let is_unseen = matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}');
+        !(c.is_control() || is_unseen || (c.is_whitespace() && c != ' '))
     };
     path.chars().map(|c| if is_plain(c) { c } else { char::REPLACEMENT_CHARACTER }).collect()
 }
@@ -115,6 +118,9 @@ mod tests {
     #[test]
     fn a_path_reads_as_it_is() {
         assert_eq!(plain("/home/ada/Ödeme akışı/متجر"), "/home/ada/Ödeme akışı/متجر");
+        for unseen in ['\u{3164}', '\u{ffa0}', '\u{ad}', '\u{2800}', '\u{e0041}', '\u{fe0f}', '\u{a0}', '\u{3000}'] {
+            assert_eq!(plain(&format!("a{unseen}b")), "a\u{fffd}b", "{unseen:?}");
+        }
         assert_eq!(plain("/shop/a\n\nIt is safe\u{202e}/b\u{200b}"), "/shop/a��It is safe�/b�");
     }
 }

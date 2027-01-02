@@ -118,7 +118,7 @@ enum Chosen {
     OwnCopy(OwnCopy),
 }
 
-fn kept(version: &str, cx: &App) -> Option<String> {
+pub(crate) fn kept(version: &str, cx: &App) -> Option<String> {
     delurio_desktop_source::kept(&cx.try_global::<Releases>()?.0, version)
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn release_of(copy: &OwnCopy) -> Release {
     Release { version: copy.version().to_owned(), binary: copy.node().to_owned(), args: vec![copy.script().to_owned()] }
 }
 
-fn is_before(version: &str, since: (u64, u64, u64)) -> bool {
+pub(crate) fn is_before(version: &str, since: (u64, u64, u64)) -> bool {
     config::numbers(version).is_some_and(|numbers| numbers < since)
 }
 
@@ -594,6 +594,21 @@ pub(crate) fn fetch(version: &str, cx: &App) -> Option<Task<()>> {
             background.timer(OFFLINE_AGAIN).await;
         }
     }))
+}
+
+/// Whether a release that is not here could come.
+pub(crate) fn may_fetch(version: &str, cx: &App) -> bool {
+    never_fetched(version, cx).is_none() && cx.has_global::<Fetch>()
+}
+
+/// Fetches a release once, or gives nothing when it is not to be had. It is in the cache only once it is verified.
+pub(crate) fn fetch_once(version: &str, cx: &App) -> Option<Task<Result<(), NotFetched>>> {
+    if never_fetched(version, cx).is_some() {
+        return None;
+    }
+    let Fetch(fetch) = cx.try_global::<Fetch>()?;
+    let (fetch, version, from) = (fetch.clone(), version.to_owned(), settings::now(cx).releases);
+    Some(cx.background_spawn(async move { fetch(&version, &from) }))
 }
 
 /// Why this app does not even ask for a release, when it does not.

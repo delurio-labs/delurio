@@ -9,7 +9,7 @@ use anyhow::Context as _;
 use delurio_check::child::Program;
 use delurio_core::release;
 use delurio_desktop::instance::{self, Instance};
-use delurio_desktop::{agents, crash, folders, journal, judges, language, logs, recents, settings, usage};
+use delurio_desktop::{agents, crash, folders, journal, judges, language, logs, recents, replay, settings, usage};
 use delurio_desktop_source::Releases;
 use delurio_record::Record;
 
@@ -63,6 +63,10 @@ fn run() -> anyhow::Result<()> {
         }
         if let Some(place) = usage::place() {
             usage::keep_in(place, cx);
+        }
+        // with none, what was agreed to lasts until the app ends
+        if let Some(place) = replay::place() {
+            replay::keep_in(place, cx);
         }
         // with none, the Agents screen says that it cannot be read
         match Record::of_environment() {

@@ -19,7 +19,7 @@ use gpui_kit::{
     base::TestSupportExt as _,
     canvas,
     component::{
-        ActiveTheme as _, IconName, Sizable as _,
+        ActiveTheme as _, Disableable as _, IconName, Sizable as _,
         button::{Button, ButtonVariants as _},
         input::Rope,
         live_region::LiveRegion,
@@ -33,7 +33,7 @@ use lsp_types::Location;
 use crate::{
     detail::{self, Detail},
     drawing,
-    scene::{Flag, Level, Look, Part, Scene, size_of},
+    scene::{Flag, Level, Look, Part, Results, Scene, size_of},
     spans::Spans,
     stale::Stale,
     steps::{Steps, Told},
@@ -156,6 +156,16 @@ pub enum Did {
     AskedForText(Location),
     /// They open an act about the step, by its id.
     OpenedAct(SharedString),
+    /// F(desktop.local.edit) `REPLAY_HERE`.
+    AskedForReplay,
+}
+
+/// The button that has the flow replayed.
+#[derive(Clone, PartialEq)]
+struct Offer {
+    words: SharedString,
+    is_disabled: bool,
+    button: FocusHandle,
 }
 
 /// From where the keyboard comes to the view.
@@ -251,6 +261,10 @@ pub struct GraphView {
     /// Where the keyboard is, among the drawing's named parts.
     keyboard: usize,
     marks: Rc<BTreeMap<String, SharedString>>,
+    /// What a replay of this text found.
+    results: Option<Rc<Results>>,
+    /// The button that has the flow replayed here, where the window has one.
+    replay: Option<Offer>,
     work: Option<Rc<AtSteps>>,
     /// The steps to bring into view with the drawing that is on its way, and the one to choose in it.
     to_bring: Vec<String>,
@@ -296,6 +310,8 @@ impl GraphView {
             chosen: None,
             keyboard: 0,
             marks: Rc::default(),
+            results: None,
+            replay: None,
             work: None,
             to_bring: Vec::new(),
             to_open: None,
@@ -612,6 +628,30 @@ impl GraphView {
         }
     }
 
+    /// Shows what a replay of this text found at each step, or takes that back.
+    pub(crate) fn set_results(&mut self, results: Option<Rc<Results>>, cx: &mut Context<'_, Self>) {
+        if self.results != results {
+            self.results = results;
+            cx.notify();
+        }
+    }
+
+    /// Offers to have the flow replayed here, or does not. The keyboard goes from a button that is gone to the drawing.
+    pub(crate) fn offer_replay(&mut self, offer: Option<(SharedString, bool)>, cx: &mut Context<'_, Self>) {
+        let before = self.replay.take();
+        let button = before.as_ref().map_or_else(|| cx.focus_handle().tab_stop(true), |offer| offer.button.clone());
+        self.replay = offer.map(|(words, is_disabled)| Offer { words, is_disabled, button });
+        if self.replay != before {
+            cx.notify();
+        }
+    }
+
+    /// What the flow that is drawn is called.
+    pub(crate) fn flow_title(&self) -> Option<SharedString> {
+        let flow = &self.scene.as_ref()?.flow;
+        Some(flow.title.clone().or_else(|| flow.id.clone())?.into())
+    }
+
     /// Brings these steps into view together, from further away when they are far from each other. While a drawing is on
     /// its way, they are those of that one.
     pub fn bring_into_view(&mut self, steps: &[&str], cx: &mut Context<'_, Self>) {
@@ -810,7 +850,7 @@ impl GraphView {
     /// What is painted, and what follows the pointer once it left the view with its button down.
     fn painted(&self, scene: &Rc<Scene>, window: &Window, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
         let (scene, eye, marks) = (scene.clone(), self.eye.clone(), self.marks.clone());
-        let flags = self.flags.clone();
+        let (flags, results) = (self.flags.clone(), self.results.clone());
         let (chosen, is_small, was_seen) = (self.chosen, self.is_small, self.eye.viewport.get());
         let has_keyboard = !is_small && self.focus.is_focused(window);
         let keyboard = scene.named.get(self.keyboard).map(|named| named.part).filter(|_| has_keyboard);
@@ -829,7 +869,8 @@ impl GraphView {
             }
         };
         canvas(settled, move |bounds, viewport, window, cx| {
-            let look = Look { viewport, chosen, keyboard, marks: &marks, flags: &flags };
+            let results = results.as_deref();
+            let look = Look { viewport, chosen, keyboard, marks: &marks, flags: &flags, results };
             if is_small {
                 return scene.paint_small(&look, None, bounds, window, cx);
             }
@@ -868,7 +909,8 @@ impl GraphView {
             canvas(
                 move |bounds, _, _| place.set(bounds),
                 move |bounds, (), window, cx| {
-                    let look = Look { viewport: small, chosen: None, keyboard: None, marks: &marks, flags: &flags };
+                    let (marks, flags) = (&*marks, &*flags);
+                    let look = Look { viewport: small, chosen: None, keyboard: None, marks, flags, results: None };
                     scene.paint_small(&look, Some(seen), bounds, window, cx);
                 },
             )
@@ -947,6 +989,14 @@ impl GraphView {
                     .icon(IconName::Maximize)
                     .on_click(cx.listener(|view, _, _, cx| view.fit(cx))),
             )
+    }
+
+    /// N:desktop/graph `replayHere` and `saveAndReplayHere`, over the drawing.
+    fn replay_button(&self, cx: &Context<'_, Self>) -> Option<impl IntoElement + use<>> {
+        let Offer { words, is_disabled, button } = self.replay.clone()?;
+        let button = Button::new("replay-here").small().label(words).track_focus(&button).disabled(is_disabled);
+        let button = button.on_click(cx.listener(|_, _, _, cx| cx.emit(Did::AskedForReplay)));
+        Some(div().absolute().right_3().top_3().occlude().child(button))
     }
 
     /// The drawing with its keys and what the tree has of it.
@@ -1047,12 +1097,21 @@ impl GraphView {
             return drawn;
         }
         let (steps, scene, eye, marks) = (self.steps.clone(), scene.clone(), self.eye.clone(), self.marks.clone());
-        let (flags, tongue) = (self.flags.clone(), self.tongue());
+        let (flags, tongue, results) = (self.flags.clone(), self.tongue(), self.results.clone());
         let (chosen, keyboard, scale) = (self.chosen, self.keyboard, f64::from(window.scale_factor()));
         let view = cx.weak_entity();
         drawn.a11y_synthetic_children(move |builder| {
             let at = |size| eye.settle(&scene, size, false);
-            let told = Told { scene: &scene, marks: &marks, flags: &flags, tongue: &tongue, chosen, keyboard, scale };
+            let told = Told {
+                scene: &scene,
+                marks: &marks,
+                flags: &flags,
+                results: results.as_deref(),
+                tongue: &tongue,
+                chosen,
+                keyboard,
+                scale,
+            };
             steps.borrow_mut().push(&told, at, builder);
             let mut on = |action, act: fn(&mut Self, usize, &mut Window, &mut Context<'_, Self>)| {
                 let view: WeakEntity<Self> = view.clone();
@@ -1103,6 +1162,9 @@ impl Focusable for GraphView {
 
 impl Render for GraphView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        if self.replay.as_ref().is_some_and(|offer| offer.is_disabled && offer.button.is_focused(window)) {
+            self.focus.focus(window, cx);
+        }
         if self.chosen.is_none() && self.detail.has_keyboard(window, cx) {
             // what it was the detail of is gone
             self.focus.focus(window, cx);
@@ -1125,7 +1187,9 @@ impl Render for GraphView {
         let note = note.map(|note| note.flex_none().border_b_1().border_color(cx.theme().border));
         let stale = self.stale.as_ref().map(|stale| stale.drawn(self.confirmed, cx));
         let whole = div().relative().flex_1().min_w(px(0.)).h_full().child(self.drawn(&scene, window, cx));
-        let whole = whole.when(!self.is_small, |whole| whole.children(self.map(&scene, cx)).child(self.controls(cx)));
+        let whole = whole.when(!self.is_small, |whole| {
+            whole.children(self.map(&scene, cx)).children(self.replay_button(cx)).child(self.controls(cx))
+        });
         let chosen = self.chosen.filter(|_| !self.is_small);
         let detail = chosen.map(|part| self.drawn_detail(&scene, part, window, cx));
         view.children(note).children(stale).child(div().flex().flex_1().min_h(px(0.)).child(whole).children(detail))

@@ -2,8 +2,9 @@
 //! and going back changes nothing. Quitting asks only about edits that the journal does not hold.
 
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Div, Entity, FocusHandle, InteractiveElement as _, ParentElement as _, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    App, AppContext as _, AsyncApp, AsyncWindowContext, ClickEvent, Div, Entity, EntityId, FocusHandle,
+    InteractiveElement as _, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -17,6 +18,7 @@ use gpui_kit::{
 use crate::{
     folders, journal,
     panels::FilePanel,
+    replay,
     saving::{self, OpenFile},
     window::MainView,
     words::words,
@@ -61,6 +63,10 @@ pub(crate) fn may_close(view: &Entity<MainView>, window: &mut Window, cx: &mut A
         return false;
     }
     let may = unsaved(&Closing::Window, view, cx).is_empty();
+    if may && replay::runs_in(view, cx) {
+        finish(&Closing::Window, view, window, cx);
+        return false;
+    }
     if !may {
         ask(Closing::Window, view, window, cx);
     }
@@ -72,7 +78,7 @@ pub(crate) fn quit(cx: &mut App) {
     journal::settle(cx);
     let windows = folders::all(cx);
     let has_edits = |(_, view): &&folders::Opened| unsaved(&Closing::App, view, cx).iter().any(|(of, _)| of == view);
-    let Some(edited) = windows.iter().find(has_edits) else { return folders::quit(cx) };
+    let Some(edited) = windows.iter().find(has_edits) else { return end(cx) };
 
     let asked = windows.iter().find(|(window, _)| {
         let asks = window.update(cx, |_, window, cx| window.has_active_dialog(cx));
@@ -111,8 +117,49 @@ fn files_of(closing: &Closing, view: &Entity<MainView>, cx: &App) -> Vec<Entity<
 fn finish(closing: &Closing, view: &Entity<MainView>, window: &mut Window, cx: &mut App) {
     match closing {
         Closing::File(file) => view.update(cx, |view, cx| view.remove_file(file, window, cx)),
-        Closing::Window => window.remove_window(),
-        Closing::App => folders::quit(cx),
+        Closing::Window => match replay::stop(Some(view), cx) {
+            None => window.remove_window(),
+            // F(desktop.replay.here) `CLOSE_WINDOW`: what the replay started goes before the window does
+            Some(stopped) => {
+                let (view, before) = (view.clone(), texts(&Closing::Window, view, cx));
+                let ended = async move |cx: &mut AsyncWindowContext| {
+                    stopped.await;
+                    let _ = cx.update(|window, cx| {
+                        // what was typed meanwhile was not asked about
+                        if texts(&Closing::Window, &view, cx) == before || may_close(&view, window, cx) {
+                            window.remove_window();
+                        }
+                    });
+                };
+                window.spawn(cx, ended).detach();
+            }
+        },
+        Closing::App => end(cx),
+    }
+}
+
+/// The edits that are not saved, as they are now.
+fn texts(closing: &Closing, view: &Entity<MainView>, cx: &App) -> Vec<(EntityId, String)> {
+    let text = |(_, file): &OpenFile| (file.entity_id(), file.read(cx).editor().read(cx).text().to_string());
+    unsaved(closing, view, cx).iter().map(text).collect()
+}
+
+/// Ends the app, a replay that runs first.
+fn end(cx: &mut App) {
+    match replay::stop(None, cx) {
+        None => folders::quit(cx),
+        Some(stopped) => {
+            let all = |cx: &App| -> Vec<_> {
+                folders::all(cx).iter().flat_map(|(_, view)| texts(&Closing::Window, view, cx)).collect()
+            };
+            let before = all(cx);
+            let ended = async move |cx: &mut AsyncApp| {
+                stopped.await;
+                // what was typed meanwhile was not asked about
+                cx.update(|cx| if all(cx) == before { folders::quit(cx) } else { quit(cx) });
+            };
+            cx.spawn(ended).detach();
+        }
     }
 }
 

@@ -41,6 +41,7 @@ mod private;
 pub mod recents;
 mod release;
 mod rename;
+pub mod replay;
 mod rows;
 mod saving;
 mod scene;
@@ -78,6 +79,7 @@ pub fn init(cx: &mut App) {
     agents::init(cx);
     lists::init(cx);
     scrolled::init(cx);
+    replay::init(cx);
     act_view::init(cx);
     commands::init(cx);
 }

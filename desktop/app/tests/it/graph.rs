@@ -232,6 +232,8 @@ async fn the_keyboard_goes_through_the_steps_and_out_at_the_end(cx: &mut TestApp
     desk.press("tab tab tab tab tab tab");
     assert_eq!(desk.keyboard(), "Button \"refused, Missing state\"");
     desk.press("tab");
+    assert_eq!(desk.keyboard(), "Button \"Replay on this computer\"");
+    desk.press("tab");
     assert_eq!(desk.keyboard(), "Button \"Zoom out\"");
     desk.press("tab tab tab");
     assert_eq!(desk.keyboard(), "Button \"Fit\"");

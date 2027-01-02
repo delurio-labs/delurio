@@ -59,6 +59,11 @@ impl Scrolled {
         self.scroll.max_offset().y > px(0.)
     }
 
+    /// Whether the keyboard is on a button that is none of these.
+    pub(crate) fn loses_keyboard(&self, buttons: &[SharedString], window: &Window) -> bool {
+        self.buttons.iter().any(|(name, button)| button.is_focused(window) && !buttons.contains(name))
+    }
+
     /// Has these buttons, and no other. With none it is not drawn. The keyboard goes from one that is gone to what is
     /// around it, or to `or_else` once that is gone too.
     pub(crate) fn hold(&mut self, buttons: &[SharedString], or_else: &FocusHandle, window: &mut Window, cx: &mut App) {

@@ -13,6 +13,7 @@ TabPanel "pay/flow.yaml"
     Button "Paid, final" on_action=["Click","Focus","ScrollIntoView"] description="paid" toggled="False"
     Button "Left, final" on_action=["Click","Focus","ScrollIntoView"] description="left" toggled="False"
     Button "refused, Missing state" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+  Button "Replay on this computer" on_action=["Click","Focus"]
   Toolbar "Zoom"
     Button "Zoom out" on_action=["Click","Focus"]
     Button "100%, show in actual size" on_action=["Click","Focus"]

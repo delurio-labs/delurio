@@ -35,6 +35,7 @@ pub(crate) fn watch(view: &Entity<MainView>, cx: &mut App) {
                     view.look_at_files(cx);
                     view.tell_of_disk(&changes, cx);
                     view.read_pins_after(&paths, cx);
+                    view.look_at_replay(cx);
                     view.look_at_branch_after(&paths, cx);
                 });
                 if looked.is_err() {

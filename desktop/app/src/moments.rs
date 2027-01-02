@@ -18,6 +18,11 @@ pub(crate) fn within_a_sentence(moment: SystemTime) -> SharedString {
     if at.date() == ZonedDateTime::now().date() { words!("Date.today", time = at.strftime("%H:%M")) } else { full(&at) }
 }
 
+/// The time alone.
+pub(crate) fn time(moment: SystemTime) -> SharedString {
+    here(moment).strftime("%H:%M").to_string().into()
+}
+
 fn here(moment: SystemTime) -> ZonedDateTime {
     Timestamp::try_from(moment).unwrap_or_default().to_zoned_datetime(TimeZone::system())
 }
