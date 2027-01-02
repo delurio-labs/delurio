@@ -103,16 +103,22 @@ mod tests {
 
     /// The app's own code, without its tests, by file.
     fn code() -> Vec<(String, String)> {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let files = std::fs::read_dir(folder).expect("the code is there");
-        let code = files.map(|file| {
-            let path = file.expect("it can be listed").path();
-            // a checkout on Windows may end its lines otherwise
-            let text = std::fs::read_to_string(&path).expect("it can be read").replace("\r\n", "\n");
-            let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default().to_owned();
-            (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), code)
-        });
-        code.collect()
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut code = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for file in std::fs::read_dir(folder).expect("the code is there") {
+                let path = file.expect("it can be listed").path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                // a checkout on Windows may end its lines otherwise
+                let text = std::fs::read_to_string(&path).expect("it can be read").replace("\r\n", "\n");
+                let text = text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default().to_owned();
+                code.push((path.to_string_lossy().into_owned(), text));
+            }
+        }
+        code
     }
 
     /// Each message the code asks for, and the arguments it gives.
