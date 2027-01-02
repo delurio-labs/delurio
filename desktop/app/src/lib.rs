@@ -28,6 +28,7 @@ pub mod judges;
 pub mod language;
 mod lines;
 mod listed;
+mod lists;
 pub mod logs;
 mod menu_bar;
 mod moments;
@@ -72,7 +73,7 @@ pub fn init(cx: &mut App) {
     settings::init(cx);
     settings_window::init(cx);
     agents::init(cx);
-    agents_view::init(cx);
+    lists::init(cx);
     act_view::init(cx);
     commands::init(cx);
 }
