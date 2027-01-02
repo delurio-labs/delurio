@@ -706,7 +706,26 @@ async fn replayed(job: &mut Job<'_>) -> End {
     let program = if job.asked.here {
         let (panel, project) = (job.panel.clone(), job.asked.project.clone());
         let given = std::env::var("DELURIO_ENGINE").ok();
-        let fetched = aside(move || engine::program(&panel, &project, given, || proof(&panel))).await;
+        let (tell, mut proven) = tokio::sync::watch::channel(false);
+        let prove = move || {
+            let proof = proof(&panel);
+            tell.send_replace(true);
+            proof
+        };
+        let fetched = aside({
+            let panel = job.panel.clone();
+            move || engine::program(&panel, &project, given, prove)
+        });
+        // the download is cut by an interrupt, but not the sign-in before it: a refresh token spent and its next one not
+        // kept would sign the person out
+        let stopped = async {
+            interrupts.came().await;
+            let _ = proven.wait_for(|is| *is).await;
+        };
+        let fetched = tokio::select! {
+            fetched = fetched => fetched,
+            () = stopped => return End::Interrupted,
+        };
         match fetched {
             Some(Ok(program)) => Some(program),
             Some(Err(why)) => return End::Not(format!("{why}; without --here delurio's cloud walks it")),
