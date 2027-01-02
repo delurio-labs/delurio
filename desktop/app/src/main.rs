@@ -9,8 +9,9 @@ use anyhow::Context as _;
 use delurio_check::child::Program;
 use delurio_core::release;
 use delurio_desktop::instance::{self, Instance};
-use delurio_desktop::{crash, folders, journal, judges, language, logs, recents, settings, usage};
+use delurio_desktop::{agents, crash, folders, journal, judges, language, logs, recents, settings, usage};
 use delurio_desktop_source::Releases;
+use delurio_record::Record;
 
 /// The hidden command a check runs as, in a process of its own: [`Program::this`].
 const CHECK: &str = "__check";
@@ -62,6 +63,11 @@ fn run() -> anyhow::Result<()> {
         }
         if let Some(place) = usage::place() {
             usage::keep_in(place, cx);
+        }
+        // with none, the Agents screen says that it cannot be read
+        match Record::of_environment() {
+            Ok(record) => agents::read_from(record, cx),
+            Err(error) => log::warn!("the record of the agents' acts is nowhere: {error}"),
         }
         folders::watch(cx);
         match Program::this() {

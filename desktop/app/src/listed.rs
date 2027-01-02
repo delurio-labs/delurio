@@ -22,18 +22,19 @@ pub(crate) struct Listed {
     /// What the nodes were made of.
     rows: Rc<Vec<Row>>,
     nodes: Vec<(NodeId, Arc<Node>)>,
-    /// The row the keyboard is on.
-    current: Option<usize>,
+    /// The row that is said to be selected.
+    selected: Option<usize>,
     /// An id of the node they are under: theirs are made of its.
     under: Option<NodeId>,
 }
 
 impl Listed {
-    /// Takes the rows as they are now and puts a node of each under the list's.
+    /// Takes the rows as they are now and puts a node of each under the list's. `current` is the one the keyboard is on.
     pub(crate) fn push(
         &mut self,
         rows: &Rc<Vec<Row>>,
         current: usize,
+        selected: Option<usize>,
         state: &ListState,
         scale: f32,
         builder: &mut A11ySubtreeBuilder<'_>,
@@ -55,8 +56,9 @@ impl Listed {
             self.rows = rows.clone();
         }
 
-        for at in self.current.replace(current).into_iter().chain([current]) {
-            self.change(at, |node| node.is_selected() != Some(at == current), |node| node.set_selected(at == current));
+        for at in std::mem::replace(&mut self.selected, selected).into_iter().chain(selected) {
+            let is_it = selected == Some(at);
+            self.change(at, |node| node.is_selected() != Some(is_it), |node| node.set_selected(is_it));
         }
         // Every row has a place: without one AT-SPI offers no way to have it shown. Of a row out of sight it is only
         // the side it is on, so that scrolling changes the rows that come and go and no other.

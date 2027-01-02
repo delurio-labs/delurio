@@ -1,0 +1,14 @@
+---
+source: app/tests/it/agents.rs
+expression: "desk.tree_of(\"Main\").split_once(\"Heading\").expect(\"it has a title\").1"
+---
+ "Agents" on_action=["Focus"] level=1 <- keyboard
+  ListBox "At work" on_action=["Focus"] size_of_set=2
+    ListBoxOption "Claude Code: Mend the order form. Changing code for 2 minutes, in shop" on_action=["Click","Focus","ScrollIntoView"] selected=true position_in_set=0
+    ListBoxOption "Claude Code, subagent: Mend the order form. Changing code for 1 minute, in shop. An act has no evidence" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1
+  ListBox "Finished" on_action=["Focus"] description="No agent has finished."
+  Heading "Mend the order form" level=2
+  Label value="Claude Code, for Ada, as it said."
+  Label value="Why: Two orders were lost"
+  Label value="Changing code for 2 minutes."
+  Label value="Works in shop."

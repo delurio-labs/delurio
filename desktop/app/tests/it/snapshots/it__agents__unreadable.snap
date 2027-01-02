@@ -1,0 +1,7 @@
+---
+source: app/tests/it/agents.rs
+expression: "desk.tree_of(\"Main\").split_once(\"Heading\").expect(\"it has a title\").1"
+---
+ "Agents" on_action=["Focus"] level=1 <- keyboard
+  Alert "The record of the agents' work can't be read, so this screen can't tell who is at work. The agents go on working."
+  Button "Try again" on_action=["Click","Focus"]

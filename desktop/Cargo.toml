@@ -23,6 +23,7 @@ delurio-desktop-layout = { path = "layout" }
 delurio-desktop-source = { path = "source" }
 delurio-lang = { path = "../crates/delurio-lang" }
 delurio-lsp = { path = "../crates/delurio-lsp" }
+delurio-record = { path = "../crates/delurio-record" }
 ferrigura-elk = "0.17.1" # EPL-2.0, the one crate of that licence: deny.toml
 futures = "0.3.34"
 gpui-kit = { version = "1.0.0", features = ["tree-sitter-yaml"] }

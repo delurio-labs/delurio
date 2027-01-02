@@ -1,0 +1,6 @@
+---
+source: app/tests/it/agents.rs
+expression: "desk.tree_of(\"Main\").split_once(\"Heading\").expect(\"it has a title\").1"
+---
+ "Agents" on_action=["Focus"] level=1 <- keyboard
+  Label value="No agent's work is recorded for this repository. An agent appears here once it edits a graph, changes code, reviews or tests in it."

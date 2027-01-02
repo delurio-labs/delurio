@@ -7,7 +7,8 @@ mod support;
 
 use std::{collections::BTreeMap, panic};
 
-use delurio_desktop::{crash, diagnostics, logs, settings};
+use delurio_desktop::{agents, crash, diagnostics, logs, settings};
+use delurio_record::{Checkout, Kind, NewAct, Record, Who};
 use gpui_kit::{TestAppContext, accesskit::Action};
 
 use support::Desk;
@@ -56,6 +57,25 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
     std::fs::create_dir(&shop).expect("a folder in it");
     let mut desk = Desk::open_folder(&shop, cx).await;
     assert_turkish(&desk.tree(), &english);
+    // an agent at work, told in the app's words and its own
+    let record = Record::in_folder(dir.path().join("record"));
+    let who = Who { agent: "Codex".to_owned(), session: "a".to_owned(), ..Who::default() };
+    let (kind, checkout) = (Kind::ChangesCode, Checkout::of(&shop));
+    let act = NewAct { who, kind, checkout, places: Vec::new(), touches: Vec::new(), citations: Vec::new() };
+    record.act(act).expect("it is kept");
+    cx.update(|cx| agents::read_from(record, cx));
+    desk.press(&support::main_key("shift-a"));
+    let tree = desk.tree();
+    let codex = "ListBoxOption \"Codex: İşinin ne olduğunu söylemedi. Bir dakikadan kısa süredir kod değiştiriyor, shop içinde. \
+                 Bir eylemi delilsiz\"";
+    assert!(tree.contains(codex), "{tree}");
+    assert_turkish(&tree, &english);
+    window.click("language-en");
+    desk.draw();
+    assert!(desk.tree().contains("Changing code for less than a minute, in shop."), "{}", desk.tree());
+    window.click("language-tr");
+    desk.draw();
+    desk.press(&support::main_key("1"));
     desk.open_file("flow.yaml");
     desk.press("x f2");
     assert_turkish(&desk.tree(), &english);

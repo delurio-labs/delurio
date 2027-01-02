@@ -1,0 +1,9 @@
+---
+source: app/tests/it/agents.rs
+expression: "head(& mut desk).join(\"\\n\")"
+---
+It didn't say what its job is
+Claude Code. It didn't say whom it works for.
+It didn't say why.
+Changing code for 3 minutes.
+Works in shop.

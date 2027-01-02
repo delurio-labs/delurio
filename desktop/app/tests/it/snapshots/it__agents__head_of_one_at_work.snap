@@ -1,0 +1,9 @@
+---
+source: app/tests/it/agents.rs
+expression: "head(& mut desk).join(\"\\n\")"
+---
+Mend the order form
+Claude Code, for Ada, as it said.
+Why: Two orders were lost
+Changing code for 2 minutes.
+Works in shop.

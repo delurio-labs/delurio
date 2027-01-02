@@ -37,6 +37,9 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 - [ ] Ctrl+Shift+D shows its screens: Up and Down go through what is on them, Page Up and Page Down from screen to
       screen, and what the keyboard is on is always in view. Enter opens the detail, "Show in the text" its line, and
       Ctrl+Shift+T goes back to the text.
+- [ ] With an edit not saved, Ctrl+Shift+A shows the agents: Tab goes through the two lists, the arrows through each, and
+      Enter chooses one, whose job, person and reason stand beside them. An act recorded meanwhile comes into the list and
+      moves nothing else. Ctrl+Shift+T goes back to the text, its edit and its caret where they were.
 - [ ] Ctrl+comma opens the settings; the language and the theme change there.
 
 ## With a screen reader (Orca, on GNOME: on Hyprland it is not told of keys)
@@ -53,6 +56,8 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 - [ ] In the graph, each step and each transition is read with its name, and the detail as F6 comes to it.
 - [ ] In the screens, a button is read as a button, a heading as a heading and a field as a field, each with its name; in a
       table the row and the column are said. Opening them reads no alert or status that is only drawn there.
+- [ ] Among the agents, each is read in one sentence: what it was asked, what it does and for how long, and where; one
+      that an act has no evidence for says so.
 - [ ] `restore/flow.yaml` is said to be read-only, in the files and once it is open.
 - [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
 
