@@ -134,8 +134,8 @@ pub struct Mark {
 pub(crate) struct AtStep {
     /// Who works at it and how, or that nobody does.
     pub(crate) who: Vec<SharedString>,
-    /// What was done about it, a line each.
-    pub(crate) done: Vec<SharedString>,
+    /// What was done about it: each act's id, and the words of the button that opens it.
+    pub(crate) done: Vec<(SharedString, SharedString)>,
 }
 
 /// The work at every step of a flow, where a view is of that.
@@ -154,6 +154,15 @@ pub enum Did {
     Picked(Option<Location>),
     /// They ask to see one in the text.
     AskedForText(Location),
+    /// They open an act about the step, by its id.
+    OpenedAct(SharedString),
+}
+
+/// From where the keyboard comes to the view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Comes {
+    Anywhere,
+    Drawing,
 }
 
 /// Something that was found in the flow's text.
@@ -243,8 +252,11 @@ pub struct GraphView {
     keyboard: usize,
     marks: Rc<BTreeMap<String, SharedString>>,
     work: Option<Rc<AtSteps>>,
-    /// The steps to bring into view with the drawing that is on its way.
+    /// The steps to bring into view with the drawing that is on its way, and the one to choose in it.
     to_bring: Vec<String>,
+    to_open: Option<String>,
+    /// The keyboard comes here: from wherever it is, or only on to the detail of what was chosen since.
+    to_focus: Option<Comes>,
     held: Option<Held>,
     steps: Rc<RefCell<Steps>>,
     /// The text of the flow shown last, its drawing done or not.
@@ -286,6 +298,8 @@ impl GraphView {
             marks: Rc::default(),
             work: None,
             to_bring: Vec::new(),
+            to_open: None,
+            to_focus: None,
             held: None,
             steps: Rc::default(),
             source: None,
@@ -350,7 +364,7 @@ impl GraphView {
             let _ = view.update(cx, |view, cx| {
                 view.laying = None;
                 match laid {
-                    Ok(layout) => view.take(Scene::new(flow, graph, layout, spans)),
+                    Ok(layout) => view.take(Scene::new(flow, graph, layout, spans), cx),
                     Err(error) => view.keep(error.to_string(), cx),
                 }
                 cx.notify();
@@ -359,7 +373,7 @@ impl GraphView {
     }
 
     /// Takes another scene in the place of the one shown. What was chosen stays so, when it is still there.
-    fn take(&mut self, mut scene: Scene) {
+    fn take(&mut self, mut scene: Scene, cx: &mut Context<'_, Self>) {
         if let Some(before) = self.scene.take() {
             let path = self.source().map(|source| &source.path);
             // a flow may get another id in the same file
@@ -385,6 +399,7 @@ impl GraphView {
         self.place_findings();
         self.follow_now();
         self.bring();
+        self.open_now(cx);
     }
 
     /// Says why the flow cannot be drawn as it is now. The last drawing that was right stays, and says its age.
@@ -567,6 +582,7 @@ impl GraphView {
         self.scene = None;
         self.laying = None;
         self.to_bring.clear();
+        self.to_open = None;
         self.chosen = None;
         self.stale = None;
         // the caret is followed anew once there is a drawing
@@ -612,6 +628,34 @@ impl GraphView {
         if let Some(place) = self.scene.as_ref().and_then(|scene| scene.place_of(&steps)) {
             self.eye.to_show.set(Some(place));
         }
+    }
+
+    /// Chooses a step, in the drawing on its way if there is one, and takes the keyboard to what is said of it. One that
+    /// is not in the drawing is not chosen.
+    pub(crate) fn open(&mut self, step: &str, cx: &mut Context<'_, Self>) {
+        self.to_open = Some(step.to_owned());
+        if self.laying.is_none() {
+            self.open_now(cx);
+        }
+    }
+
+    fn open_now(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(step) = self.to_open.take() else { return };
+        if let Some(part) = self.scene.as_ref().and_then(|scene| scene.box_of(&step)) {
+            self.choose(Some(part), cx);
+            self.to_focus.get_or_insert(Comes::Drawing);
+        }
+    }
+
+    /// Takes the keyboard to the view.
+    pub(crate) fn take_keyboard(&mut self, cx: &mut Context<'_, Self>) {
+        self.to_focus = Some(Comes::Anywhere);
+        cx.notify();
+    }
+
+    /// F(desktop.agents.watch) `OPEN_ACT`.
+    pub(crate) fn open_act(act: SharedString, cx: &mut Context<'_, Self>) {
+        cx.emit(Did::OpenedAct(act));
     }
 
     /// Says the work at the steps in their detail, or none of it.
@@ -1062,6 +1106,12 @@ impl Render for GraphView {
         if self.chosen.is_none() && self.detail.has_keyboard(window, cx) {
             // what it was the detail of is gone
             self.focus.focus(window, cx);
+        }
+        if let Some(comes) = self.to_focus.take()
+            && (comes == Comes::Anywhere || self.focus.is_focused(window))
+        {
+            let place = if self.chosen.is_some() { self.detail.place().1 } else { self.focus.clone() };
+            place.focus(window, cx);
         }
         let view = div().size_full().flex().flex_col();
         let waits = (self.scene.is_none() && self.laying.is_some()).then(|| words!("Graph.drawing"));

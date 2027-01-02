@@ -16,7 +16,7 @@ use delurio_record::{Checkout, Kind};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, accesskit,
     base::TestSupportExt as _,
     component::{
         ActiveTheme as _, Sizable as _,
@@ -30,11 +30,14 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use crate::{
+    act_view::title_of,
+    acts::Done,
     agents::{Deed, Work},
-    graph_view::{AtStep, AtSteps, GraphView, Mark},
+    graph_view::{AtStep, AtSteps, Did, GraphView, Mark},
     judges::{self, Judge},
     language::{Change, Language, News},
     moments,
+    settings_window::Reached,
     words::words,
 };
 
@@ -46,6 +49,9 @@ const QUIET_LOOKS: u32 = 10;
 
 /// The titles of the flows are others now.
 pub(crate) struct Titled;
+
+/// The person opens an act about a step, by its id.
+pub(crate) struct Opened(pub(crate) SharedString);
 
 /// A flow's file in a worktree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,18 +167,28 @@ pub(crate) struct AgentGraph {
     fetching: Option<(String, Option<Task<()>>)>,
     /// The steps are to be brought into view once they are drawn.
     to_reveal: bool,
+    /// The step to pick then.
+    to_open: Option<SharedString>,
     /// The step picked among those that are not in the drawing.
     picked: Option<SharedString>,
     titles: BTreeMap<SharedString, SharedString>,
 }
 
 impl EventEmitter<Titled> for AgentGraph {}
+impl EventEmitter<Opened> for AgentGraph {}
 
 impl AgentGraph {
     pub(crate) fn new(folder: &Place, cx: &mut Context<'_, Self>) -> Self {
+        let graph = cx.new(GraphView::new);
+        cx.subscribe(&graph, |_, _, did: &Did, cx| {
+            if let Did::OpenedAct(act) = did {
+                cx.emit(Opened(act.clone()));
+            }
+        })
+        .detach();
         Self {
             folder: folder.path().to_owned(),
-            graph: cx.new(GraphView::new),
+            graph,
             shown: None,
             copy: None,
             drawing: Drawing::Reading,
@@ -181,6 +197,7 @@ impl AgentGraph {
             asking: None,
             fetching: None,
             to_reveal: false,
+            to_open: None,
             picked: None,
             titles: BTreeMap::new(),
         }
@@ -211,6 +228,7 @@ impl AgentGraph {
         let is_other_choice = before.is_none_or(|before| before.session != *session || before.work.flow != work.flow);
         if is_other_choice {
             self.picked = None;
+            self.to_open = None;
             self.to_reveal = true;
             self.graph.update(cx, |graph, cx| {
                 graph.forget_choice(cx);
@@ -227,6 +245,19 @@ impl AgentGraph {
             }
             self.follow(cx);
         } else if self.drawing == Drawing::Read {
+            self.reveal(cx);
+        }
+        cx.notify();
+    }
+
+    /// F(desktop.agents.watch) `GO_TO_STEP`: picks a step of the graph shown, in the drawing or among those that are not
+    /// in it, and takes the keyboard there.
+    pub(crate) fn open(&mut self, step: SharedString, cx: &mut Context<'_, Self>) {
+        self.picked = Some(step.clone());
+        self.to_open = Some(step);
+        self.to_reveal = true;
+        self.graph.update(cx, GraphView::take_keyboard);
+        if self.drawing == Drawing::Read {
             self.reveal(cx);
         }
         cx.notify();
@@ -268,7 +299,7 @@ impl AgentGraph {
         for step in work.steps() {
             let who: Vec<_> = work.kinds_at(&step).into_iter().map(|kind| works(kind, agent)).collect();
             marks.extend(who.iter().map(|words| Mark { step: step.clone(), words: words.clone() }));
-            let done = work.about(&step).map(|deed| said(deed, &work.flow)).collect();
+            let done = work.about(&step).map(|deed| (deed.act.clone(), said(deed, &work.flow))).collect();
             steps.insert(step.to_string(), AtStep { who, done });
         }
         self.graph.update(cx, |graph, cx| {
@@ -282,9 +313,12 @@ impl AgentGraph {
         if std::mem::take(&mut self.to_reveal)
             && let Some(shown) = &self.shown
         {
-            let steps = shown.work.steps();
+            let (steps, to_open) = (shown.work.steps(), self.to_open.take());
             let steps: Vec<&str> = steps.iter().map(|step| &**step).collect();
-            self.graph.update(cx, |graph, cx| graph.bring_into_view(&steps, cx));
+            self.graph.update(cx, |graph, cx| match &to_open {
+                Some(step) => graph.open(step, cx),
+                None => graph.bring_into_view(&steps, cx),
+            });
         }
     }
 
@@ -455,10 +489,18 @@ impl AgentGraph {
             let is_picked = self.picked.as_ref() == Some(&step);
             let kinds = work.kinds_at(&step).into_iter().map(|kind| works_at(kind, agent, &step));
             let name = kinds.map(String::from).collect::<Vec<_>>().join(". ");
-            let done = work.about(&step).filter(|_| is_picked).map(|deed| said(deed, &work.flow));
-            let done = done.enumerate().map(|(at, words)| {
-                let line = div().id(("aside-act", at)).role(Role::ListItem).aria_label(words.clone());
-                line.pl_4().text_color(cx.theme().muted_foreground).child(words)
+            let done = work.about(&step).filter(|_| is_picked).enumerate().map(|(nth, deed)| {
+                // the steps are in one list, and a button's id is its own in all of it
+                let id = SharedString::from(format!("aside-act-{at}-{nth}"));
+                let (act, view) = (deed.act.clone(), cx.entity());
+                let again = act.clone();
+                let button = Button::new(id).small().ghost().label(said(deed, &work.flow));
+                let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Opened(act.clone()))));
+                // GPUI would click where it was drawn, and out of sight that is on nothing
+                let button = Reached(button).on_a11y_action(accesskit::Action::Click, move |_, _, cx| {
+                    view.update(cx, |_, cx| cx.emit(Opened(again.clone())));
+                });
+                div().id(("aside-act", nth)).role(Role::ListItem).pl_4().child(button.0)
             });
             let acts = div().id(("aside-acts", at)).role(Role::List).aria_label(words!("Step.acts")).children(done);
             let button = Button::new(("aside-step", at)).small().ghost().label(name).toggled(is_picked);
@@ -504,12 +546,12 @@ impl Render for AgentGraph {
     }
 }
 
-fn text(id: &'static str, words: SharedString) -> gpui_kit::Stateful<Div> {
+pub(crate) fn text(id: &'static str, words: SharedString) -> gpui_kit::Stateful<Div> {
     let text = div().id(id).role(Role::Label).aria_value(words.clone());
     text.flex_none().px_4().py_2().text_sm().child(words)
 }
 
-fn warning(id: &'static str, words: SharedString, cx: &App) -> AnyElement {
+pub(crate) fn warning(id: &'static str, words: SharedString, cx: &App) -> AnyElement {
     let line = div().flex_none().mx_4().my_2().pl_2().border_l_2().border_color(cx.theme().warning).text_sm();
     line.child(LiveRegion::new(id, words)).into_any_element()
 }
@@ -541,16 +583,10 @@ fn works_at(kind: Kind, agent: &str, step: &str) -> SharedString {
     }
 }
 
-/// An act in a line: when it was and what was done.
+/// The words of the button that opens an act: when it was and what was done.
 fn said(deed: &Deed, flow: &str) -> SharedString {
-    let path = deed.path.clone().unwrap_or_default();
-    let act = match deed.kind {
-        Kind::EditsGraph => words!("Act.edited", flow = flow),
-        Kind::ChangesCode => words!("Act.changed", path = path),
-        Kind::Reviews => words!("Act.reviewed", path = path, flow = flow),
-        Kind::Tests => words!("Act.tested", flow = flow),
-    };
-    words!("Step.did", at = moments::within_a_sentence(deed.at), act = act)
+    let act = title_of(&Done { kind: deed.kind, path: deed.path.clone(), flow: Some(flow.to_owned().into()) });
+    words!("Step.act", act = words!("Step.did", at = moments::within_a_sentence(deed.at), act = act))
 }
 
 #[cfg(test)]

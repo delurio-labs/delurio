@@ -82,6 +82,12 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
     assert!(tree.contains("shop.pay artık depoda yok; bu yüzden çizilemiyor."), "{tree}");
     assert!(tree.contains("List \"Bu adımla ilgili yaptıkları\""), "{tree}");
     assert_turkish(&tree, &english);
+    let act = tree.lines().find_map(|line| line.trim().strip_prefix("Button \"Eylemi aç: ")?.split('"').next());
+    let act = desk.node("Button", &format!("Eylemi aç: {}", act.expect("the step has one")));
+    desk.ask(Action::Click, act);
+    let tree = desk.when(Desk::tree, |tree| tree.contains("Kod değiştirdi. Delil yok"));
+    assert!(tree.contains("Heading \"Depoda\"") && tree.contains("Button \"asked adımını grafta göster\""), "{tree}");
+    assert_turkish(&tree, &english);
     window.click("language-en");
     desk.draw();
     assert!(desk.tree().contains("Changing code for less than a minute, in shop."), "{}", desk.tree());

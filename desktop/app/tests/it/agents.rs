@@ -36,7 +36,7 @@ impl Kept {
         Self { dir, record }
     }
 
-    fn write(&self, line: &str) {
+    pub fn write(&self, line: &str) {
         let file = self.record.file();
         std::fs::create_dir_all(file.parent().expect("it is in a folder")).expect("its folder");
         let mut file = OpenOptions::new().create(true).append(true).open(file).expect("the record");
@@ -68,7 +68,7 @@ fn evidence() -> Value {
     json!({ "id": "e", "source": "app", "app": "It loses them", "link": "tookFrom", "givenBy": "agent" })
 }
 
-fn ago(minutes: u64) -> u64 {
+pub fn ago(minutes: u64) -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("it is after 1970").as_millis();
     u64::try_from(now).expect("it is long before the end of time") - minutes * MINUTE
 }

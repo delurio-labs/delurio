@@ -3,9 +3,9 @@
 
 use delurio_desktop_layout::{Kind, Transition};
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
-    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit, actions,
+    AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
+    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, actions,
     base::TestSupportExt as _,
     component::{
         ActiveTheme as _, IconName, Sizable as _,
@@ -122,6 +122,8 @@ enum Item {
     Text(SharedString, Voice),
     /// A button to another part of the drawing. Its first line is what it is called; the others are smaller.
     Way(Vec<SharedString>, Part),
+    /// A button that opens an act about the step, by its id.
+    Act(SharedString, SharedString),
 }
 
 /// Whose words they are, which says the language they are in.
@@ -148,7 +150,7 @@ fn said_of_work(AtStep { who, done }: AtStep) -> Vec<Item> {
     let mut items: Vec<_> = who.into_iter().map(|words| Item::Text(words, Voice::App)).collect();
     if !done.is_empty() {
         items.push(Item::Heading(words!("Step.acts")));
-        items.extend(done.into_iter().map(|words| Item::Text(words, Voice::App)));
+        items.extend(done.into_iter().map(|(act, words)| Item::Act(words, act)));
     }
     items
 }
@@ -266,7 +268,7 @@ impl GraphView {
         }
         let (flow_tongue, can_show_text) = (self.tongue(), self.has_text() && scene.text_place_of(part).is_some());
         let detail = self.detail_mut();
-        let ways = said.items.iter().enumerate().filter(|(_, item)| matches!(item, Item::Way(..)));
+        let ways = said.items.iter().enumerate().filter(|(_, item)| matches!(item, Item::Way(..) | Item::Act(..)));
         let ways: Vec<_> = ways.map(|(at, _)| at).collect();
         detail.turn_to(Some(number), ways.len(), can_show_text, window, cx);
         // the button the keyboard came to is brought into view
@@ -284,9 +286,12 @@ impl GraphView {
             .into_iter()
             .enumerate()
             .map(|(at, item)| {
+                let way = match &item {
+                    Item::Way(..) | Item::Act(..) => next_way.next(),
+                    Item::Heading(_) | Item::Text(..) => None,
+                };
                 let to = if let Item::Way(_, to) = &item { number_of(*to) } else { None };
-                let way = to.and_then(|to| Some((next_way.next()?, to)));
-                Self::drawn_item(at, item, way, &flow_tongue, cx)
+                Self::drawn_item(at, item, way, to, &flow_tongue, cx)
             })
             .collect();
 
@@ -361,7 +366,8 @@ impl GraphView {
     fn drawn_item(
         at: usize,
         item: Item,
-        way: Option<(&FocusHandle, u64)>,
+        way: Option<&FocusHandle>,
+        to: Option<u64>,
         flow_tongue: &SharedString,
         cx: &Context<'_, Self>,
     ) -> AnyElement {
@@ -386,34 +392,49 @@ impl GraphView {
                 tongue::within(language, text.flex_none().child(words)).into_any_element()
             }
             Item::Way(lines, _) => {
-                let Some((way, to)) = way else { return div().into_any_element() };
+                let (Some(way), Some(to)) = (way, to) else { return div().into_any_element() };
                 let name = lines.join(", ");
                 let mut lines = lines.into_iter();
-                let button = div()
-                    .id(("graph-detail-way", at))
-                    .role(Role::Button)
-                    .aria_label(name)
-                    .track_focus(way)
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(cx.theme().accent))
-                    .focus(|style| style.border_color(cx.theme().ring).bg(cx.theme().accent))
+                let button = Self::drawn_button(at, name.into(), way, move |view, cx| view.choose_number(to, cx), cx)
                     .children(lines.next())
-                    .children(lines.map(|line| div().text_xs().text_color(cx.theme().muted_foreground).child(line)))
-                    .on_click(cx.listener(move |view, _, _, cx| view.choose_number(to, cx)))
-                    // GPUI would click where it was drawn, and out of sight that is on nothing
-                    .on_a11y_action(accesskit::Action::Click, {
-                        let view = cx.entity();
-                        move |_, _, cx| view.update(cx, |view, cx| view.choose_number(to, cx))
-                    });
+                    .children(lines.map(|line| div().text_xs().text_color(cx.theme().muted_foreground).child(line)));
                 tongue::within(flow_tongue.clone(), button).into_any_element()
             }
+            Item::Act(words, act) => {
+                let Some(way) = way else { return div().into_any_element() };
+                let open = move |_: &mut Self, cx: &mut Context<'_, Self>| Self::open_act(act.clone(), cx);
+                let button = Self::drawn_button(at, words.clone(), way, open, cx).child(words);
+                tongue::within(tongue::own(), button).into_any_element()
+            }
         }
+    }
+
+    /// A button among the items.
+    fn drawn_button(
+        at: usize,
+        name: SharedString,
+        way: &FocusHandle,
+        press: impl Fn(&mut Self, &mut Context<'_, Self>) + Clone + 'static,
+        cx: &Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let (again, view) = (press.clone(), cx.entity());
+        div()
+            .id(("graph-detail-way", at))
+            .role(Role::Button)
+            .aria_label(name)
+            .track_focus(way)
+            .flex_none()
+            .px_2()
+            .py_1()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .cursor_pointer()
+            .hover(|style| style.bg(cx.theme().accent))
+            .focus(|style| style.border_color(cx.theme().ring).bg(cx.theme().accent))
+            .on_click(cx.listener(move |view, _, _, cx| press(view, cx)))
+            // GPUI would click where it was drawn, and out of sight that is on nothing
+            .on_a11y_action(accesskit::Action::Click, move |_, _, cx| view.update(cx, |view, cx| again(view, cx)))
     }
 
     /// The row over what is scrolled: what kind of part it is, and the button that closes the detail.

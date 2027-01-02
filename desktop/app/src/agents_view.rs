@@ -1,5 +1,5 @@
 //! The Agents screen, F(desktop.agents.watch): who works in the folder's repository, in whichever worktree, and who
-//! has; of the one chosen its job and the graph it works on ([`AgentGraph`]). It reads the record and writes nothing,
+//! has; of the one chosen its job, the graph it works on ([`AgentGraph`]) and what it did ([`ActView`]). It reads the record and writes nothing,
 //! and it follows the record for as long as it is shown.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -12,7 +12,7 @@ use gpui_kit::{
     ParentElement, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled, Task, Window,
     accesskit,
     base::{
-        TestSupportExt as _,
+        self, TestSupportExt as _,
         actions::{Confirm, SelectDown, SelectFirst, SelectLast, SelectUp},
     },
     component::{ActiveTheme as _, button::Button, live_region::LiveRegion},
@@ -22,7 +22,9 @@ use gpui_kit::{
 };
 
 use crate::{
-    agent_graph::{AgentGraph, Titled},
+    act_view::{self, ActView, Said},
+    acts::Line,
+    agent_graph::{AgentGraph, Opened, Titled},
     agents::{self, Agent, Agents, Following, Status, Work},
     listed::{self, Listed},
     moments,
@@ -69,6 +71,17 @@ enum Which {
     Finished,
     /// The graphs the agent chosen works on, when they are several.
     Graphs,
+    /// What the agent chosen did.
+    Acts,
+}
+
+/// What is shown of the agent chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    /// F(desktop.agents.watch) `graphTab`.
+    Graph,
+    /// F(desktop.agents.watch) `actsTab`.
+    Acts,
 }
 
 impl Which {
@@ -80,6 +93,7 @@ impl Which {
             Self::AtWork => "agents-at-work",
             Self::Finished => "agents-finished",
             Self::Graphs => "agent-graphs",
+            Self::Acts => "agent-acts",
         }
     }
 
@@ -88,6 +102,7 @@ impl Which {
             Self::AtWork => words!("Agents.atWork"),
             Self::Finished => words!("Agents.finished"),
             Self::Graphs => words!("Graph.several"),
+            Self::Acts => words!("Acts.list"),
         }
     }
 
@@ -96,8 +111,8 @@ impl Which {
         match self {
             Self::AtWork => words!("Agents.noneAtWork"),
             Self::Finished => words!("Agents.noneFinished"),
-            // it is there only with some in it
-            Self::Graphs => SharedString::default(),
+            // they are there only with some in them
+            Self::Graphs | Self::Acts => SharedString::default(),
         }
     }
 
@@ -105,7 +120,7 @@ impl Which {
         match self {
             Self::AtWork => &agents.at_work,
             Self::Finished => &agents.finished,
-            Self::Graphs => &[],
+            Self::Graphs | Self::Acts => &[],
         }
     }
 }
@@ -165,8 +180,13 @@ pub(crate) struct AgentsView {
     /// The graph shown of that agent, by its flow's id. It stays when the agent goes on to another.
     flow: Option<SharedString>,
     graph: Entity<AgentGraph>,
+    /// It stays when another agent is chosen.
+    tab: Tab,
+    /// The act picked. Until one is, it is the newest, and then that one stays.
+    picked: Option<SharedString>,
+    act: Entity<ActView>,
     title: FocusHandle,
-    lists: [Shown; 3],
+    lists: [Shown; 4],
     try_again: FocusHandle,
     /// Reads the record, for as long as the screen is shown.
     following: Option<Task<()>>,
@@ -177,6 +197,17 @@ impl AgentsView {
         let graph = cx.new(|cx| AgentGraph::new(&folder, cx));
         // what the graphs are called is read after the record
         cx.subscribe(&graph, |this, _, _: &Titled, cx| this.list(cx)).detach();
+        cx.subscribe(&graph, |this, _, Opened(act): &Opened, cx| this.open_act(act.clone(), cx)).detach();
+        let act = cx.new(|cx| ActView::new(&folder, cx));
+        cx.subscribe(&act, |this, act, said: &Said, cx| match said {
+            Said::Told => {
+                // an act that is gone from the record is picked no more
+                this.picked = act.read(cx).shown().cloned();
+                this.list(cx);
+            }
+            Said::GoTo { flow, step } => this.go_to_step(flow.clone(), step.clone(), cx),
+        })
+        .detach();
         Self {
             folder,
             window,
@@ -185,8 +216,11 @@ impl AgentsView {
             chosen: None,
             flow: None,
             graph,
+            tab: Tab::Graph,
+            picked: None,
+            act,
             title: cx.focus_handle(),
-            lists: [Shown::new(cx), Shown::new(cx), Shown::new(cx)],
+            lists: std::array::from_fn(|_| Shown::new(cx)),
             try_again: cx.focus_handle(),
             following: None,
         }
@@ -206,6 +240,7 @@ impl AgentsView {
     pub(crate) fn hide(&mut self, cx: &mut Context<'_, Self>) {
         self.following = None;
         self.graph.update(cx, |graph, _| graph.hide());
+        self.act.update(cx, |act, _| act.hide());
     }
 
     /// The places the keyboard goes to, one after the other, each with what takes it there.
@@ -213,8 +248,16 @@ impl AgentsView {
         let alone = |place: &FocusHandle| (place.clone(), place.clone());
         match self.step {
             Step::Listed => {
-                let lists = self.lists.iter().take(if self.has_choice() { 3 } else { 2 });
-                lists.map(|list| alone(&list.keyboard)).chain(self.graph.read(cx).places(cx)).collect()
+                let (agents, rest) = self.lists.split_at(Which::BOTH.len());
+                let [graphs, acts] = rest else { unreachable!("there are four lists") };
+                let agents = agents.iter().map(|list| alone(&list.keyboard));
+                match self.tab {
+                    Tab::Graph => {
+                        let graphs = self.has_choice().then(|| alone(&graphs.keyboard));
+                        agents.chain(graphs).chain(self.graph.read(cx).places(cx)).collect()
+                    }
+                    Tab::Acts => agents.chain([alone(&acts.keyboard), self.act.read(cx).place()]).collect(),
+                }
             }
             Step::Unreadable => vec![alone(&self.try_again)],
             Step::Reading | Step::Nobody => vec![alone(&self.title)],
@@ -228,6 +271,49 @@ impl AgentsView {
     /// Whether the agent chosen works on several graphs.
     fn has_choice(&self) -> bool {
         self.agent().is_some_and(|agent| agent.works.len() > 1)
+    }
+
+    /// Has the work of the agent chosen shown, in the tab that is open.
+    fn show_work(&mut self, cx: &mut Context<'_, Self>) {
+        match self.tab {
+            Tab::Graph => {
+                self.act.update(cx, |act, _| act.hide());
+                self.show_graph(cx);
+            }
+            Tab::Acts => {
+                self.graph.update(cx, |graph, _| graph.hide());
+                let (Some(session), all) = (&self.chosen, &self.agents.acts) else { return };
+                self.act.update(cx, |act, cx| act.show(session, all, self.picked.as_ref(), cx));
+            }
+        }
+    }
+
+    /// F(desktop.agents.watch) `SHOW_GRAPH`, or `SHOW_ACTS`: then the newest act is picked.
+    fn show_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
+        if self.tab != tab {
+            (self.tab, self.picked) = (tab, None);
+            self.show_work(cx);
+            self.list(cx);
+            cx.notify();
+        }
+    }
+
+    /// F(desktop.agents.watch) `OPEN_ACT`.
+    fn open_act(&mut self, act: SharedString, cx: &mut Context<'_, Self>) {
+        (self.tab, self.picked) = (Tab::Acts, Some(act));
+        self.show_work(cx);
+        self.list(cx);
+        self.act.update(cx, ActView::take_keyboard);
+        cx.notify();
+    }
+
+    /// F(desktop.agents.watch) `GO_TO_STEP`.
+    fn go_to_step(&mut self, flow: SharedString, step: SharedString, cx: &mut Context<'_, Self>) {
+        (self.tab, self.flow) = (Tab::Graph, Some(flow));
+        self.show_work(cx);
+        self.list(cx);
+        self.graph.update(cx, |graph, cx| graph.open(step, cx));
+        cx.notify();
     }
 
     /// Has the graph of the agent chosen shown: the one it was at last, unless another was shown of it.
@@ -244,6 +330,7 @@ impl AgentsView {
         if let Some(name) = self.agent().map(name) {
             self.graph.update(cx, |graph, cx| graph.speak_anew(name, cx));
         }
+        self.act.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -301,16 +388,16 @@ impl AgentsView {
             cx.notify();
         }
         let Some(first) = self.agents.first().map(|agent| agent.session.clone()) else {
-            (self.chosen, self.flow) = (None, None);
+            (self.chosen, self.flow, self.picked) = (None, None, None);
             self.list(cx);
             return self.move_on(Step::Nobody, window, cx);
         };
         // the one chosen stays chosen, also once it has finished
         if self.chosen.as_ref().is_none_or(|chosen| self.agents.get(chosen).is_none()) {
-            (self.chosen, self.flow) = (Some(first), None);
+            (self.chosen, self.flow, self.picked) = (Some(first), None, None);
         }
         let was_in_work = self.places(cx).iter().skip(2).any(|(place, _)| place.contains_focused(window, cx));
-        self.show_graph(cx);
+        self.show_work(cx);
         let on = self.lists.iter().take(2).position(|list| list.keyboard.is_focused(window));
         let was_on = on.and_then(|on| self.lists[on].about(self.lists[on].current).cloned());
         self.list(cx);
@@ -352,7 +439,9 @@ impl AgentsView {
         let graph = self.graph.read(cx);
         let works = self.agent().map_or_default(|agent| agent.works.clone());
         let rows = works.iter().map(|work| row_of(work, graph.title_of(&work.flow))).collect();
-        if self.lists[Which::Graphs as usize].list(rows) {
+        let is_other = self.lists[Which::Graphs as usize].list(rows);
+        let acts = self.act.read(cx).lines().iter().map(row_of_act).collect();
+        if self.lists[Which::Acts as usize].list(acts) || is_other {
             cx.notify();
         }
     }
@@ -377,19 +466,24 @@ impl AgentsView {
     fn choose(&mut self, which: Which, at: usize, cx: &mut Context<'_, Self>) {
         self.go_to(which, at, cx);
         let Some(about) = self.lists[which as usize].about(at).cloned() else { return };
-        if which == Which::Graphs {
-            self.flow = Some(about);
-        } else if self.chosen.as_ref() != Some(&about) {
-            (self.chosen, self.flow) = (Some(about), None);
+        match which {
+            Which::Graphs => self.flow = Some(about),
+            Which::Acts => self.picked = Some(about),
+            Which::AtWork | Which::Finished if self.chosen.as_ref() == Some(&about) => {}
+            Which::AtWork | Which::Finished => (self.chosen, self.flow, self.picked) = (Some(about), None, None),
         }
-        self.show_graph(cx);
+        self.show_work(cx);
         self.list(cx);
         cx.notify();
     }
 
     /// The row of a list that is chosen.
     fn chosen_in(&self, which: Which) -> Option<usize> {
-        let chosen = if which == Which::Graphs { &self.flow } else { &self.chosen };
+        let chosen = match which {
+            Which::Graphs => &self.flow,
+            Which::Acts => &self.picked,
+            Which::AtWork | Which::Finished => &self.chosen,
+        };
         chosen.as_ref().and_then(|chosen| self.lists[which as usize].place_of(chosen))
     }
 
@@ -402,8 +496,16 @@ impl AgentsView {
             let Some(row) = list.rows.get(at) else { return Empty.into_any_element() };
             return Self::framed(which, at, has_keyboard, is_chosen, cx).child(row.words.clone()).into_any_element();
         }
-        let Some(agent) = which.of(&self.agents).get(at) else { return Empty.into_any_element() };
         let muted = || div().truncate().text_xs().text_color(cx.theme().muted_foreground);
+        if which == Which::Acts {
+            let Some(line) = self.act.read(cx).lines().get(at) else { return Empty.into_any_element() };
+            let act = div().truncate().child(act_view::title_of(&line.done));
+            let whole = div().flex_1().min_w(px(0.)).child(act).child(muted().child(moments::at(line.at)));
+            let verdict = muted().when(act_view::is_bad(line.verdict), |this| this.text_color(cx.theme().danger));
+            let whole = whole.child(verdict.child(act_view::verdict_of(line.verdict)));
+            return Self::framed(which, at, has_keyboard, is_chosen, cx).child(whole).into_any_element();
+        }
+        let Some(agent) = which.of(&self.agents).get(at) else { return Empty.into_any_element() };
         Self::framed(which, at, has_keyboard, is_chosen, cx)
             .when(agent.is_subagent(), Styled::pl_6)
             .child(
@@ -495,7 +597,7 @@ impl AgentsView {
         let (name, empty) = (which.name(), which.empty());
         let row = cx.processor(move |this, at, window, cx| this.row(which, at, window, cx));
         // the finished have the room that is left, and the others take what they need
-        let takes_rest = which == Which::Finished;
+        let takes_rest = matches!(which, Which::Finished | Which::Acts);
         let sizing = if takes_rest { ListSizingBehavior::Auto } else { ListSizingBehavior::Infer };
         let drawn = gpui_kit::list(list.scroll.clone(), row).with_sizing_behavior(sizing).w_full();
         div()
@@ -504,7 +606,7 @@ impl AgentsView {
             .min_h(px(0.))
             .map(|this| match which {
                 Which::AtWork => this.flex_none().max_h(relative(0.6)),
-                Which::Finished => this.flex_1(),
+                Which::Finished | Which::Acts => this.flex_1(),
                 Which::Graphs => this.flex_none().max_h(relative(0.25)),
             })
             // a screen reader has these words as the list's name
@@ -582,6 +684,34 @@ impl AgentsView {
         Some(head.child(place.text_color(cx.theme().muted_foreground)))
     }
 
+    /// The tabs of the agent chosen: its graph, and what it did.
+    fn tabs(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+        let acts = self.agent().map_or(0, |agent| agent.acts);
+        let all = [(Tab::Graph, words!("Tabs.graph")), (Tab::Acts, words!("Tabs.acts", count = acts))];
+        let count = all.len();
+        let tab = |(at, (tab, name)): (usize, (Tab, SharedString))| {
+            let is_shown = tab == self.tab;
+            base::Tab::new(("agent-tab", at))
+                .selected(is_shown)
+                .set_position(at + 1, count)
+                .accessibility_label(name.clone())
+                .px_2()
+                .py(px(3.))
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().transparent)
+                .text_sm()
+                // which one is shown is not said by colour alone
+                .when(is_shown, |tab| tab.bg(cx.theme().accent).border_color(cx.theme().foreground))
+                .hover(|style| style.bg(cx.theme().accent))
+                .focus(|style| style.border_color(cx.theme().ring))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
+        };
+        let tabs = base::Tabs::new("agent-tabs").aria_label(words!("Tabs.name"));
+        tabs.flex().flex_none().gap_1().px_4().pb_2().children(all.into_iter().enumerate().map(tab))
+    }
+
     fn content(&self, window: &Window, cx: &Context<'_, Self>) -> AnyElement {
         let beside = || div().px_6().py_2().max_w(px(640.)).flex().flex_col().items_start().gap_3();
         match self.step {
@@ -604,10 +734,21 @@ impl AgentsView {
                 let lists = Which::BOTH.map(|which| self.drawn_list(which, window, cx));
                 let side = div().w(px(320.)).flex_none().h_full().flex().flex_col().bg(cx.theme().sidebar);
                 let side = side.text_color(cx.theme().sidebar_foreground).border_r_1().border_color(cx.theme().border);
-                let graphs = self.has_choice().then(|| self.drawn_list(Which::Graphs, window, cx));
-                let graph = div().flex_1().min_h(px(0.)).child(self.graph.clone());
                 let chosen = div().flex_1().min_w(px(0.)).h_full().flex().flex_col();
-                let chosen = chosen.children(self.head(cx)).children(graphs).child(graph);
+                let chosen = chosen.children(self.head(cx)).child(self.tabs(cx));
+                let chosen = match self.tab {
+                    Tab::Graph => {
+                        let graphs = self.has_choice().then(|| self.drawn_list(Which::Graphs, window, cx));
+                        chosen.children(graphs).child(div().flex_1().min_h(px(0.)).child(self.graph.clone()))
+                    }
+                    Tab::Acts => {
+                        let acts = div().w(px(260.)).flex_none().h_full().flex().flex_col().border_r_1();
+                        let acts = acts.border_color(cx.theme().border).child(self.drawn_list(Which::Acts, window, cx));
+                        let act = div().flex_1().min_w(px(0.)).h_full().child(self.act.clone());
+                        let both = div().flex_1().min_h(px(0.)).flex().border_t_1().border_color(cx.theme().border);
+                        chosen.child(both.child(acts).child(act))
+                    }
+                };
                 let both = div().flex_1().min_h(px(0.)).flex().border_t_1().border_color(cx.theme().border);
                 both.child(side.children(lists)).child(chosen).into_any_element()
             }
@@ -677,6 +818,19 @@ fn row_of(work: &Work, title: Option<&SharedString>) -> Row {
         range: lsp_types::Range::default(),
         depth: 0,
         tongue: tongue::UNKNOWN,
+        branch: None,
+    }
+}
+
+/// What a screen reader says of an act in the list.
+fn row_of_act(line: &Line) -> Row {
+    Row {
+        words: act_view::line_of(line),
+        about: line.id.clone(),
+        path: SharedString::default(),
+        range: lsp_types::Range::default(),
+        depth: 0,
+        tongue: tongue::own(),
         branch: None,
     }
 }

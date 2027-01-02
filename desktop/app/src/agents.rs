@@ -46,6 +46,8 @@ pub(crate) enum Status {
 /// Something an agent did about a graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Deed {
+    /// The act's id.
+    pub(crate) act: SharedString,
     pub(crate) kind: Kind,
     pub(crate) at: SystemTime,
     /// The file it was done in, from the worktree's folder; none for a test of the running app.
@@ -99,7 +101,9 @@ pub(crate) struct Agent {
     /// The worktree it was last in.
     pub(crate) worktree: SharedString,
     pub(crate) status: Status,
-    /// Whether one of its acts rests on nothing.
+    /// How many acts it has.
+    pub(crate) acts: usize,
+    /// Whether one of them rests on nothing.
     pub(crate) lacks_evidence: bool,
     /// What it did about each graph, in the order it came to them: one it comes to later moves none of the others.
     pub(crate) works: Arc<Vec<Work>>,
@@ -128,6 +132,8 @@ pub(crate) struct Agents {
     pub(crate) at_work: Vec<Agent>,
     /// Those that are done, the last to finish first.
     pub(crate) finished: Vec<Agent>,
+    /// What all of them did, the newest first.
+    pub(crate) acts: Arc<Vec<Act>>,
 }
 
 impl Agents {
@@ -155,6 +161,7 @@ impl Agents {
         Self {
             at_work: under_their_parents(at_work.into_iter().map(|(_, agent)| agent).collect()),
             finished: under_their_parents(finished.into_iter().map(|(_, agent)| agent).collect()),
+            acts: Arc::default(),
         }
     }
 
@@ -184,6 +191,7 @@ fn agent(acts: &[&Act], is_left: impl Fn(&Act) -> bool) -> Option<Agent> {
         why: why.map(plain),
         worktree: name_of(&newest.checkout),
         status: status(acts, is_left),
+        acts: acts.len(),
         lacks_evidence: acts.iter().any(|act| act.evidence.is_empty()),
         works: Arc::new(works(acts)),
     })
@@ -198,6 +206,7 @@ fn works(acts: &[&Act]) -> Vec<Work> {
         for flow in flows {
             let of_it = act.touches.iter().filter(|touch| touch.flow == flow);
             let deed = Deed {
+                act: act.id.clone().into(),
                 kind: act.kind,
                 at: moment(act.started_at),
                 path: act.places.first().map(|place| plain(&place.path)),
@@ -279,7 +288,7 @@ fn under_their_parents(agents: Vec<Agent>) -> Vec<Agent> {
 }
 
 /// A worktree by its folder's name. One beside the repository's own has the folder it is in before it.
-fn name_of(checkout: &Checkout) -> SharedString {
+pub(crate) fn name_of(checkout: &Checkout) -> SharedString {
     let folder = Path::new(&checkout.folder);
     let name = |path: &Path| path.file_name().map(|name| name.to_string_lossy().into_owned());
     let own = name(folder).unwrap_or_else(|| checkout.folder.clone());
@@ -291,11 +300,11 @@ fn name_of(checkout: &Checkout) -> SharedString {
 }
 
 /// What an agent wrote, in one line.
-fn plain(text: &str) -> SharedString {
+pub(crate) fn plain(text: &str) -> SharedString {
     text.chars().map(|letter| if letter.is_control() { ' ' } else { letter }).collect::<String>().into()
 }
 
-fn moment(at: Time) -> SystemTime {
+pub(crate) fn moment(at: Time) -> SystemTime {
     UNIX_EPOCH + Duration::from_millis(at.0)
 }
 
@@ -307,6 +316,8 @@ const QUIET_LOOKS: u32 = 10;
 pub(crate) struct Following {
     reader: Reader,
     repository: Checkout,
+    /// The acts of the repository as they were copied at the last look.
+    acts: Arc<Vec<Act>>,
     quiet: Option<u32>,
 }
 
@@ -315,7 +326,7 @@ impl Following {
     ///
     /// When the record cannot be read (`D:readActs.RECORD_UNREADABLE`).
     pub(crate) fn start(record: &Record, folder: &Path) -> io::Result<Self> {
-        Ok(Self { reader: record.read()?, repository: Checkout::of(folder), quiet: None })
+        Ok(Self { reader: record.read()?, repository: Checkout::of(folder), acts: Arc::default(), quiet: None })
     }
 
     /// The agents, when they may be others than at the last look.
@@ -334,7 +345,11 @@ impl Following {
             quiet => *quiet = Some(1),
         }
         let acts = self.reader.acts();
-        let agents = Agents::of(acts, &self.repository, Time::now());
+        let mut agents = Agents::of(acts, &self.repository, Time::now());
+        if has_grown || self.acts.is_empty() {
+            self.acts = Arc::new(acts.of(&self.repository).cloned().collect());
+        }
+        agents.acts = self.acts.clone();
         if agents.first().is_none() && acts.newer() + acts.broken() > 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
