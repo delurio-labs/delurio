@@ -12,4 +12,7 @@ expression: "desk.tree_of(\"Main\").split_once(\"Heading\").expect(\"it has a ti
   Label value="Why: Two orders were lost"
   Label value="Changing code for 2 minutes."
   Label value="Works in shop."
+  TabList "The agent's work" orientation="Horizontal" size_of_set=2
+    Tab "Graph" on_action=["Click","Focus"] selected=true position_in_set=0
+    Tab "Acts (1)" on_action=["Click","Focus"] selected=false position_in_set=1
   Status "No graph is known for this agent's work. It has been asked for its evidence." value="No graph is known for this agent's work. It has been asked for its evidence."

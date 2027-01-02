@@ -1,0 +1,20 @@
+---
+source: app/tests/it/acts.rs
+expression: act
+---
+"Changed code in src/refund.rs" on_action=["Focus"] level=2
+    Heading "In the repository" level=3
+    Label value="src/refund.rs, refund"
+    Label value="fn refund(by: &str) -> bool {\n    by == \"owner\"\n}"
+    Label value="took its evidence from"
+    Heading "In the graph" level=3
+    Label value="shop.till, guard mayRefund: mayRefund: \"by == 'owner'\""
+    List "Does the evidence hold?"
+      ListItem "What it names exists"
+      ListItem "Nothing shows that the agent read it first"
+      ListItem "It has not changed since"
+      ListItem "Nobody has checked yet whether it does what it says"
+    List "Its steps in the graph"
+      ListItem
+        Button "Show Ask for the money back in the graph" on_action=["Click","Focus"]
+    Label value="Nothing else rests on this clause."

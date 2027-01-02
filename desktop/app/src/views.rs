@@ -318,7 +318,8 @@ impl MainView {
         cx: &mut Context<'_, Self>,
     ) {
         match did {
-            Did::Picked(None) => {}
+            // no act is told of a flow's own view
+            Did::Picked(None) | Did::OpenedAct(_) => {}
             Did::Picked(Some(place)) => {
                 // the graph of a flow's screens is of another file than its text, and the caret stays in the one in front
                 // nor does it go to a place of a text that is no more

@@ -1,6 +1,8 @@
 //! The desktop editor's views, drawn with GPUI. The binary only opens the window; the views live here, where the
 //! headless UI tests reach them.
 
+mod act_view;
+mod acts;
 mod agent_graph;
 pub mod agents;
 mod agents_view;
@@ -71,5 +73,6 @@ pub fn init(cx: &mut App) {
     settings_window::init(cx);
     agents::init(cx);
     agents_view::init(cx);
+    act_view::init(cx);
     commands::init(cx);
 }

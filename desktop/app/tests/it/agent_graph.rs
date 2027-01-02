@@ -56,7 +56,7 @@ states:
 ";
 
 /// A shop with both flows, under git, and a record of who works there.
-async fn shop(cx: &mut TestAppContext) -> (Desk, Kept, PathBuf) {
+pub async fn shop(cx: &mut TestAppContext) -> (Desk, Kept, PathBuf) {
     let pin = format!("delurio: {VERSION}\ngraphs: [.]\n");
     let files = [("delurio.yaml", &*pin), (FLOW, PAY), ("ship/flow.yaml", SHIP)];
     let mut desk = Desk::judged(&files, cx).await;
@@ -69,13 +69,13 @@ async fn shop(cx: &mut TestAppContext) -> (Desk, Kept, PathBuf) {
 }
 
 /// A worktree of the shop.
-fn worktree(kept: &Kept, shop: &std::path::Path) -> PathBuf {
+pub fn worktree(kept: &Kept, shop: &std::path::Path) -> PathBuf {
     let fix = kept.dir.path().join("trees/fix");
     git(shop, &["worktree", "add", "--quiet", fix.to_str().expect("a path in Unicode")]);
     fix
 }
 
-fn touches(flow: &str, steps: &[&str]) -> Value {
+pub fn touches(flow: &str, steps: &[&str]) -> Value {
     steps.iter().map(|step| json!({ "flow": flow, "step": step, "how": "evidence" })).collect()
 }
 
@@ -85,7 +85,7 @@ fn at(path: &str) -> Value {
 
 /// The names of the steps in the drawing, once it is there.
 #[track_caller]
-fn steps(desk: &mut Desk) -> Vec<String> {
+pub fn steps(desk: &mut Desk) -> Vec<String> {
     desk.when(
         |desk| {
             let tree = desk.tree();
@@ -104,19 +104,19 @@ fn steps(desk: &mut Desk) -> Vec<String> {
     )
 }
 
-fn detail(desk: &mut Desk) -> String {
+pub fn detail(desk: &mut Desk) -> String {
     desk.tree_of("Complementary \"Detail\"")
 }
 
 /// Waits until the tree says this.
 #[track_caller]
-fn until(desk: &mut Desk, words: &str) -> String {
+pub fn until(desk: &mut Desk, words: &str) -> String {
     desk.when(Desk::tree, |tree| tree.contains(words))
 }
 
 /// The same where a second has to pass first, for the folder is looked at once a second.
 #[track_caller]
-fn until_looked(desk: &mut Desk, words: &str) -> String {
+pub fn until_looked(desk: &mut Desk, words: &str) -> String {
     desk.when(
         |desk| {
             look_again(desk);
@@ -267,7 +267,7 @@ async fn a_graph_or_a_step_that_is_not_there_is_named_with_its_work(cx: &mut Tes
     let step = desk.node("Button", "asked. Claude Code changes its code");
     desk.ask(Action::Click, step);
     let acts = desk.tree_of("List \"What it did about this step\"");
-    assert!(acts.contains("ListItem \"Changed code in src/a.rs, "), "{acts}");
+    assert!(acts.contains("Button \"Open the act: Changed code in src/a.rs, "), "{acts}");
 }
 
 #[gpui_kit::test]
