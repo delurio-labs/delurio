@@ -4,45 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
+pub use delurio_core::binding::{BindingError, normal};
+use delurio_core::binding::{DEEPEST, PLACEHOLDER, argv, expand};
 use delurio_core::js::{Object, Value, json_parse, to_js_string};
-use delurio_core::yaml::read_yaml;
-use regex::Regex;
 use serde::Deserialize;
-
-/// a `{placeholder}`, as the engine finds one
-static PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{([A-Za-z_][A-Za-z0-9_.-]*)\}").expect("the pattern compiles"));
-
-/// the keys a binding that `extends` another merges with it, name by name
-const MERGED: [&str; 14] = [
-    "apps",
-    "data",
-    "vars",
-    "accounts",
-    "scenarios",
-    "events",
-    "states",
-    "nodes",
-    "samples",
-    "browser",
-    "effects",
-    "settle",
-    "commands",
-    "gallery",
-];
-
-/// the keys that hold no action: a map with `run` under one is words
-const NO_ACTIONS: [&str; 6] = ["apps", "data", "vars", "accounts", "browser", "commands"];
-
-/// the data source a binding need not declare: this process's own environment, `{env.NAME}`
-const ENV: &str = "env";
-
-/// Why a binding, a value or a command of it cannot be had.
-#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
-#[error("{0}")]
-pub struct BindingError(pub String);
 
 fn err<T>(said: impl Into<String>) -> Result<T, BindingError> {
     Err(BindingError(said.into()))
@@ -73,17 +39,24 @@ impl Walk {
 /// A binding, read with what it extends.
 #[derive(Debug, Clone)]
 pub struct Binding {
-    /// its file, absolute
-    pub file: PathBuf,
-    /// every file it was read from, itself first, absolute
-    pub files: Vec<PathBuf>,
-    /// the flow it binds
-    pub flow: String,
-    /// where its commands run and its data is, absolute
-    pub root: PathBuf,
-    raw: Object,
+    read: delurio_core::binding::Binding,
     /// every placeholder it writes anywhere
     used: BTreeSet<String>,
+}
+
+impl std::ops::Deref for Binding {
+    type Target = delurio_core::binding::Binding;
+
+    fn deref(&self) -> &Self::Target {
+        &self.read
+    }
+}
+
+impl From<delurio_core::binding::Binding> for Binding {
+    fn from(read: delurio_core::binding::Binding) -> Self {
+        let used = read.placeholders();
+        Self { read, used }
+    }
 }
 
 /// a command of the binding, filled in and ready to run
@@ -110,74 +83,6 @@ pub struct Given {
 
 /// What a walk's commands kept of their output, by name.
 pub type Kept = BTreeMap<String, String>;
-
-fn expand(path: &str, from: &Path) -> PathBuf {
-    let home = (path == "~" || path.starts_with("~/")).then(std::env::home_dir).flatten();
-    let path = home.map_or_else(|| PathBuf::from(path), |home| home.join(path[1..].trim_start_matches('/')));
-    normal(&from.join(path))
-}
-
-/// a path with its `.` and `..` taken away, by its text alone
-pub fn normal(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn read_raw(file: &Path, seen: &mut Vec<PathBuf>) -> Result<Object, BindingError> {
-    let shown = file.display();
-    if seen.iter().any(|s| s == file) {
-        return err(format!("{shown} extends itself"));
-    }
-    seen.push(file.to_path_buf());
-    let text = std::fs::read_to_string(file).map_err(|e| BindingError(format!("{shown} cannot be read: {e}")))?;
-    let value = read_yaml(&text).map_err(|e| BindingError(format!("{shown}: not YAML: {}", e.first_line())))?;
-    let Value::Object(mut raw) = value else { return err(format!("{shown} is not a binding")) };
-    if raw.get("kind").and_then(Value::as_str) != Some("binding") {
-        return err(format!("{shown} is not a binding (kind: binding is missing)"));
-    }
-    let folder = file.parent().unwrap_or(Path::new("/"));
-    if let Some(root) = raw.get("root").and_then(Value::as_str) {
-        let root = expand(root, folder).to_string_lossy().into_owned();
-        raw.insert("root", Value::String(root));
-    }
-    let Some(extends) = raw.get("extends").and_then(Value::as_str).map(str::to_string) else { return Ok(raw) };
-    let base = read_raw(&normal(&folder.join(extends)), seen)?;
-    let mut out = base.clone();
-    for (k, v) in raw.iter() {
-        let merged = match (MERGED.contains(&k.as_str()), base.get(k), v) {
-            (true, Some(Value::Object(under)), Value::Object(over)) => {
-                let mut both = under.clone();
-                for (name, x) in over.iter() {
-                    both.insert(name.clone(), x.clone());
-                }
-                Value::Object(both)
-            }
-            (true, Some(under), Value::Null) => under.clone(),
-            _ => v.clone(),
-        };
-        out.insert(k.clone(), merged);
-    }
-    Ok(out)
-}
-
-fn strings<'a>(v: &'a Value, found: &mut impl FnMut(&'a str)) {
-    match v {
-        Value::String(s) => found(s),
-        Value::Array(list) => list.iter().for_each(|x| strings(x, found)),
-        Value::Object(o) => o.values().for_each(|x| strings(x, found)),
-        _ => {}
-    }
-}
 
 fn dotenv(text: &str) -> Object {
     let mut out = Object::new();
@@ -207,30 +112,9 @@ impl Binding {
     ///
     /// # Errors
     /// When a file cannot be read, is no binding, or names no flow.
+    #[cfg(test)]
     pub fn read(file: &Path) -> Result<Self, BindingError> {
-        let mut files = Vec::new();
-        let raw = read_raw(file, &mut files)?;
-        let Some(flow) = raw.get("flow").and_then(Value::as_str).map(str::to_string) else {
-            return err(format!("{} names no flow", file.display()));
-        };
-        let root = raw
-            .get("root")
-            .and_then(Value::as_str)
-            .map_or_else(|| file.parent().unwrap_or(Path::new("/")).to_path_buf(), PathBuf::from);
-        let mut used = BTreeSet::new();
-        for v in raw.values() {
-            strings(v, &mut |s| {
-                used.extend(PLACEHOLDER.captures_iter(s).map(|c| c[1].to_string()));
-            });
-        }
-        Ok(Self { file: file.to_path_buf(), files, flow, root, raw, used })
-    }
-
-    /// The addresses of its apps, as written.
-    pub fn apps(&self) -> Vec<(String, String)> {
-        let apps = self.raw.get("apps").and_then(Value::as_object);
-        apps.map(|a| a.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
-            .unwrap_or_default()
+        delurio_core::binding::Binding::read(file).map(Self::from)
     }
 
     /// Where the baselines of its gallery are, as written (SPEC.md §7, `gallery.baseline`): relative to its own file, and
@@ -245,19 +129,6 @@ impl Binding {
     pub fn command_time(&self) -> std::time::Duration {
         let seconds = self.raw.get("commands").and_then(|c| c.get("timeout")).and_then(Value::as_f64);
         std::time::Duration::from_secs_f64(seconds.filter(|s| (0.001..=1800.0).contains(s)).unwrap_or(180.0))
-    }
-
-    /// Whether `name` is of this machine alone: a value of a data source, or `env.<NAME>`.
-    fn source(&self, name: &str) -> Option<(&str, Option<&Value>)> {
-        let head = name.split_once('.')?.0;
-        let declared = self.raw.get("data").and_then(|d| d.get(head));
-        match declared {
-            Some(source) => {
-                let key = self.raw.get("data").and_then(Value::as_object)?.iter().find(|(k, _)| *k == head)?.0;
-                Some((key, Some(source)))
-            }
-            None => (head == ENV).then_some((ENV, None)),
-        }
     }
 
     /// A value of a data source, as it is now: the file is read again each time, since a command may have just written it.
@@ -321,39 +192,6 @@ impl Binding {
         self.file.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned())
     }
 
-    /// what the binding itself gives a name: the acting account's `account.<field>`, a var, an account's field
-    fn own(
-        &self,
-        name: &str,
-        scenario: Option<&Value>,
-        account: Option<&Value>,
-    ) -> Result<Option<String>, BindingError> {
-        if let Some(v) = name.strip_prefix("account.").and_then(|f| account?.get(f)) {
-            return Ok(Some(to_js_string(v)));
-        }
-        let mut path = name.split('.');
-        let head = path.next().unwrap_or_default();
-        let var = scenario
-            .and_then(|s| s.get("vars"))
-            .and_then(|v| v.get(head))
-            .or_else(|| self.raw.get("vars").and_then(|v| v.get(head)));
-        if let Some(var) = var {
-            let mut at = Some(var);
-            for key in path {
-                at = at.and_then(|v| match v {
-                    Value::Array(list) => key.parse::<usize>().ok().and_then(|i| list.get(i)),
-                    _ => v.get(key),
-                });
-            }
-            return match at {
-                Some(v) if !v.is_collection() => Ok(Some(to_js_string(v))),
-                Some(_) => err(format!("{{{name}}} is a map or a list; name one of its values")),
-                None => err(format!("{{{name}}}: the var {head} has no such value")),
-            };
-        }
-        Ok(account.and_then(|a| a.get(name)).map(to_js_string))
-    }
-
     fn fill(
         &self,
         text: &str,
@@ -362,7 +200,7 @@ impl Binding {
         secrets: &mut BTreeSet<String>,
         depth: usize,
     ) -> Result<String, BindingError> {
-        if depth > 8 {
+        if depth > DEEPEST {
             return err("placeholders nest too deep");
         }
         let scenario = match &walk.scenario {
@@ -411,49 +249,13 @@ impl Binding {
         Ok(out)
     }
 
-    fn locale(&self, name: &str) -> Option<String> {
-        let locale = self.raw.get("browser").and_then(|b| b.get_str("locale"))?;
-        match name {
-            "locale" => Some(locale.to_string()),
-            "lang" => locale.split(['-', '_']).next().map(str::to_lowercase),
-            _ => None,
-        }
-    }
-
-    /// Every map of its actions that `is` takes, in the order the file is read in with what it extends: a command and an
-    /// attachment are named by their number in it, from 0. What only holds words (a var, an account) holds no action.
-    fn actions(&self, is: fn(&str, &Object) -> bool) -> Vec<&Object> {
-        fn walk<'a>(key: &str, v: &'a Value, is: fn(&str, &Object) -> bool, out: &mut Vec<&'a Object>) {
-            match v {
-                Value::Array(list) => list.iter().for_each(|x| walk("", x, is, out)),
-                Value::Object(o) => {
-                    if is(key, o) {
-                        out.push(o);
-                    }
-                    o.iter().filter(|(k, _)| k.as_str() != "vars").for_each(|(k, x)| walk(k, x, is, out));
-                }
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        for (key, v) in self.raw.iter().filter(|(k, _)| !NO_ACTIONS.contains(&k.as_str())) {
-            walk(key, v, is, &mut out);
-        }
-        out
-    }
-
-    /// The command a map writes, unless it writes none.
-    fn argv(action: &Object) -> Option<&[Value]> {
-        action.get("run")?.as_array().filter(|r| !r.is_empty()).map(|r| &r[..])
-    }
-
     /// The attachment of a number, its command where a command writes it.
     ///
     /// # Errors
     /// When there is none of that number, or its command cannot be filled in.
     pub fn attached_by(&self, number: usize, walk: &Walk, kept: &Kept) -> Result<Option<Filled>, BindingError> {
         let action = self.attachment(number)?;
-        Self::argv(action).map(|run| self.filled(action, run, walk, kept)).transpose()
+        argv(action).map(|run| self.filled(action, run, walk, kept)).transpose()
     }
 
     fn attachment(&self, number: usize) -> Result<&Object, BindingError> {
@@ -467,8 +269,8 @@ impl Binding {
     /// # Errors
     /// When there is no command of that number, or a placeholder in it is not known on this machine.
     pub fn command(&self, number: usize, walk: &Walk, kept: &Kept) -> Result<Filled, BindingError> {
-        let found = self.actions(|_, action| Self::argv(action).is_some()).get(number).copied();
-        match found.and_then(|action| Some((action, Self::argv(action)?))) {
+        let found = self.actions(|_, action| argv(action).is_some()).get(number).copied();
+        match found.and_then(|action| Some((action, argv(action)?))) {
             Some((action, run)) => self.filled(action, run, walk, kept),
             None => err(format!("{} has no command {number}", self.shown())),
         }

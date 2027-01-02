@@ -7,6 +7,7 @@
 pub mod actors;
 pub mod affected;
 pub mod anchors;
+pub mod binding;
 pub mod changes;
 pub mod check;
 pub mod cite;
