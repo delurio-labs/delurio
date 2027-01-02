@@ -28,7 +28,7 @@ use lsp_types::{Location, Position, Range};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    agents_view::{self, AgentsView},
+    agents_view::AgentsView,
     branch::Branch,
     closing::{self, Closing},
     commands::{
@@ -40,6 +40,7 @@ use crate::{
     docks::Docks,
     files::Files,
     folders,
+    graphs_view::{AgentOpened, GraphsView},
     history::{Edit, History, Step},
     journal,
     judges::{self, Judges},
@@ -111,7 +112,7 @@ pub struct MainView {
     /// The screen in the place of the files, which keep their view behind it.
     pub(crate) screen: Option<Screen>,
     pub(crate) agents: Entity<AgentsView>,
-    pub(crate) graphs_title: FocusHandle,
+    pub(crate) graphs: Entity<GraphsView>,
     /// What the person did to the files' texts.
     history: History,
     outline: Outline,
@@ -181,6 +182,14 @@ impl MainView {
         })
         .detach();
 
+        let main = cx.weak_entity();
+        let graphs = cx.new(|cx| GraphsView::new(folder.clone(), main, window, cx));
+        cx.subscribe_in(&graphs, window, |view, _, AgentOpened { session, flow }, window, cx| {
+            // F(desktop.graphs.overview) `agentOpened`
+            view.agents.update(cx, |agents, cx| agents.open(session.clone(), flow.clone(), cx));
+            view.show_screen(Screen::Agents, window, cx);
+        })
+        .detach();
         let mut view = Self {
             folder: folder.clone(),
             name: name(folder, None),
@@ -197,7 +206,7 @@ impl MainView {
             flow_asked: Asked::default(),
             screen: None,
             agents: cx.new(|cx| AgentsView::new(folder.clone(), window.window_handle(), cx)),
-            graphs_title: cx.focus_handle(),
+            graphs,
             history: History::default(),
             outline: Outline::default(),
             editing: false,
@@ -688,6 +697,7 @@ impl MainView {
         self.list_files(cx);
         self.judged_anew(cx);
         self.agents.update(cx, AgentsView::speak_anew);
+        self.graphs.update(cx, GraphsView::speak_anew);
         cx.notify();
     }
 
@@ -699,6 +709,11 @@ impl MainView {
     /// The folder whose pin the file in front is held to, and what that comes to.
     pub(crate) fn standing(&self, cx: &App) -> (&str, Standing) {
         self.judges.standing(self.front_file().map(|file| file.read(cx).path().as_ref()))
+    }
+
+    /// What the pin comes to that a file of the folder is held to.
+    pub(crate) fn standing_of(&self, file: &str) -> Standing {
+        self.judges.standing(Some(file)).1
     }
 
     /// Moves the keyboard to the file in front when it is in the bar about the pin, and that goes.
@@ -1073,8 +1088,11 @@ impl MainView {
         }
     }
 
-    /// Whether the keyboard is in a field of its own inside the file in front, such as its search.
+    /// Whether the keyboard is in a field of its own inside the file in front, such as its search, or of a screen.
     fn is_in_a_field(&self, window: &Window, cx: &App) -> bool {
+        if self.screen == Some(Screen::Graphs) && self.graphs.read(cx).is_searching(window, cx) {
+            return true;
+        }
         self.front_file().is_some_and(|file| {
             file.focus_handle(cx).contains_focused(window, cx) && !file.read(cx).content(cx).is_focused(window)
         })
@@ -1191,7 +1209,7 @@ impl MainView {
     fn parts_of_screen(&self, screen: Screen, cx: &App) -> Vec<Part> {
         let places = match screen {
             Screen::Agents => self.agents.read(cx).places(cx),
-            Screen::Graphs => vec![(self.graphs_title.clone(), self.graphs_title.clone())],
+            Screen::Graphs => self.graphs.read(cx).places(cx),
         };
         places.into_iter().map(|(frame, content)| Part { frame, content }).collect()
     }
@@ -1234,15 +1252,12 @@ impl Render for MainView {
         let content = match self.screen {
             None => self.docks.clone().into_any_element(),
             Some(Screen::Agents) => self.agents.clone().into_any_element(),
-            Some(Screen::Graphs) => {
-                let title = agents_view::heading("graphs-title", 1, words!("Graphs.title"));
-                title.track_focus(&self.graphs_title).px_6().py_3().into_any_element()
-            }
+            Some(Screen::Graphs) => self.graphs.clone().into_any_element(),
         };
         let main = div()
             .id("main")
             .role(Role::Main)
-            .aria_label(self.screen.map_or_else(|| self.name.clone(), |screen| screen.page(self.folder.name())))
+            .aria_label(self.screen.map_or_else(|| self.name.clone(), |screen| self.page(screen, cx)))
             .test_support()
             .key_context(commands::CONTEXT)
             .track_focus(&self.keyboard)

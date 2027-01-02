@@ -168,6 +168,17 @@ impl AgentsView {
         self.read(cx);
     }
 
+    /// The screen is opened on an agent, by its session, with a graph it is on (F(desktop.graphs.overview) `OPEN_AGENT`).
+    pub(crate) fn open(&mut self, session: SharedString, flow: SharedString, cx: &mut Context<'_, Self>) {
+        (self.chosen, self.flow, self.picked, self.tab) = (Some(session), Some(flow), None, Tab::Graph);
+        // it may be one that the last look had not
+        if self.step == Step::Listed && self.agent().is_some() {
+            self.show_work(cx);
+        }
+        self.relist(cx);
+        cx.notify();
+    }
+
     /// Where the keyboard goes as the screen is shown.
     pub(crate) fn title(&self) -> &FocusHandle {
         &self.title

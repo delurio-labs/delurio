@@ -88,6 +88,10 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
     let tree = desk.when(Desk::tree, |tree| tree.contains("Kod değiştirdi. Delil yok"));
     assert!(tree.contains("Heading \"Depoda\"") && tree.contains("Button \"asked adımını grafta göster\""), "{tree}");
     assert_turkish(&tree, &english);
+    desk.press(&support::main_key("shift-l"));
+    let tree = desk.when(Desk::tree, |tree| tree.contains("Codex kodunu değiştiriyor") || tree.contains("graf yok"));
+    assert_turkish(&tree, &english);
+    desk.press(&support::main_key("shift-a"));
     window.click("language-en");
     desk.draw();
     assert!(desk.tree().contains("Changing code for less than a minute, in shop."), "{}", desk.tree());

@@ -47,6 +47,9 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
       by side; in a narrow window one is under the other. An act with no evidence stands out without its colour too. An
       act of a step opens from the step's detail, and "Show … in the graph" goes back to the step; F6 goes through the list
       and the act, and Up and Down scroll a long one.
+- [ ] Ctrl+Shift+L shows every graph, those agents are at work on first, each with a small drawing that has its lit steps.
+      With the pointer or the keyboard on the lists, an act recorded meanwhile changes what a row says and moves none.
+      Enter opens one with everybody at work on it beside it, and "All graphs" goes back to its row.
 - [ ] Ctrl+comma opens the settings; the language and the theme change there.
 
 ## With a screen reader (Orca, on GNOME: on Hyprland it is not told of keys)
@@ -69,6 +72,8 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
       once, and not again as the agent goes on.
 - [ ] In what an agent did, each act is read with when it was and whether its evidence holds, and each answer as a whole
       sentence; its mark alone is never read.
+- [ ] Among the graphs, each is read in one sentence with who works on it, and its small drawing is never read. In one
+      opened, the warning that an agent edits what another works from is read once.
 - [ ] `restore/flow.yaml` is said to be read-only, in the files and once it is open.
 - [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
 

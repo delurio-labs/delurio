@@ -557,14 +557,14 @@ pub(crate) fn warning(id: &'static str, words: SharedString, cx: &App) -> AnyEle
 }
 
 /// The flow with no place in a text: that is the worktree's, and no window may have it open.
-fn without_places(mut flow: Flow) -> Flow {
+pub(crate) fn without_places(mut flow: Flow) -> Flow {
     flow.states.iter_mut().for_each(|state| state.place = None);
     flow.transitions.iter_mut().for_each(|transition| transition.place = None);
     flow
 }
 
 /// How an agent works, said after a step's own name.
-fn works(kind: Kind, agent: &str) -> SharedString {
+pub(crate) fn works(kind: Kind, agent: &str) -> SharedString {
     match kind {
         Kind::EditsGraph => words!("Works.edits", agent = agent),
         Kind::ChangesCode => words!("Works.codes", agent = agent),

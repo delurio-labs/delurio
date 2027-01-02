@@ -1,0 +1,27 @@
+---
+source: app/tests/it/graphs.rs
+expression: screen(& mut desk)
+---
+  Button "All graphs" on_action=["Click","Focus"]
+  Heading "Pay" on_action=["Focus"] level=1 <- keyboard
+  Label value="shop.pay"
+  List "Work that may collide"
+    Alert "Ann edits Charge it while Bo tests it. Bo's evidence may go stale."
+    Alert "Ann edits elsewhere while Bo tests it. Bo's evidence may go stale."
+  Application "Graph of Pay" on_action=["Focus"] description="Tab moves between steps and transitions. Enter selects, and F6 goes on to the detail. Alt and the down arrow go along a transition, the up arrow back, left and right to the one beside it. Plus and minus zoom, arrow keys pan, Shift and 1 fits the diagram."
+    Button "Ask for the card, start, human" on_action=["Click","Focus","ScrollIntoView"] description="asking" toggled="False"
+    Button "PAY, Ask for the card → Charge it" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+    Button "Charge it, runs on the server. Ann edits the graph. Bo tests it" on_action=["Click","Focus","ScrollIntoView"] description="charging\nThe bank is asked." toggled="False"
+    Button "CHARGED, Charge it → Paid" on_action=["Click","Focus","ScrollIntoView"] toggled="False"
+    Button "Paid, final" on_action=["Click","Focus","ScrollIntoView"] description="paid" toggled="False"
+  Toolbar "Zoom"
+    Button "Zoom out" on_action=["Click","Focus"]
+    Button "89%, show in actual size" on_action=["Click","Focus"]
+    Button "Zoom in" on_action=["Click","Focus"]
+    Button "Fit" on_action=["Click","Focus"]
+  Label value="Each lit step says who works on it and how: edits the graph, changes its code, reviews it or tests it."
+  Status "Agents are also on steps that this folder's copy doesn't have yet: elsewhere." value="Agents are also on steps that this folder's copy doesn't have yet: elsewhere."
+  Heading "At work on this graph" level=2
+  ListBox "At work on this graph" on_action=["Focus"] size_of_set=2
+    ListBoxOption "Ann: Mend the order form. edits the graph: Charge it, elsewhere" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=0
+    ListBoxOption "Bo: Mend the order form. tests it: Charge it, elsewhere" on_action=["Click","Focus","ScrollIntoView"] selected=false position_in_set=1
