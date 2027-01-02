@@ -3,7 +3,7 @@
 use std::{
     fs::OpenOptions,
     io::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -34,6 +34,10 @@ impl Kept {
         let shown = record.clone();
         desk.cx.update(|_, cx| agents::read_from(shown, cx));
         Self { dir, record }
+    }
+
+    pub fn file(&self) -> PathBuf {
+        self.record.file()
     }
 
     pub fn write(&self, line: &str) {
@@ -355,19 +359,28 @@ async fn every_agent_is_in_the_tree_on_screen_or_not(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn f6_goes_through_its_lists_and_the_menu_leads_to_it(cx: &mut TestAppContext) {
+async fn f6_goes_through_its_lists(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx).await;
     let kept = Kept::shown_in(&mut desk);
     let shop = shop(&mut desk);
     kept.act("a", &shop, 1, json!({}));
-    desk.press("f10 right right down down down down down enter");
-    assert_eq!(desk.keyboard(), TITLE);
+    show(&mut desk);
     desk.press("f6");
     assert!(desk.keyboard().starts_with("ListBoxOption \"Claude Code"), "{}", desk.keyboard());
     desk.press("f6");
     assert_eq!(desk.keyboard(), FINISHED);
     desk.press("f6");
     assert!(desk.keyboard().starts_with("ListBoxOption \"Claude Code"), "{}", desk.keyboard());
+}
+
+/// macOS has its menus outside the window.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+async fn the_menu_leads_to_it(cx: &mut TestAppContext) {
+    let mut desk = Desk::open(cx).await;
+    let _kept = Kept::shown_in(&mut desk);
+    desk.press("f10 right right down down down down down enter");
+    assert_eq!(desk.keyboard(), TITLE);
 }
 
 #[gpui_kit::test]
