@@ -1,6 +1,8 @@
 //! What the graph view says beside the drawing of the step or the transition that is chosen: what the flow has for it,
 //! what was found at it, and where it leads. It is read here and changed in the text.
 
+use std::collections::BTreeMap;
+
 use delurio_desktop_layout::{Kind, Transition};
 use gpui_kit::{
     AnyElement, App, Context, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyBinding,
@@ -39,6 +41,8 @@ const CONTEXT: &str = "GraphDetail";
 const LINE: Pixels = px(40.);
 /// What stands before the items in what is scrolled: the title, and the button to the text.
 const BEFORE: usize = 2;
+/// How many acts about a step are listed, and how many more at each press of the button for that.
+const ACTS: usize = 100;
 
 pub(crate) fn init(cx: &mut App) {
     let here = Some(CONTEXT);
@@ -57,8 +61,10 @@ pub(crate) struct Detail {
     of: Option<u64>,
     /// Whether it has the button to the text.
     has_text: bool,
-    /// The buttons that lead to another part, in their order.
-    ways: Vec<FocusHandle>,
+    /// The buttons among the items in their order, each by what it is about: another may come before it.
+    ways: Vec<(SharedString, FocusHandle)>,
+    /// How many acts about the step are listed.
+    acts: usize,
     /// The one that was last brought into view.
     shown: Option<usize>,
     scroll: ScrollHandle,
@@ -72,6 +78,7 @@ impl Detail {
             of: None,
             has_text: false,
             ways: Vec::new(),
+            acts: ACTS,
             shown: None,
             scroll: ScrollHandle::new(),
         }
@@ -86,26 +93,37 @@ impl Detail {
         self.frame.contains_focused(window, cx)
     }
 
-    /// Shows the part with this number, which leads to so many others. Another one is shown from its top. The keyboard
-    /// goes to the title when the button it was on is gone.
-    fn turn_to(&mut self, part: Option<u64>, ways: usize, has_text: bool, window: &mut Window, cx: &mut App) {
-        let is_other = self.of != part;
+    /// Shows the part with this number. Another one is shown from its top, with the first of its acts.
+    fn turn_to(&mut self, part: u64) -> bool {
+        let is_other = self.of != Some(part);
         if is_other {
-            self.of = part;
+            self.of = Some(part);
+            self.acts = ACTS;
             self.shown = None;
             self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         }
-        let kept = if is_other { 0 } else { ways };
-        let is_way_gone = self.ways.iter().skip(kept).any(|way| way.is_focused(window));
+        is_other
+    }
+
+    /// Has these buttons among the items, those of `is_other` than before all new. The keyboard goes to the title when
+    /// the button it was on is gone.
+    fn hold(&mut self, ways: Vec<SharedString>, is_other: bool, has_text: bool, window: &mut Window, cx: &mut App) {
+        let mut before: BTreeMap<_, _> = std::mem::take(&mut self.ways).into_iter().collect();
         // the button to the text has the keyboard when nothing else in here does
-        let has_other = self.title.is_focused(window) || self.ways.iter().any(|way| way.is_focused(window));
+        let has_other = self.title.is_focused(window) || before.values().any(|way| way.is_focused(window));
+        let kept = |about: SharedString| {
+            let way = before.remove(&about).filter(|_| !is_other);
+            let was_on = way.as_ref().is_some_and(|way| way.is_focused(window));
+            (was_on, (about, way.unwrap_or_else(|| cx.focus_handle().tab_stop(true))))
+        };
+        let was_on_way = has_other && !self.title.is_focused(window);
+        let (stays, ways): (Vec<_>, Vec<_>) = ways.into_iter().map(kept).unzip();
+        self.ways = ways;
+        let is_way_gone = was_on_way && !stays.contains(&true);
         let was_there = std::mem::replace(&mut self.has_text, has_text);
         let is_text_gone = was_there && !has_text && !has_other && self.has_keyboard(window, cx);
         if is_way_gone || is_text_gone {
             self.title.focus(window, cx);
-        }
-        while self.ways.len() < ways {
-            self.ways.push(cx.focus_handle().tab_stop(true));
         }
     }
 
@@ -124,6 +142,8 @@ enum Item {
     Way(Vec<SharedString>, Part),
     /// A button that opens an act about the step, by its id.
     Act(SharedString, SharedString),
+    /// A button that lists more of the acts.
+    More(SharedString),
 }
 
 /// Whose words they are, which says the language they are in.
@@ -146,11 +166,13 @@ fn fact(name: &str, value: &str) -> Item {
     Item::Text(format!("{name}: {value}").into(), Voice::App)
 }
 
-fn said_of_work(AtStep { who, done }: AtStep) -> Vec<Item> {
+fn said_of_work(AtStep { who, done }: AtStep, acts: usize) -> Vec<Item> {
     let mut items: Vec<_> = who.into_iter().map(|words| Item::Text(words, Voice::App)).collect();
     if !done.is_empty() {
         items.push(Item::Heading(words!("Step.acts")));
-        items.extend(done.into_iter().map(|(act, words)| Item::Act(words, act)));
+        let left = done.len().saturating_sub(acts);
+        items.extend(done.into_iter().take(acts).map(|(act, words)| Item::Act(words, act)));
+        items.extend((left > 0).then(|| Item::More(words!("Resting.more", count = left.min(ACTS)))));
     }
     items
 }
@@ -249,6 +271,21 @@ fn said_of(scene: &Scene, part: Part, flag: Option<&Flag>) -> Said {
     }
 }
 
+/// Where the buttons are among the items, and what each is about, which tells it from the others as items come and go.
+fn ways_in(items: &[Item]) -> (Vec<usize>, Vec<SharedString>) {
+    let mut nth = 0;
+    let about = |(at, item): (usize, &Item)| match item {
+        Item::Way(..) => {
+            nth += 1;
+            Some((at, format!("way {nth}").into()))
+        }
+        Item::Act(_, act) => Some((at, format!("act {act}").into())),
+        Item::More(_) => Some((at, "more".into())),
+        Item::Heading(_) | Item::Text(..) => None,
+    };
+    items.iter().enumerate().filter_map(about).unzip()
+}
+
 impl GraphView {
     /// The detail of a part.
     pub(crate) fn drawn_detail(
@@ -262,17 +299,18 @@ impl GraphView {
         // every part that can be chosen is named
         let Some(number) = number_of(part) else { return div().into_any_element() };
         let mut said = said_of(scene, part, self.flag_of(part));
+        let is_other = self.detail_mut().turn_to(number);
         if let Some(work) = self.work_at(part) {
             // who is at the step goes before what the flow has for it
-            said.items.splice(..0, said_of_work(work));
+            let acts = self.detail_mut().acts;
+            said.items.splice(..0, said_of_work(work, acts));
         }
         let (flow_tongue, can_show_text) = (self.tongue(), self.has_text() && scene.text_place_of(part).is_some());
         let detail = self.detail_mut();
-        let ways = said.items.iter().enumerate().filter(|(_, item)| matches!(item, Item::Way(..) | Item::Act(..)));
-        let ways: Vec<_> = ways.map(|(at, _)| at).collect();
-        detail.turn_to(Some(number), ways.len(), can_show_text, window, cx);
+        let (ways, abouts) = ways_in(&said.items);
+        detail.hold(abouts, is_other, can_show_text, window, cx);
         // the button the keyboard came to is brought into view
-        let now = ways.iter().zip(&detail.ways).find(|(_, way)| way.is_focused(window)).map(|(at, _)| *at);
+        let now = ways.iter().zip(&detail.ways).find(|(_, (_, way))| way.is_focused(window)).map(|(at, _)| *at);
         if detail.shown != now {
             detail.shown = now;
             if let Some(at) = now {
@@ -287,7 +325,7 @@ impl GraphView {
             .enumerate()
             .map(|(at, item)| {
                 let way = match &item {
-                    Item::Way(..) | Item::Act(..) => next_way.next(),
+                    Item::Way(..) | Item::Act(..) | Item::More(_) => next_way.next(),
                     Item::Heading(_) | Item::Text(..) => None,
                 };
                 let to = if let Item::Way(_, to) = &item { number_of(*to) } else { None };
@@ -366,7 +404,7 @@ impl GraphView {
     fn drawn_item(
         at: usize,
         item: Item,
-        way: Option<&FocusHandle>,
+        way: Option<&(SharedString, FocusHandle)>,
         to: Option<u64>,
         flow_tongue: &SharedString,
         cx: &Context<'_, Self>,
@@ -395,7 +433,7 @@ impl GraphView {
                 let (Some(way), Some(to)) = (way, to) else { return div().into_any_element() };
                 let name = lines.join(", ");
                 let mut lines = lines.into_iter();
-                let button = Self::drawn_button(at, name.into(), way, move |view, cx| view.choose_number(to, cx), cx)
+                let button = Self::drawn_button(name.into(), way, move |view, cx| view.choose_number(to, cx), cx)
                     .children(lines.next())
                     .children(lines.map(|line| div().text_xs().text_color(cx.theme().muted_foreground).child(line)));
                 tongue::within(flow_tongue.clone(), button).into_any_element()
@@ -403,7 +441,16 @@ impl GraphView {
             Item::Act(words, act) => {
                 let Some(way) = way else { return div().into_any_element() };
                 let open = move |_: &mut Self, cx: &mut Context<'_, Self>| Self::open_act(act.clone(), cx);
-                let button = Self::drawn_button(at, words.clone(), way, open, cx).child(words);
+                let button = Self::drawn_button(words.clone(), way, open, cx).child(words);
+                tongue::within(tongue::own(), button).into_any_element()
+            }
+            Item::More(words) => {
+                let Some(way) = way else { return div().into_any_element() };
+                let more = |view: &mut Self, cx: &mut Context<'_, Self>| {
+                    view.detail_mut().acts += ACTS;
+                    cx.notify();
+                };
+                let button = Self::drawn_button(words.clone(), way, more, cx).child(words);
                 tongue::within(tongue::own(), button).into_any_element()
             }
         }
@@ -411,15 +458,14 @@ impl GraphView {
 
     /// A button among the items.
     fn drawn_button(
-        at: usize,
         name: SharedString,
-        way: &FocusHandle,
+        (about, way): &(SharedString, FocusHandle),
         press: impl Fn(&mut Self, &mut Context<'_, Self>) + Clone + 'static,
         cx: &Context<'_, Self>,
     ) -> Stateful<Div> {
         let (again, view) = (press.clone(), cx.entity());
         div()
-            .id(("graph-detail-way", at))
+            .id(SharedString::from(format!("graph-detail {about}")))
             .role(Role::Button)
             .aria_label(name)
             .track_focus(way)

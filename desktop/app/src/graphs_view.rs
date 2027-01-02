@@ -29,7 +29,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, relative,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     agent_graph::{text, warning, without_places, works},
@@ -44,6 +44,7 @@ use crate::{
     pinned::Standing,
     rows::Row,
     scene::{Look, Scene, size_of},
+    scrolled::Scrolled,
     settings_window::Reached,
     spans::Spans,
     tongue,
@@ -134,7 +135,12 @@ pub(crate) struct GraphsView {
     to_reveal: bool,
     /// The step picked where there is no drawing.
     picked: Option<SharedString>,
+    /// The lit steps there, and what is said of clashes, as they are scrolled.
+    lit: Scrolled,
+    clashes: Scrolled,
     pictures: BTreeMap<SharedString, Picture>,
+    /// The graphs that were not there when the screen was first shown: what judges them may not know of them.
+    added: BTreeSet<SharedString>,
     /// The graphs to ask about, and the question on its way.
     due: BTreeSet<SharedString>,
     asking: Option<Task<()>>,
@@ -178,7 +184,10 @@ impl GraphsView {
             graph: cx.new(GraphView::new),
             to_reveal: false,
             picked: None,
+            lit: Scrolled::new(cx),
+            clashes: Scrolled::new(cx),
             pictures: BTreeMap::new(),
+            added: BTreeSet::new(),
             due: BTreeSet::new(),
             asking: None,
             title: cx.focus_handle(),
@@ -238,8 +247,9 @@ impl GraphsView {
         } else if self.open.is_some() {
             let graph = self.graph.read(cx);
             let drawn = alone(&graph.focus_handle(cx));
-            let places = std::iter::once(alone(&self.back)).chain(again).chain([drawn]);
-            places.chain(graph.detail_place()).chain(list(Which::Agents)).collect()
+            let places = std::iter::once(alone(&self.back)).chain(again).chain(self.clashes.place()).chain([drawn]);
+            let places = places.chain(graph.detail_place()).chain(self.lit.place());
+            places.chain(list(Which::Agents)).collect()
         } else {
             let search = alone(&self.search.focus_handle(cx));
             again.into_iter().chain(list(Which::Worked)).chain([search]).chain(list(Which::Rest)).collect()
@@ -288,6 +298,10 @@ impl GraphsView {
     fn take(&mut self, seen: Option<Overview>, window: &mut Window, cx: &mut Context<'_, Self>) {
         let was_at = self.places(cx).into_iter().find(|(place, _)| place.contains_focused(window, cx));
         if let Some(seen) = seen {
+            if self.step != Step::Reading {
+                let new = seen.graphs.iter().map(|graph| &graph.flow).filter(|flow| self.seen.get(flow).is_none());
+                self.added.extend(new.cloned());
+            }
             self.seen = seen;
             self.pictures.retain(|flow, _| self.seen.get(flow).is_some());
             if self.opened().is_none() {
@@ -312,11 +326,15 @@ impl GraphsView {
     /// and only what is said of each follows (F(desktop.graphs.overview) `nothing-moves-under-the-reader`).
     fn arrange(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         let has_keyboard = [Which::Worked, Which::Rest].map(|which| self.list(which).keyboard.is_focused(window));
-        let is_held = self.is_under_pointer || has_keyboard.contains(&true);
+        // of a record that is not read nobody knows who is on any of them, and none is left among those worked on
+        let is_held = self.seen.is_read && (self.is_under_pointer || has_keyboard.contains(&true));
         if is_held && self.open.is_none() {
             let seen = &self.seen;
             self.worked.retain(|flow| seen.get(flow).is_some());
             self.rest.retain(|flow| seen.get(flow).is_some());
+            let is_new = |flow: &&SharedString| !self.worked.contains(flow) && !self.rest.contains(flow);
+            let new: Vec<_> = seen.graphs.iter().map(|graph| &graph.flow).filter(is_new).cloned().collect();
+            self.rest.extend(new);
         } else {
             self.worked = self.seen.worked().into_iter().map(|graph| graph.flow.clone()).collect();
             let rest = self.seen.graphs.iter().map(|graph| &graph.flow).filter(|flow| !self.worked.contains(flow));
@@ -325,17 +343,26 @@ impl GraphsView {
         self.relist(cx);
     }
 
+    /// Whether what is searched for is a graph that agents are at work on, which is listed above the search.
+    fn finds_worked(&self, cx: &App) -> bool {
+        let typed = self.search.read(cx).value();
+        let typed = Typed::new(typed.trim());
+        self.worked.iter().filter_map(|flow| self.seen.get(flow)).any(|graph| is_found(graph, &typed))
+    }
+
     /// Makes the rows of the lists anew.
     fn relist(&mut self, cx: &mut Context<'_, Self>) {
         let typed = self.search.read(cx).value();
         let typed = Typed::new(typed.trim());
-        let is_found = |graph: &&Graph| {
-            let names = [Some(&graph.flow), graph.title.as_ref()];
-            names.into_iter().flatten().any(|name| typed.fit(name).is_some())
-        };
         let graphs = |flows: &[SharedString]| flows.iter().filter_map(|flow| self.seen.get(flow)).collect::<Vec<_>>();
-        let worked = graphs(&self.worked).into_iter().map(row_of).collect();
-        let rest = graphs(&self.rest).into_iter().filter(is_found).map(row_of).collect();
+        let left = |graph: &Graph| {
+            // one that nobody is on any more stays for as long as the reader is there
+            let words = words!("Worked.item", title = graph.name(), flow = graph.flow, work = words!("On.nobody"));
+            row_saying(words, &graph.flow)
+        };
+        let worked = graphs(&self.worked).into_iter();
+        let worked = worked.map(|graph| if graph.on.is_empty() { left(graph) } else { row_of(graph) }).collect();
+        let rest = graphs(&self.rest).into_iter().filter(|graph| is_found(graph, &typed)).map(row_of).collect();
         let agents = self.opened().map_or_default(|graph| graph.on.iter().map(|on| row_of_agent(graph, on)).collect());
         for (list, rows) in self.lists.iter_mut().zip([worked, rest, agents]) {
             if list.list(rows) {
@@ -407,7 +434,11 @@ impl GraphsView {
             let is_due = self.pictures.get(&graph.flow).is_none_or(|picture| {
                 let by = main.judge_of(&graph.file).map(Entity::entity_id);
                 let is_told_anew = match by {
-                    Some(_) => picture.drawing == Drawing::Unanswered,
+                    Some(_) => match picture.drawing {
+                        Drawing::Unanswered => true,
+                        Drawing::Unread => !main.has_broken_pin(&graph.file),
+                        _ => false,
+                    },
                     None => picture.drawing != not_read(&main.standing_of(&graph.file)),
                 };
                 picture.again || picture.stamp != graph.stamp || picture.by != by || is_told_anew
@@ -430,23 +461,33 @@ impl GraphsView {
         self.due.remove(&flow);
         let Some(graph) = self.seen.get(&flow) else { return self.ask(cx) };
         let (file, stamp, main) = (graph.file.clone(), graph.stamp, self.main.clone());
+        // what judges it may not know yet that the file is another. It is told no more than that: it checks the folder
+        // anew for each change, and what it was at is lost
+        let change = if self.added.remove(&flow) {
+            Some(Change::Made)
+        } else {
+            self.pictures.get(&flow).filter(|picture| picture.stamp != stamp).map(|_| Change::Changed)
+        };
         self.asking = Some(cx.spawn(async move |view, cx| {
             let asked = main.update(cx, |main, cx| {
+                main.start_judge_of(&file, cx);
                 let standing = main.standing_of(&file);
                 let Some(language) = main.judge_of(&file).cloned() else { return Err(standing) };
+                let is_broken = main.has_broken_pin(&file);
                 let answer = language.update(cx, |language, _| {
-                    // it may not know yet that the file is another
-                    language.changed_on_disk(&[(file.to_string(), Change::Made)]);
-                    let start = json!({ "position": { "line": 0, "character": 0 } });
-                    language.ask_about_or_why(&file, "delurio/model", start)
+                    language.changed_on_disk(
+                        &change.map(|change| (file.to_string(), change)).into_iter().collect::<Vec<_>>(),
+                    );
+                    language.ask_for_flow(&file)
                 });
-                Ok((language, standing, answer))
+                Ok((language, standing, is_broken, answer))
             });
             // a window closed meanwhile draws nothing
             let Ok(asked) = asked else { return };
             let (by, read) = match asked {
                 Err(standing) => (None, Err(not_read(&standing))),
-                Ok((language, standing, answer)) => {
+                Ok((language, _, true, _)) => (Some(language.entity_id()), Err(Drawing::Unread)),
+                Ok((language, standing, false, answer)) => {
                     let answer = answer.await;
                     let answer = answer.map_err(|why| language.read_with(cx, |language, _| language.plainly(&why)));
                     (Some(language.entity_id()), read(answer, &standing))
@@ -578,7 +619,7 @@ impl GraphsView {
         let is_empty = self.list(Which::Rest).rows.is_empty();
         let rest = if !is_empty {
             lists::drawn(self, Which::Rest, "rest", name, SharedString::default(), true, window, cx).into_any_element()
-        } else if self.search.read(cx).value().trim().is_empty() {
+        } else if self.search.read(cx).value().trim().is_empty() || self.finds_worked(cx) {
             Empty.into_any_element()
         } else {
             div()
@@ -615,8 +656,16 @@ impl GraphsView {
                 let item = div().id(("clash", at)).role(Role::Alert).aria_label(words.clone()).test_support();
                 item.pl_2().border_l_2().border_color(cx.theme().warning).child(words)
             });
-            let list = div().id("clashes").role(Role::List).aria_label(words!("Clash.name")).test_support();
-            let list = list.flex_none().max_h(relative(0.25)).overflow_y_scroll().px_6().pb_2().text_sm();
+            let list = div().id("clashes").role(Role::List).aria_label(words!("Clash.name"));
+            let list = self
+                .clashes
+                .frame(list, window, cx)
+                .test_support()
+                .flex_none()
+                .max_h(relative(0.25))
+                .px_6()
+                .pb_2()
+                .text_sm();
             list.flex().flex_col().gap_2().children(items)
         });
         let is_drawn = self.graph.read(cx).has_drawing();
@@ -626,8 +675,7 @@ impl GraphsView {
         let names: Vec<_> = graph.elsewhere().map(|name| &**name).collect();
         let elsewhere =
             (!names.is_empty()).then(|| warning("elsewhere", words!("Graph.elsewhere", names = names.join(", ")), cx));
-        let aside =
-            (!is_drawn && !self.graph.read(cx).is_laying() && !lit.is_empty()).then(|| self.list_of(graph, &lit, cx));
+        let aside = self.lists_lit(cx).then(|| self.list_of(graph, &lit, window, cx));
         let canvas = div().min_h(px(0.)).border_t_1().border_color(cx.theme().border).child(self.graph.clone());
         // what is said in its place is short, and the steps come under that
         let canvas = if aside.is_none() { canvas.flex_1() } else { canvas.flex_none().h(px(64.)) };
@@ -648,12 +696,39 @@ impl GraphsView {
         div().flex_1().min_h(px(0.)).flex().flex_col().children(clashes).child(both).into_any_element()
     }
 
+    /// Whether the lit steps are listed: there is no drawing to have them in, and none on its way.
+    fn lists_lit(&self, cx: &App) -> bool {
+        let Some(graph) = self.opened().filter(|graph| !graph.on.is_empty()) else { return false };
+        let is_due = self.pictures.get(&graph.flow).is_none_or(|picture| picture.drawing == Drawing::Unanswered);
+        let drawn = self.graph.read(cx);
+        !is_due && !drawn.has_drawing() && !drawn.is_laying()
+    }
+
+    /// Has a button for each lit step where those are listed, and the keyboard nowhere that is gone.
+    fn hold_lit(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let lit = if self.lists_lit(cx) { self.opened().map_or_default(Graph::lit) } else { Vec::new() };
+        let drawing = self.graph.read(cx).focus_handle(cx);
+        let title = self.title.clone();
+        self.lit.hold(&lit, if self.open.is_some() { &drawing } else { &title }, window, cx);
+        if self.opened().is_none_or(|graph| graph.clashes().is_empty()) {
+            self.clashes.hold(&[], &title, window, cx);
+        }
+    }
+
     /// The lit steps, where there is no drawing to have them in.
-    fn list_of(&self, graph: &Graph, lit: &[SharedString], cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let items = lit.iter().enumerate().map(|(at, step)| {
+    fn list_of(
+        &self,
+        graph: &Graph,
+        lit: &[SharedString],
+        window: &Window,
+        cx: &Context<'_, Self>,
+    ) -> impl IntoElement + use<> {
+        let items = lit.iter().map(|step| {
             let is_picked = self.picked.as_ref() == Some(step);
             let name = words!("Step.lit", step = graph.step(step), agents = joined(at_step(graph, step)));
-            let (view, step, title) = (cx.entity(), step.clone(), graph.step(step).clone());
+            let (view, title) = (cx.entity(), graph.step(step).clone());
+            let (id, place) = (SharedString::from(format!("lit {step}")), self.lit.button(step));
+            let step = step.clone();
             // F(desktop.graphs.overview) `PICK_LIT_STEP`
             let pick = Rc::new(move |cx: &mut App| {
                 view.update(cx, |view, cx| {
@@ -662,15 +737,30 @@ impl GraphsView {
                 });
             });
             let again = pick.clone();
-            let button = Button::new(("lit-step", at)).small().ghost().label(name).toggled(is_picked);
+            let button = Button::new(id.clone()).small().ghost().label(name).toggled(is_picked);
+            let button = button.when_some(place, Button::track_focus);
             let button = button.on_click(move |_, _, cx| pick(cx));
             // GPUI would click where it was drawn, and out of sight that is on nothing
             let button = Reached(button).on_a11y_action(accesskit::Action::Click, move |_, _, cx| again(cx)).0;
-            let item = div().id(("lit", at)).role(Role::ListItem).flex().flex_col().items_start().child(button);
+            let button = match place {
+                Some(place) => self.lit.around(button, place).into_any_element(),
+                None => button.into_any_element(),
+            };
+            let item = div().id(id).role(Role::ListItem).flex().flex_col().items_start().child(button);
             item.when(is_picked, |item| item.child(text("step-work", words!("Step.work", step = title))))
         });
-        let steps = div().id("lit-steps").role(Role::List).aria_label(words!("Overview.lit")).test_support();
-        steps.flex_1().min_h(px(0.)).overflow_y_scroll().px_4().py_2().text_sm().flex().flex_col().children(items)
+        let steps = div().id("lit-steps").role(Role::List).aria_label(words!("Overview.lit"));
+        self.lit
+            .frame(steps, window, cx)
+            .test_support()
+            .flex_1()
+            .min_h(px(0.))
+            .px_4()
+            .py_2()
+            .text_sm()
+            .flex()
+            .flex_col()
+            .children(items)
     }
 
     /// A graph small, its lit steps marked. It is the eye's alone: the row's name says all that it shows.
@@ -765,6 +855,7 @@ impl Render for GraphsView {
         if !window.is_a11y_active() {
             self.lists.iter().for_each(Shown::forget_tree);
         }
+        self.hold_lit(window, cx);
         let whole = div().size_full().flex().flex_col();
         if let Some(graph) = self.opened().filter(|_| self.step == Step::Overview) {
             let back = Button::new("all-graphs").small().ghost().label(words!("Graph.back")).track_focus(&self.back);
@@ -801,6 +892,11 @@ fn read(answer: Result<Value, String>, standing: &Standing) -> Result<Flow, Draw
         NotRead::OtherVersion(_) => Drawing::Outside(standing.version().unwrap_or(VERSION).to_owned()),
         error => Drawing::Failed(error.to_string().into()),
     })
+}
+
+fn is_found(graph: &Graph, typed: &Typed) -> bool {
+    let names = [Some(&graph.flow), graph.title.as_ref()];
+    names.into_iter().flatten().any(|name| typed.fit(name).is_some())
 }
 
 fn joined(words: impl IntoIterator<Item = SharedString>) -> String {

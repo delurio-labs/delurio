@@ -320,6 +320,14 @@ impl Language {
         self.ask_or_why(method, params)
     }
 
+    /// The flow of a flow.yaml as the graph view draws it, or why there is none. It is asked for by a name beside the
+    /// file: for the file's own, releases up to 0.33.0 answer with the first flow that one names.
+    pub(crate) fn ask_for_flow(&mut self, file: &str) -> impl Future<Output = Result<Value, String>> + use<> {
+        let beside = file.strip_suffix(".yaml").unwrap_or(file);
+        let start = json!({ "position": { "line": 0, "character": 0 } });
+        self.ask_about_or_why(beside, "delurio/model", start)
+    }
+
     fn uri(&self, file: &str) -> String {
         uri_of(&format!("{}/{file}", self.root))
     }

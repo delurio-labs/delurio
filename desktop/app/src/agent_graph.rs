@@ -6,6 +6,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::PathBuf,
+    rc::Rc,
     time::{Duration, SystemTime},
 };
 
@@ -27,7 +28,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, relative,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     act_view::title_of,
@@ -37,6 +38,7 @@ use crate::{
     judges::{self, Judge},
     language::{Change, Language, News},
     moments,
+    scrolled::Scrolled,
     settings_window::Reached,
     words::words,
 };
@@ -169,8 +171,11 @@ pub(crate) struct AgentGraph {
     to_reveal: bool,
     /// The step to pick then.
     to_open: Option<SharedString>,
-    /// The step picked among those that are not in the drawing.
+    /// The step picked among those that are not in the drawing, and how many of its acts are listed.
     picked: Option<SharedString>,
+    acts: usize,
+    /// Those steps, as they are scrolled.
+    aside: Scrolled,
     titles: BTreeMap<SharedString, SharedString>,
 }
 
@@ -199,6 +204,8 @@ impl AgentGraph {
             to_reveal: false,
             to_open: None,
             picked: None,
+            acts: ACTS,
+            aside: Scrolled::new(cx),
             titles: BTreeMap::new(),
         }
     }
@@ -227,7 +234,7 @@ impl AgentGraph {
             before.as_ref().is_none_or(|before| before.work.folder != work.folder || before.work.flow != work.flow);
         let is_other_choice = before.is_none_or(|before| before.session != *session || before.work.flow != work.flow);
         if is_other_choice {
-            self.picked = None;
+            (self.picked, self.acts) = (None, ACTS);
             self.to_open = None;
             self.to_reveal = true;
             self.graph.update(cx, |graph, cx| {
@@ -253,7 +260,7 @@ impl AgentGraph {
     /// F(desktop.agents.watch) `GO_TO_STEP`: picks a step of the graph shown, in the drawing or among those that are not
     /// in it, and takes the keyboard there.
     pub(crate) fn open(&mut self, step: SharedString, cx: &mut Context<'_, Self>) {
-        self.picked = Some(step.clone());
+        (self.picked, self.acts) = (Some(step.clone()), ACTS);
         self.to_open = Some(step);
         self.to_reveal = true;
         self.graph.update(cx, GraphView::take_keyboard);
@@ -288,7 +295,8 @@ impl AgentGraph {
         }
         let graph = self.graph.read(cx);
         let drawn = graph.focus_handle(cx);
-        std::iter::once((drawn.clone(), drawn)).chain(graph.detail_place()).collect()
+        let places = std::iter::once((drawn.clone(), drawn)).chain(graph.detail_place());
+        places.chain(self.aside.place()).collect()
     }
 
     /// Lights the steps, and says who is at each and how.
@@ -430,8 +438,7 @@ impl AgentGraph {
             }
         };
         let version = if let Pin::Version(version) = pin { version } else { VERSION.to_owned() };
-        let start = json!({ "position": { "line": 0, "character": 0 } });
-        let answer = language.update(cx, |language, _| language.ask_about_or_why(&found.file, "delurio/model", start));
+        let answer = language.update(cx, |language, _| language.ask_for_flow(&found.file));
         self.asking = Some(cx.spawn(async move |view, cx| {
             let answer = answer.await;
             // a view that is gone draws nothing
@@ -481,49 +488,101 @@ impl AgentGraph {
         steps.into_iter().filter(|step| !graph.has_step(step)).collect()
     }
 
+    /// Has a button for each of these steps, and for each act listed of the one picked.
+    fn hold_aside(&mut self, steps: &[SharedString], window: &mut Window, cx: &mut Context<'_, Self>) {
+        let mut buttons: Vec<SharedString> = steps.iter().map(|step| button_of(step)).collect();
+        if let (Some(picked), Some(shown)) = (self.picked.as_ref().filter(|picked| steps.contains(picked)), &self.shown)
+        {
+            let mut acts = shown.work.about(picked).map(|deed| button_of(&deed.act));
+            buttons.extend(acts.by_ref().take(self.acts));
+            buttons.extend(acts.next().map(|_| MORE));
+        }
+        let drawing = self.graph.read(cx).focus_handle(cx);
+        self.aside.hold(&buttons, &drawing, window, cx);
+    }
+
     /// The steps that are not in the drawing, by the name the record has for them. The one picked has its acts under it.
-    fn list_of(&self, steps: Vec<SharedString>, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
+    fn list_of(&self, steps: Vec<SharedString>, window: &Window, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
         let shown = self.shown.as_ref();
-        let item = |(at, step): (usize, SharedString)| {
+        let item = |step: SharedString| {
             let Some(Shown { agent, work, .. }) = shown else { return div().into_any_element() };
             let is_picked = self.picked.as_ref() == Some(&step);
             let kinds = work.kinds_at(&step).into_iter().map(|kind| works_at(kind, agent, &step));
             let name = kinds.map(String::from).collect::<Vec<_>>().join(". ");
-            let done = work.about(&step).filter(|_| is_picked).enumerate().map(|(nth, deed)| {
-                // the steps are in one list, and a button's id is its own in all of it
-                let id = SharedString::from(format!("aside-act-{at}-{nth}"));
-                let (act, view) = (deed.act.clone(), cx.entity());
-                let again = act.clone();
-                let button = Button::new(id).small().ghost().label(said(deed, &work.flow));
-                let button = button.on_click(cx.listener(move |_, _, _, cx| cx.emit(Opened(act.clone()))));
-                // GPUI would click where it was drawn, and out of sight that is on nothing
-                let button = Reached(button).on_a11y_action(accesskit::Action::Click, move |_, _, cx| {
-                    view.update(cx, |_, cx| cx.emit(Opened(again.clone())));
-                });
-                div().id(("aside-act", nth)).role(Role::ListItem).pl_4().child(button.0)
+            let about = || work.about(&step).filter(|_| is_picked);
+            let done = about().take(self.acts).map(|deed| {
+                let act = deed.act.clone();
+                let open = move |_: &mut Self, cx: &mut Context<'_, Self>| cx.emit(Opened(act.clone()));
+                let id = button_of(&deed.act);
+                let button = self.button(&id, |button| button.label(said(deed, &work.flow)), open, cx);
+                div().id(id).role(Role::ListItem).pl_4().child(button)
             });
-            let acts = div().id(("aside-acts", at)).role(Role::List).aria_label(words!("Step.acts")).children(done);
-            let button = Button::new(("aside-step", at)).small().ghost().label(name).toggled(is_picked);
-            let button = button.on_click(cx.listener(move |view, _, _, cx| {
-                // F(desktop.agents.watch) `PICK_LIT_STEP`
+            let acts = div().id(SharedString::from(format!("acts at {step}"))).role(Role::List);
+            let acts = acts.aria_label(words!("Step.acts")).children(done);
+            let left = about().count().saturating_sub(self.acts);
+            let more = (left > 0).then(|| {
+                let more = |view: &mut Self, cx: &mut Context<'_, Self>| {
+                    view.acts += ACTS;
+                    cx.notify();
+                };
+                let words = words!("Resting.more", count = left.min(ACTS));
+                div().pl_4().child(self.button(&MORE, |button| button.label(words), more, cx))
+            });
+            let id = button_of(&step);
+            // F(desktop.agents.watch) `PICK_LIT_STEP`
+            let pick = move |view: &mut Self, cx: &mut Context<'_, Self>| {
                 view.picked = if view.picked.as_ref() == Some(&step) { None } else { Some(step.clone()) };
+                view.acts = ACTS;
                 cx.notify();
-            }));
-            let item = div().id(("aside", at)).role(Role::ListItem).flex().flex_col().items_start();
-            item.child(button).when(is_picked, |item| item.child(acts)).into_any_element()
+            };
+            let button = self.button(&id, |button| button.label(name).toggled(is_picked), pick, cx);
+            let item = div().id(id).role(Role::ListItem).flex().flex_col().items_start();
+            item.child(button).when(is_picked, |item| item.child(acts)).children(more).into_any_element()
         };
         let name = words!("Graph.notDrawn");
         let list = div().id("steps-aside").role(Role::List).aria_label(name.clone()).test_support();
-        let list = list.flex().flex_col().children(steps.into_iter().enumerate().map(item));
-        let whole = div().id("steps-aside-whole").flex_none().max_h(relative(0.4)).overflow_y_scroll();
+        let list = list.flex().flex_col().children(steps.into_iter().map(item));
+        let whole = self.aside.frame(div().id("steps-aside-whole"), window, cx).flex_none().max_h(relative(0.4));
         // a screen reader has these words as the list's name
         whole.px_4().py_2().text_sm().child(div().font_weight(FontWeight::SEMIBOLD).child(name)).child(list)
     }
+
+    /// A button among those steps, pressed out of sight too.
+    fn button(
+        &self,
+        id: &SharedString,
+        as_it_is: impl FnOnce(Button) -> Button,
+        press: impl Fn(&mut Self, &mut Context<'_, Self>) + 'static,
+        cx: &Context<'_, Self>,
+    ) -> AnyElement {
+        let Some(place) = self.aside.button(id) else { return div().into_any_element() };
+        let press = Rc::new(press);
+        let (again, view) = (press.clone(), cx.entity());
+        let button = as_it_is(Button::new(id.clone()).small().ghost()).track_focus(place);
+        let button = button.on_click(cx.listener(move |view, _, _, cx| press(view, cx)));
+        // GPUI would click where it was drawn, and out of sight that is on nothing
+        let button = Reached(button).on_a11y_action(accesskit::Action::Click, move |_, _, cx| {
+            view.update(cx, |view, cx| again(view, cx));
+        });
+        self.aside.around(button.0, place).into_any_element()
+    }
 }
 
+/// What the button about a step or an act is told from the others by.
+fn button_of(about: &str) -> SharedString {
+    format!("aside {about}").into()
+}
+
+/// The button that lists more acts.
+const MORE: SharedString = SharedString::new_static("more acts aside");
+/// How many acts about a step are listed, and how many more at each press of that.
+const ACTS: usize = 100;
+
 impl Render for AgentGraph {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let whole = div().size_full().flex().flex_col();
+        let aside = self.not_drawn(cx);
+        self.hold_aside(&aside, window, cx);
         let Some(Shown { work, .. }) = &self.shown else {
             return whole.child(warning("graph-unknown", words!("Graph.unknown"), cx));
         };
@@ -532,8 +591,7 @@ impl Render for AgentGraph {
         let is_folders = is_drawn && self.copy.as_ref().is_some_and(|copy| !copy.is_own);
         let copy = is_folders.then(|| text("folder-copy", words!("Graph.folderCopy", worktree = work.worktree)));
         let legend = is_drawn.then(|| text("legend", words!("Graph.legend")).text_color(cx.theme().muted_foreground));
-        let aside = self.not_drawn(cx);
-        let aside = (!aside.is_empty()).then(|| self.list_of(aside, cx));
+        let aside = (!aside.is_empty()).then(|| self.list_of(aside, window, cx));
         let graph = div().min_h(px(0.)).border_t_1().border_color(cx.theme().border).child(self.graph.clone());
         // what is said in its place is short, and the steps come under that
         let graph = if is_drawn || aside.is_none() { graph.flex_1() } else { graph.flex_none().h(px(64.)) };

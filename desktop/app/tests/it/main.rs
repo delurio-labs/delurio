@@ -25,6 +25,7 @@ mod language;
 mod menus;
 mod panels;
 mod rename;
+mod screens;
 mod settings;
 mod start;
 mod support;

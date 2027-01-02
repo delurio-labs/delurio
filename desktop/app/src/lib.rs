@@ -44,6 +44,7 @@ mod rename;
 mod rows;
 mod saving;
 mod scene;
+mod scrolled;
 pub mod settings;
 pub mod settings_window;
 mod spans;
@@ -76,6 +77,7 @@ pub fn init(cx: &mut App) {
     settings_window::init(cx);
     agents::init(cx);
     lists::init(cx);
+    scrolled::init(cx);
     act_view::init(cx);
     commands::init(cx);
 }

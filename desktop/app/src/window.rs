@@ -248,12 +248,20 @@ impl MainView {
         cx: &mut Context<'_, Self>,
     ) -> Task<io::Result<()>> {
         let path = path.into();
-        let folder = self.folder.clone();
+        let (folder, screen) = (self.folder.clone(), self.screen);
         cx.spawn_in(window, async move |view, cx| {
             let name = path.clone();
             let file = cx.background_spawn(async move { folder.read(&name) }).await?;
             // a window closed meanwhile has no use for it
-            let _ = view.update_in(cx, |view, window, cx| view.open_file(path, file, window, cx));
+            let _ = view.update_in(cx, |view, window, cx| {
+                if view.screen == screen {
+                    return view.open_file(path, file, window, cx);
+                }
+                // the person went on to another screen meanwhile, and is not taken from it
+                let open = view.file(&path, cx).cloned();
+                let file = open.unwrap_or_else(|| view.add_file(path, file, window, cx));
+                view.bring_forward(&file, window, cx);
+            });
             Ok(())
         })
     }
@@ -904,7 +912,10 @@ impl MainView {
                     panel.list(rows, words!("References.none"), cx);
                     panel.go_to_first(cx);
                 });
-                view.go_to(Side::References, window, cx);
+                // the person may have gone on to a screen, and is not taken from it
+                if view.screen.is_none() {
+                    view.go_to(Side::References, window, cx);
+                }
             });
         })
         .detach();
