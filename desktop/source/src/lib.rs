@@ -1,12 +1,13 @@
 //! The folders the desktop editor opens. A [`Folder`] is one of them: its files as the language engine reads them, and
 //! the parts its check runs in; a [`Place`] lists its files ([`Listing`]), reads and saves them ([`File`]), and is watched
-//! for changes ([`Watch`]).
+//! for changes ([`Watch`]); its flows are found by what they call themselves ([`FlowFile`]).
 //! [`Pins`] says which version of delurio each of its files is pinned to, and [`OwnCopy`] is the one installed in it.
 //! What is edited and not saved is kept in a [`Journal`], the folders opened before are [`Recents`], and [`git`] says
 //! what it knows of a folder. The person's [`Settings`] and the days they saved on ([`SaveDays`]) are kept here too.
 //! [`Releases`] fetches a version that is pinned. Nothing here draws, and opening a folder runs none of its code.
 
 mod file;
+mod flows;
 pub mod git;
 mod journal;
 mod listing;
@@ -30,6 +31,7 @@ use delurio_core::sources::{Disk, Sources};
 use delurio_lang::Workspace;
 
 pub use file::{File, ReadOnly};
+pub use flows::FlowFile;
 pub use journal::{Edits, Journal};
 pub use listing::{Entry, Listing};
 pub use own_copy::OwnCopy;

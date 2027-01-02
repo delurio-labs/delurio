@@ -88,6 +88,11 @@ pub(crate) enum Judge {
 }
 
 impl Judge {
+    /// What reads the graphs of a worktree with this pin that no window judges. Nothing was chosen for it.
+    pub(crate) fn of_pin(pin: &Pin, cx: &App) -> Self {
+        Self::of(pin, None, cx)
+    }
+
     fn of(pin: &Pin, chosen: Option<&Chosen>, cx: &App) -> Self {
         let Pin::Version(version) = pin else { return Self::App };
         if version == VERSION {
@@ -560,6 +565,23 @@ impl MainView {
             }
         }
     }
+}
+
+/// Has a release come that a worktree pins, when this app fetches any. It goes on asking for as long as the computer is
+/// offline, and ends with the task. That the release came is seen by [`Judge::of_pin`].
+pub(crate) fn fetch(version: &str, cx: &App) -> Option<Task<()>> {
+    if never_fetched(version, cx).is_some() {
+        return None;
+    }
+    let Fetch(fetch) = cx.try_global::<Fetch>()?;
+    let (fetch, version, from) = (fetch.clone(), version.to_owned(), settings::now(cx).releases);
+    let background = cx.background_executor().clone();
+    Some(cx.background_spawn(async move {
+        background.timer(PIN_STAYS).await;
+        while fetch(&version, &from) == Err(NotFetched::Offline) {
+            background.timer(OFFLINE_AGAIN).await;
+        }
+    }))
 }
 
 /// Why this app does not even ask for a release, when it does not.

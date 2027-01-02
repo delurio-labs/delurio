@@ -12,3 +12,4 @@ expression: "desk.tree_of(\"Main\").split_once(\"Heading\").expect(\"it has a ti
   Label value="Why: Two orders were lost"
   Label value="Changing code for 2 minutes."
   Label value="Works in shop."
+  Status "No graph is known for this agent's work. It has been asked for its evidence." value="No graph is known for this agent's work. It has been asked for its evidence."

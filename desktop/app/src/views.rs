@@ -267,7 +267,7 @@ impl MainView {
     /// F(desktop.agents.watch) `SHOW_VIEW`: brings the files back, in the view they were in.
     pub(crate) fn leave_screen(&mut self, cx: &mut Context<'_, Self>) {
         if self.screen.take() == Some(Screen::Agents) {
-            self.agents.update(cx, |agents, _| agents.hide());
+            self.agents.update(cx, AgentsView::hide);
         }
         cx.notify();
     }

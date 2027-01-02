@@ -5,10 +5,10 @@
 #[expect(dead_code, reason = "the other tests use the rest of it")]
 mod support;
 
-use std::{collections::BTreeMap, panic};
+use std::{collections::BTreeMap, panic, time::Duration};
 
 use delurio_desktop::{agents, crash, diagnostics, logs, settings};
-use delurio_record::{Checkout, Kind, NewAct, Record, Who};
+use delurio_record::{Checkout, How, Kind, NewAct, Record, Touch, Who};
 use gpui_kit::{TestAppContext, accesskit::Action};
 
 use support::Desk;
@@ -62,13 +62,25 @@ async fn the_app_is_read_in_turkish_from_the_moment_it_is_chosen(cx: &mut TestAp
     let who = Who { agent: "Codex".to_owned(), session: "a".to_owned(), ..Who::default() };
     let (kind, checkout) = (Kind::ChangesCode, Checkout::of(&shop));
     let act = NewAct { who, kind, checkout, places: Vec::new(), touches: Vec::new(), citations: Vec::new() };
-    record.act(act).expect("it is kept");
-    cx.update(|cx| agents::read_from(record, cx));
+    record.act(act.clone()).expect("it is kept");
+    let shown = record.clone();
+    cx.update(|cx| agents::read_from(shown, cx));
     desk.press(&support::main_key("shift-a"));
     let tree = desk.tree();
     let codex = "ListBoxOption \"Codex: İşinin ne olduğunu söylemedi. Bir dakikadan kısa süredir kod değiştiriyor, shop içinde. \
                  Bir eylemi delilsiz\"";
     assert!(tree.contains(codex), "{tree}");
+    assert_turkish(&tree, &english);
+    assert!(tree.contains("Bu ajanın işinin hangi grafla ilgili olduğu bilinmiyor."), "{tree}");
+    let touch = Touch { flow: "shop.pay".to_owned(), step: Some("asked".to_owned()), how: How::Citation };
+    record.act(NewAct { touches: vec![touch], ..act }).expect("it is kept");
+    desk.cx.executor().advance_clock(Duration::from_secs(1));
+    desk.draw();
+    let step = desk.node("Button", "asked. Codex kodunu değiştiriyor");
+    desk.ask(Action::Click, step);
+    let tree = desk.tree();
+    assert!(tree.contains("shop.pay artık depoda yok; bu yüzden çizilemiyor."), "{tree}");
+    assert!(tree.contains("List \"Bu adımla ilgili yaptıkları\""), "{tree}");
     assert_turkish(&tree, &english);
     window.click("language-en");
     desk.draw();

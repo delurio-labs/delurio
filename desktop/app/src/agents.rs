@@ -5,7 +5,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -42,6 +43,48 @@ pub(crate) enum Status {
     Gone(SystemTime),
 }
 
+/// Something an agent did about a graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Deed {
+    pub(crate) kind: Kind,
+    pub(crate) at: SystemTime,
+    /// The file it was done in, from the worktree's folder; none for a test of the running app.
+    pub(crate) path: Option<SharedString>,
+    /// The steps of the graph it is about, by their ids. None when only the graph is known (D:act-step-never-invented).
+    pub(crate) steps: Vec<SharedString>,
+}
+
+/// What an agent did about one graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Work {
+    /// The flow's id.
+    pub(crate) flow: SharedString,
+    /// The worktree it was last done in, and how that is called.
+    pub(crate) folder: PathBuf,
+    pub(crate) worktree: SharedString,
+    /// The newest first.
+    pub(crate) deeds: Vec<Deed>,
+}
+
+impl Work {
+    /// The steps it is about, each once, the one worked at last first.
+    pub(crate) fn steps(&self) -> Vec<SharedString> {
+        let mut seen = BTreeSet::new();
+        self.deeds.iter().flat_map(|deed| &deed.steps).filter(|step| seen.insert(*step)).cloned().collect()
+    }
+
+    /// What was done about a step, the newest first.
+    pub(crate) fn about(&self, step: &str) -> impl Iterator<Item = &Deed> {
+        self.deeds.iter().filter(move |deed| deed.steps.iter().any(|of| of == step))
+    }
+
+    /// The kinds of work on a step, always in one order.
+    pub(crate) fn kinds_at(&self, step: &str) -> Vec<Kind> {
+        let all = [Kind::EditsGraph, Kind::ChangesCode, Kind::Reviews, Kind::Tests];
+        all.into_iter().filter(|kind| self.about(step).any(|deed| deed.kind == *kind)).collect()
+    }
+}
+
 /// One session of an agent program.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Agent {
@@ -58,9 +101,21 @@ pub(crate) struct Agent {
     pub(crate) status: Status,
     /// Whether one of its acts rests on nothing.
     pub(crate) lacks_evidence: bool,
+    /// What it did about each graph, in the order it came to them: one it comes to later moves none of the others.
+    pub(crate) works: Arc<Vec<Work>>,
 }
 
 impl Agent {
+    /// What it did about the graph it was at last.
+    pub(crate) fn last_work(&self) -> Option<&Work> {
+        // of equals, the one it came to last
+        self.works.iter().max_by_key(|work| work.deeds.first().map(|deed| deed.at))
+    }
+
+    pub(crate) fn work_on(&self, flow: &str) -> Option<&Work> {
+        self.works.iter().find(|work| work.flow == flow)
+    }
+
     pub(crate) fn is_subagent(&self) -> bool {
         self.parent.is_some()
     }
@@ -130,7 +185,38 @@ fn agent(acts: &[&Act], is_left: impl Fn(&Act) -> bool) -> Option<Agent> {
         worktree: name_of(&newest.checkout),
         status: status(acts, is_left),
         lacks_evidence: acts.iter().any(|act| act.evidence.is_empty()),
+        works: Arc::new(works(acts)),
     })
+}
+
+/// What a session did about each graph, from its acts, newest first.
+fn works(acts: &[&Act]) -> Vec<Work> {
+    let mut works: Vec<Work> = Vec::new();
+    let mut places: BTreeMap<&str, usize> = BTreeMap::new();
+    for act in acts.iter().rev() {
+        let flows: BTreeSet<_> = act.touches.iter().map(|touch| touch.flow.as_str()).collect();
+        for flow in flows {
+            let of_it = act.touches.iter().filter(|touch| touch.flow == flow);
+            let deed = Deed {
+                kind: act.kind,
+                at: moment(act.started_at),
+                path: act.places.first().map(|place| plain(&place.path)),
+                steps: of_it.filter_map(|touch| touch.step.clone()).map(Into::into).collect(),
+            };
+            let at = *places.entry(flow).or_insert(works.len());
+            let (folder, worktree) = (PathBuf::from(&act.checkout.folder), name_of(&act.checkout));
+            if let Some(work) = works.get_mut(at) {
+                (work.folder, work.worktree) = (folder, worktree);
+                work.deeds.push(deed);
+            } else {
+                works.push(Work { flow: flow.to_owned().into(), folder, worktree, deeds: vec![deed] });
+            }
+        }
+    }
+    for work in &mut works {
+        work.deeds.reverse();
+    }
+    works
 }
 
 /// What a session does now, or when it ended, from its acts, newest first.

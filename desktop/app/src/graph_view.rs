@@ -129,6 +129,23 @@ pub struct Mark {
     pub words: SharedString,
 }
 
+/// What is said of the work at a step beside the drawing, once the step is chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AtStep {
+    /// Who works at it and how, or that nobody does.
+    pub(crate) who: Vec<SharedString>,
+    /// What was done about it, a line each.
+    pub(crate) done: Vec<SharedString>,
+}
+
+/// The work at every step of a flow, where a view is of that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AtSteps {
+    pub(crate) steps: BTreeMap<String, AtStep>,
+    /// What is said of a step that is not among them.
+    pub(crate) idle: SharedString,
+}
+
 /// What the person did in the view. A place is that of a step or a transition in the flow's text.
 #[derive(Clone, Debug)]
 pub enum Did {
@@ -225,6 +242,9 @@ pub struct GraphView {
     /// Where the keyboard is, among the drawing's named parts.
     keyboard: usize,
     marks: Rc<BTreeMap<String, SharedString>>,
+    work: Option<Rc<AtSteps>>,
+    /// The steps to bring into view with the drawing that is on its way.
+    to_bring: Vec<String>,
     held: Option<Held>,
     steps: Rc<RefCell<Steps>>,
     /// The text of the flow shown last, its drawing done or not.
@@ -264,6 +284,8 @@ impl GraphView {
             chosen: None,
             keyboard: 0,
             marks: Rc::default(),
+            work: None,
+            to_bring: Vec::new(),
             held: None,
             steps: Rc::default(),
             source: None,
@@ -362,6 +384,7 @@ impl GraphView {
         self.confirmed = SystemTime::now();
         self.place_findings();
         self.follow_now();
+        self.bring();
     }
 
     /// Says why the flow cannot be drawn as it is now. The last drawing that was right stays, and says its age.
@@ -543,6 +566,7 @@ impl GraphView {
     pub fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<'_, Self>) {
         self.scene = None;
         self.laying = None;
+        self.to_bring.clear();
         self.chosen = None;
         self.stale = None;
         // the caret is followed anew once there is a drawing
@@ -572,12 +596,57 @@ impl GraphView {
         }
     }
 
-    /// Brings these steps into view together, from further away when they are far from each other.
+    /// Brings these steps into view together, from further away when they are far from each other. While a drawing is on
+    /// its way, they are those of that one.
     pub fn bring_into_view(&mut self, steps: &[&str], cx: &mut Context<'_, Self>) {
-        if let Some(place) = self.scene.as_ref().and_then(|scene| scene.place_of(steps)) {
+        self.to_bring = steps.iter().map(|step| (*step).to_owned()).collect();
+        if self.laying.is_none() {
+            self.bring();
+        }
+        cx.notify();
+    }
+
+    fn bring(&mut self) {
+        let steps = std::mem::take(&mut self.to_bring);
+        let steps: Vec<_> = steps.iter().map(String::as_str).collect();
+        if let Some(place) = self.scene.as_ref().and_then(|scene| scene.place_of(&steps)) {
             self.eye.to_show.set(Some(place));
+        }
+    }
+
+    /// Says the work at the steps in their detail, or none of it.
+    pub(crate) fn set_work(&mut self, work: Option<AtSteps>, cx: &mut Context<'_, Self>) {
+        if self.work.as_deref() != work.as_ref() {
+            self.work = work.map(Rc::new);
             cx.notify();
         }
+    }
+
+    /// What is said of the work at a part: of a transition nothing.
+    pub(crate) fn work_at(&self, part: Part) -> Option<AtStep> {
+        let (work, step) = (self.work.as_ref()?, self.scene.as_ref()?.step_of(part)?);
+        let idle = || AtStep { who: vec![work.idle.clone()], done: Vec::new() };
+        Some(work.steps.get(step).cloned().unwrap_or_else(idle))
+    }
+
+    /// Chooses none, with nobody told: what was chosen was of another drawing.
+    pub(crate) fn forget_choice(&mut self, cx: &mut Context<'_, Self>) {
+        self.chosen = None;
+        cx.notify();
+    }
+
+    /// Whether the drawing has this step. It has none while there is no drawing.
+    pub(crate) fn has_step(&self, step: &str) -> bool {
+        self.scene.as_ref().is_some_and(|scene| scene.box_of(step).is_some())
+    }
+
+    pub(crate) fn has_drawing(&self) -> bool {
+        self.scene.is_some()
+    }
+
+    /// Whether a drawing is on its way.
+    pub(crate) fn is_laying(&self) -> bool {
+        self.laying.is_some()
     }
 
     /// The step that is chosen, by its id.

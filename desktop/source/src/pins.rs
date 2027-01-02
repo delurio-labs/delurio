@@ -58,6 +58,19 @@ impl Pins {
         Self { folders, above: above(&place.path) }
     }
 
+    /// What [`Self::of`] tells of one file as it is on disk, without a look at the rest of the folder.
+    #[must_use]
+    pub fn of_file(place: &Place, file: &str) -> (String, Pin) {
+        let mut at = file;
+        loop {
+            at = at.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let folder = place.path.join(at);
+            if at.is_empty() || [".git", config::FILE].iter().any(|name| folder.join(name).exists()) {
+                return (at.to_owned(), pin_of(&utf8(&folder)));
+            }
+        }
+    }
+
     /// The folder whose pin a file is held to, by its path from this one, and that pin.
     #[must_use]
     pub fn of(&self, file: &str) -> (&str, &Pin) {
@@ -198,6 +211,10 @@ mod tests {
         assert_eq!(pins.of("apps/ödeme/graphs/pay/flow.yaml"), ("apps/ödeme", &version("0.28.0")));
         assert_eq!(pins.of("apps/ödeme/delurio.yaml"), ("apps/ödeme", &version("0.28.0")));
         assert_eq!(pins.of("apps/ödeme-2/flow.yaml"), ("", &version("0.29.0")));
+        for file in ["graphs/order/flow.yaml", "apps/ödeme/graphs/pay/flow.yaml", "apps/broken/a", "vendor/other/a"] {
+            let (folder, pin) = Pins::of_file(&place, file);
+            assert_eq!((folder.as_str(), &pin), pins.of(file), "{file}");
+        }
         assert_eq!(pins.of("apps/broken/flow.yaml"), ("apps/broken", &Pin::Broken));
         // a repository within this one is held to nothing of it
         assert_eq!(pins.of("vendor/other/flow.yaml"), ("vendor/other", &Pin::None));
