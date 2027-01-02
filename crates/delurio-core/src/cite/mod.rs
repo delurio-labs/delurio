@@ -1,9 +1,10 @@
 //! Citations: a part of a graph named from outside it (SPEC.md §16), and the one resolver behind `delurio cite` and
 //! what `check` holds. This module reads the forms, in a text or as one argument; `graphs` finds what a citation names
 //! in a project's graphs, or the names nearest to it; `clause` gives a part's text, digest and steps; `at` finds the
-//! parts that lines of a graph file are in; `hold` is `check`'s three rules.
+//! parts that lines of a graph file are in, and `blocks` the functions of a file of code; `hold` is `check`'s three rules.
 
 pub mod at;
+pub mod blocks;
 pub mod clause;
 pub mod graphs;
 pub mod hold;

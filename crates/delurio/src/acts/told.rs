@@ -1,155 +1,45 @@
 //! An act as it is told: its fields by the domain's names (D:AgentAct, D:ActEvidence), the four answers under its
 //! evidence, and both as text.
 
-use std::collections::HashMap;
-
-use delurio_core::cite::clause::digest;
-use delurio_core::cite::graphs::Graphs;
 use delurio_core::cite::{Space, spelled};
-use delurio_core::nodepath::join2;
 use delurio_record::{
-    Act, Clause, EndedBy, Evidence, Found, GivenBy, Judge, Kind, Link, Place, ReadHow, Reading, Readings, Rests, Time,
-    Touch,
+    Act, Answer, Answers, Clause, EndedBy, Evidence, Found, GivenBy, Judge, Kind, Link, Place, ReadHow, Rests, Time,
+    Touch, Verdict,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 
-use crate::affected::under;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// the answers of a clause as `--json` writes them
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum Answer {
-    Yes,
-    No,
-    /// nothing tells
-    Unknown,
-}
-
-/// What is told of a clause an act rests on, at each reading. Whether the repository does what it says is the fourth,
-/// the evidence's own `result`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Answers {
-    /// does the graph still have it
-    pub exists: Answer,
-    /// did its session read this very text before the act: yes, or nothing shows it (D:read-before-only-when-kept)
-    pub read_before: Answer,
+struct ToldAnswers {
+    exists: Answer,
+    read_before: Answer,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub read_at: Option<String>,
+    read_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub read_how: Option<ReadHow>,
-    /// is its text the one the act met (D:evidence-goes-stale)
-    pub same: Answer,
-    #[serde(skip)]
-    result: Option<Found>,
+    read_how: Option<ReadHow>,
+    same: Answer,
 }
 
-/// Tells the answers, each act's from the graphs of its own worktree, and where that is gone from the asking one's.
-pub(crate) struct Answerer<'a> {
-    here: &'a str,
-    /// the graphs' folders from a worktree's root: the same in each
-    folders: Vec<String>,
-    graphs: HashMap<String, Graphs>,
-    readings: HashMap<(String, String), Reading>,
-}
-
-impl<'a> Answerer<'a> {
-    pub fn new(here: &'a str, folders: &[String], readings: &Readings) -> Self {
-        // readings that cannot be read take no answer away: that there was one is kept with the evidence
-        let all = readings.all().unwrap_or_default();
-        Self {
-            here,
-            folders: folders.iter().map(|f| under(here, f)).collect(),
-            graphs: HashMap::new(),
-            readings: all.into_iter().map(|r| ((r.session.clone(), r.id.clone()), r)).collect(),
-        }
-    }
-
-    /// one for each piece of evidence that is a clause, in their order, and the worktree whose graphs told them
-    pub fn answers(&mut self, act: &Act) -> (Vec<Answers>, String) {
-        let from = if act.checkout.is_there() { act.checkout.folder.as_str() } else { self.here };
-        let folders = &self.folders;
-        // where no graphs are asked of, whether they have a clause is not known, and it is not said to be gone
-        let is_asked = !folders.is_empty();
-        let graphs = self
-            .graphs
-            .entry(from.to_string())
-            .or_insert_with(|| Graphs::under(&folders.iter().map(|f| join2(from, f)).collect::<Vec<_>>(), false));
-        let mut out = Vec::new();
-        for evidence in &act.evidence {
-            let Rests::Clause { clause, clause_digest, .. } = &evidence.rests else { continue };
-            let yes = |is: bool| if is { Answer::Yes } else { Answer::No };
-            let (exists, same) = match graphs.clause(&clause.graph, &clause.kind, &clause.name) {
-                Ok(Some(named)) => (Answer::Yes, yes(digest(&named) == *clause_digest)),
-                Ok(None) if is_asked => (Answer::No, Answer::Unknown),
-                Ok(None) | Err(_) => (Answer::Unknown, Answer::Unknown),
-            };
-            let reading =
-                evidence.read_id.as_ref().and_then(|id| self.readings.get(&(act.who.session.clone(), id.clone())));
-            out.push(Answers {
-                exists,
-                read_before: if evidence.read_id.is_some() { Answer::Yes } else { Answer::Unknown },
-                read_at: reading.map(|r| text_of(r.at)),
-                read_how: reading.map(|r| r.how),
-                same,
-                result: evidence.judgement.as_ref().map(|j| j.result),
-            });
-        }
-        (out, from.to_string())
+impl ToldAnswers {
+    fn of(answers: &Answers) -> Self {
+        let &Answers { exists, read_before, read_at, read_how, same, .. } = answers;
+        Self { exists, read_before, read_at: read_at.map(text_of), read_how, same }
     }
 }
 
-/// Whether an act's evidence holds, in one word: every clause it rests on is there, is the text the act met, and was
-/// found to be what the repository does. The worst of its clauses says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Verdict {
-    Holds,
-    /// the graph says nothing of what was done
-    GraphSilent,
-    /// nobody has checked yet
-    NotJudged,
-    /// the graph cannot be read
-    NotKnown,
-    /// a clause changed since, or is gone
-    Stale,
-    Differs,
-    /// a graph's edit that rests on a word or on the app, of which these questions are not asked
-    OutsideTheGraph,
-    NoEvidence,
-}
-
-impl Verdict {
-    pub fn of(act: &Act, answers: &[Answers]) -> Self {
-        if act.evidence.is_empty() {
-            return Verdict::NoEvidence;
-        }
-        answers.iter().map(Self::of_clause).max().unwrap_or(Verdict::OutsideTheGraph)
-    }
-
-    fn of_clause(answers: &Answers) -> Self {
-        match (answers.exists, answers.same, answers.result) {
-            (Answer::No, ..) | (_, Answer::No, _) => Verdict::Stale,
-            (_, _, Some(Found::Differs)) => Verdict::Differs,
-            (Answer::Unknown, ..) | (_, Answer::Unknown, _) => Verdict::NotKnown,
-            (_, _, None) => Verdict::NotJudged,
-            (_, _, Some(Found::GraphSilent)) => Verdict::GraphSilent,
-            (_, _, Some(Found::Agrees)) => Verdict::Holds,
-        }
-    }
-
-    fn said(self) -> &'static str {
-        match self {
-            Verdict::Holds => "evidence holds",
-            Verdict::GraphSilent => "the graph says nothing of it",
-            Verdict::NotJudged => "not checked yet",
-            Verdict::NotKnown => "not known: its graph cannot be read",
-            Verdict::Stale => "evidence is stale",
-            Verdict::Differs => "does not do what the graph says",
-            Verdict::OutsideTheGraph => "rests on what the graph follows",
-            Verdict::NoEvidence => "no evidence",
-        }
+fn said(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Holds => "evidence holds",
+        Verdict::GraphSilent => "the graph says nothing of it",
+        Verdict::NotJudged => "not checked yet",
+        Verdict::NotKnown => "not known: its graph cannot be read",
+        Verdict::Stale => "evidence is stale",
+        Verdict::Differs => "does not do what the graph says",
+        Verdict::OutsideTheGraph => "rests on what the graph follows",
+        Verdict::NoEvidence => "no evidence",
     }
 }
 
@@ -181,7 +71,7 @@ struct ToldEvidence<'a> {
     judged_in_session: Option<&'a str>,
     judged_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    answers: Option<Answers>,
+    answers: Option<ToldAnswers>,
 }
 
 /// an act as `--json` writes it, by the domain's names
@@ -294,7 +184,7 @@ fn told_evidence(e: &Evidence, answers: Option<Answers>) -> ToldEvidence<'_> {
         judged_by: judged.map(|j| j.judged_by),
         judged_in_session: judged.and_then(|j| j.judged_in_session.as_deref()),
         judged_at: judged.map(|j| text_of(j.at)),
-        answers,
+        answers: answers.as_ref().map(ToldAnswers::of),
     }
 }
 
@@ -401,7 +291,7 @@ pub(crate) fn short(told: &Told<'_>) -> String {
         out += &format!("  and {} more places\n", told.places.len() - PLACES);
     }
     out += &format!("  {}\n", steps(told.touches));
-    out + &told.verdict.map(|v| format!("  {}\n", v.said())).unwrap_or_default()
+    out + &told.verdict.map(|v| format!("  {}\n", said(v))).unwrap_or_default()
 }
 
 /// everything of one act
@@ -496,27 +386,6 @@ fn evidence(e: &ToldEvidence<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn answers(exists: Answer, same: Answer, result: Option<Found>) -> Answers {
-        Answers { exists, read_before: Answer::Unknown, read_at: None, read_how: None, same, result }
-    }
-
-    #[test]
-    fn evidence_holds_only_when_nothing_speaks_against_it() {
-        use Answer::{No, Unknown, Yes};
-        let of = |e, s, r| Verdict::of_clause(&answers(e, s, r));
-        assert_eq!(of(Yes, Yes, Some(Found::Agrees)), Verdict::Holds);
-        assert_eq!(of(Yes, Yes, None), Verdict::NotJudged);
-        assert_eq!(of(Yes, Yes, Some(Found::Differs)), Verdict::Differs);
-        assert_eq!(of(Yes, Yes, Some(Found::GraphSilent)), Verdict::GraphSilent);
-        // a judgement of a text that is no longer the graph's says nothing of the one that is
-        assert_eq!(of(Yes, No, Some(Found::Agrees)), Verdict::Stale);
-        assert_eq!(of(No, Unknown, Some(Found::Agrees)), Verdict::Stale);
-        assert_eq!(of(Unknown, Unknown, Some(Found::Agrees)), Verdict::NotKnown);
-        // the worst of several clauses says it
-        assert!(Verdict::Differs > Verdict::Stale && Verdict::Stale > Verdict::NotJudged);
-        assert!(Verdict::NotJudged > Verdict::Holds);
-    }
 
     #[test]
     fn a_clause_is_written_so_that_cite_finds_it() {

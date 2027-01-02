@@ -1621,6 +1621,7 @@ dependencies = [
 name = "delurio-record"
 version = "0.33.0"
 dependencies = [
+ "delurio-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

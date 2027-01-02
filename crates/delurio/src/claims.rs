@@ -6,9 +6,10 @@ use delurio_core::affected::Change;
 use delurio_core::affected::Tree;
 use delurio_core::check::count;
 use delurio_core::claims_change::{Answer, Finding, Said, answer_of, description_of, graphs_untouched, pending_added};
+use delurio_core::config::under;
 use delurio_core::nodepath::{cwd, join2, relative, resolve, resolve1};
 
-use crate::affected::{read_change, top_of, under};
+use crate::affected::{read_change, top_of};
 
 pub const CLAIMS_USAGE: &str =
     "  delurio claims [<folder>...] --base <ref> [--head <ref>] [--repo <checkout>] [--app <dir>] [--description <file>]

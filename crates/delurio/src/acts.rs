@@ -8,14 +8,17 @@ use std::path::Path;
 
 use delurio_core::cite::argument;
 use delurio_core::cite::graphs::{Graphs, Miss};
+use delurio_core::config::graph_folders;
 use delurio_core::nodepath::resolve1;
 use delurio_core::yaml::parsing_once;
-use delurio_record::{Act, Checkout, Clause, Erase, Kind, NotKept, Reader, Record, Rests, Time, session};
+use delurio_record::{
+    Act, Answer, Answerer, Answers, Checkout, Clause, Erase, Kind, NotKept, Reader, Record, Rests, Time, Verdict,
+    session,
+};
 use serde::Serialize;
 
 use crate::act::{Asked, print};
-use crate::steps::graph_folders;
-use told::{Answerer, Answers, Told, Verdict, day, heading, text_of};
+use told::{Told, day, heading, text_of};
 
 pub const ACTS_USAGE: &str = "  delurio acts [--last <n>] [--json]
     lists what agents did in this repository, in all its worktrees, newest first: 20 of them, or all with --json
@@ -72,7 +75,7 @@ impl Shares {
     fn count(&mut self, act: &Act, answers: &[Answers], verdict: Verdict) {
         self.acts += 1;
         self.step_known += usize::from(act.step_is_known());
-        self.read_before += usize::from(answers.iter().any(|a| a.read_before == told::Answer::Yes));
+        self.read_before += usize::from(answers.iter().any(|a| a.read_before == Answer::Yes));
         *match verdict {
             Verdict::NoEvidence => &mut self.no_evidence,
             Verdict::OutsideTheGraph => &mut self.outside_the_graph,

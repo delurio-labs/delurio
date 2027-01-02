@@ -4,19 +4,19 @@
 //! the graphs `delurio affected` names are, each with its step unknown: a step is never a likely one
 //! (D:act-step-never-invented).
 
-mod blocks;
 mod pieces;
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
-use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use delurio_core::affected::{Change, ChangeStatus, ChangedFile, GraphKind, Hunk, Known, Tree, inside, may_touch};
 use delurio_core::cite::at::{Written, parts_at, written};
+use delurio_core::cite::blocks::{Block, blocks, innermost};
 use delurio_core::cite::graphs::{Graphs, Miss, Named};
 use delurio_core::cite::{Cited, Space, argument, clause, mentions};
+use delurio_core::config::under;
 use delurio_core::nodepath::{basename, dirname, join2};
 use delurio_core::schemas::{SchemaKind, is_binding_name, schema_kind_of};
 use delurio_core::sources::{self, Overlay, Sources};
@@ -24,9 +24,8 @@ use delurio_core::yaml::parsing_once;
 use delurio_record::{Clause, How, Kind, Link, NewEvidence, Place, Read, Rests, Touch};
 use regex::Regex;
 
-use crate::affected::{DiskTree, git_text, under};
+use crate::affected::{DiskTree, git_text};
 use crate::cite::commit_of;
-use blocks::{Block, blocks, innermost};
 use pieces::together;
 
 /// One connected piece of a change, and what it leads to.
@@ -550,14 +549,6 @@ impl<'b> Cites<'b> {
             is_held.then_some(cited)
         })
     }
-}
-
-/// the folders of a project's graphs, absolute: those its file names, else `graphs` at the root
-pub fn graph_folders(root: &str) -> Vec<String> {
-    let project = delurio_core::config::find(root).and_then(|f| delurio_core::config::read(&f).ok());
-    let named = project.map(|p| p.graph_folders()).filter(|f| !f.is_empty());
-    let named = named.unwrap_or_else(|| vec![join2(root, "graphs")]);
-    named.into_iter().filter(|f| Path::new(f).is_dir()).collect()
 }
 
 #[cfg(test)]

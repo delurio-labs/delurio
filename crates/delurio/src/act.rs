@@ -12,6 +12,7 @@ use std::path::Path;
 
 use delurio_core::affected::{ChangedFile, inside};
 use delurio_core::cite::graphs::Miss;
+use delurio_core::config::{graph_folders, under};
 use delurio_core::nodepath::resolve1;
 use delurio_record::{
     Act, Checkout, Found, Judge, Kind, Link, NewAct, NewEvidence, NotKept, Place, Program, Record, Rests, Time, Who,
@@ -22,8 +23,8 @@ use serde::Serialize;
 
 use crate::acts::json;
 use crate::acts::told::{Told, citation, heading, place, plain, steps, tied};
-use crate::affected::{read_change, under};
-use crate::steps::{Piece, Worktree, graph_folders};
+use crate::affected::read_change;
+use crate::steps::{Piece, Worktree};
 
 pub const ACT_USAGE: &str = "  delurio act change <path>... [--since <commit>]
     keeps that the agent changed these files, as they differ from the last commit (or --since), and tells their steps

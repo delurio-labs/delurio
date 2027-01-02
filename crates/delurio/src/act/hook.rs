@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use delurio_core::affected::{ChangeStatus, ChangedFile, Hunk, Tree, inside};
+use delurio_core::config::under;
 use delurio_core::nodepath::{basename, dirname, join2, resolve};
 use delurio_core::sources;
 use delurio_record::{Checkout, Kind, Program, ReadHow, Record, session, written};
@@ -17,7 +18,7 @@ use serde_json::json;
 use super::event::{CODEX, Edit, Source, Told, What};
 use super::patch::{placed, stands};
 use super::{Asked, PROGRAMS, Refused, Stop, WHO, asked_of, keep, lacks, print, say, who_is, worktree};
-use crate::affected::{DiskTree, under};
+use crate::affected::DiskTree;
 
 /// the largest event that is read: the text of a whole file may be in it, and more than once
 const LARGEST: u64 = 64 * 1024 * 1024;

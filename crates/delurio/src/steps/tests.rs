@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use delurio_core::affected::parse_hunks;
+use delurio_core::config::graph_folders;
 
 use super::*;
 use crate::affected::GitTree;

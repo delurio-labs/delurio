@@ -622,6 +622,7 @@ dependencies = [
 name = "delurio-record"
 version = "0.33.0"
 dependencies = [
+ "delurio-core",
  "serde",
  "serde_json",
  "tempfile",
