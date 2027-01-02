@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    scene::{Flag, Named, Part, Scene},
+    scene::{Flag, Named, Part, Results, Scene},
     viewport::{Size, Viewport},
 };
 
@@ -23,6 +23,8 @@ pub(crate) struct Told<'a> {
     pub(crate) marks: &'a BTreeMap<String, SharedString>,
     /// What was found at a part.
     pub(crate) flags: &'a BTreeMap<Part, Flag>,
+    /// What a replay found at each step.
+    pub(crate) results: Option<&'a Results>,
     /// The language the flow is written in.
     pub(crate) tongue: &'a str,
     pub(crate) chosen: Option<Part>,
@@ -125,6 +127,9 @@ fn said_of<'a>(named: &'a Named, told: &Told<'_>) -> (Cow<'a, str>, Option<Cow<'
     }
     if let Some(mark) = told.scene.step_of(named.part).and_then(|step| told.marks.get(step)) {
         name = format!("{name}. {mark}").into();
+    }
+    if let Some((results, step)) = told.results.zip(told.scene.step_of(named.part)) {
+        name = results.said(step, &name).to_string().into();
     }
     (name, description)
 }

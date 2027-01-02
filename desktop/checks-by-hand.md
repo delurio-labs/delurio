@@ -50,6 +50,10 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
 - [ ] Ctrl+Shift+L shows every graph, those agents are at work on first, each with a small drawing that has its lit steps.
       With the pointer or the keyboard on the lists, an act recorded meanwhile changes what a row says and moves none.
       Enter opens one with everybody at work on it beside it, and "All graphs" goes back to its row.
+- [ ] On Linux, with a flow that has a binding in front in its graph, "Replay on this computer" asks first, with the
+      keyboard on "Don't replay": Tab reaches the project, the command, the pictures and "Agree and replay", and the
+      whole list can be read. F6 reaches the panel; a step that differs is brought into view by Enter; "Stop" leaves no
+      process.
 - [ ] Ctrl+comma opens the settings; the language and the theme change there.
 
 ## With a screen reader (Orca, on GNOME: on Hyprland it is not told of keys)
@@ -74,6 +78,9 @@ wayland libxcb libxkbcommon libxkbcommon-x11`.
       sentence; its mark alone is never read.
 - [ ] Among the graphs, each is read in one sentence with who works on it, and its small drawing is never read. In one
       opened, the warning that an agent edits what another works from is read once.
+- [ ] Before a replay, each command, address and value is read whole, and each field with its name and its hint. While
+      it runs each change is said once, and the keyboard stays where it was. Then each step is read with what the replay
+      found.
 - [ ] `restore/flow.yaml` is said to be read-only, in the files and once it is open.
 - [ ] In Turkish, the app's own words are read with a Turkish voice, and the checker's with an English one.
 

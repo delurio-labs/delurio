@@ -19,6 +19,7 @@ use gpui_kit::{
 
 use crate::{
     commands::{self, CloseWindow},
+    replay,
     settings::{self, Known},
     start::shown,
     theme, tongue, window,
@@ -143,52 +144,94 @@ impl InteractiveElement for Reached {
 
 impl StatefulInteractiveElement for Reached {}
 
-/// The folders whose own copy of delurio may run, each with a button that takes that back.
-fn trusted(folders: &BTreeSet<String>, title: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
-    let name = words!("Settings.trusted");
-    let about = if folders.is_empty() { words!("Settings.trustedNone") } else { words!("Settings.trustedAbout") };
-    let muted = cx.theme().muted_foreground;
-    let rows = folders.iter().enumerate().map(|(at, folder)| {
-        let (path, folder, title) = (shown(Path::new(folder)), folder.clone(), title.clone());
-        let stop = Rc::new(move |window: &mut Window, cx: &mut App| {
-            settings::change(|settings| _ = settings.trusted.remove(&folder), cx);
-            // the button is gone
-            title.focus(window, cx);
+/// A list of folders, each with a button that takes back what the person said of it.
+struct Folders {
+    id: &'static str,
+    name: SharedString,
+    about: SharedString,
+    paths: Vec<String>,
+    /// What each button says, and is called for its folder.
+    stop: SharedString,
+    stop_of: fn(&str) -> SharedString,
+    take_back: fn(&str, &mut App),
+}
+
+impl Folders {
+    /// The folders whose own copy of delurio may run.
+    fn trusted(folders: &BTreeSet<String>) -> Self {
+        Self {
+            id: "trusted",
+            name: words!("Settings.trusted"),
+            about: if folders.is_empty() { words!("Settings.trustedNone") } else { words!("Settings.trustedAbout") },
+            paths: folders.iter().cloned().collect(),
+            stop: words!("Settings.stopTrusting"),
+            stop_of: |folder| words!("Settings.stopTrustingOf", folder = folder),
+            take_back: |folder, cx| settings::change(|settings| _ = settings.trusted.remove(folder), cx),
+        }
+    }
+
+    /// The folders whose replays were agreed to.
+    fn replays(cx: &App) -> Self {
+        let folders = replay::folders(cx);
+        Self {
+            id: "replays",
+            name: words!("Settings.replays"),
+            about: if folders.is_empty() { words!("Settings.replaysNone") } else { words!("Settings.replaysAbout") },
+            paths: folders,
+            stop: words!("Settings.replaysStop"),
+            stop_of: |folder| words!("Settings.replaysStopOf", folder = folder),
+            take_back: replay::take_back,
+        }
+    }
+
+    fn drawn(self, title: &FocusHandle, cx: &App) -> impl IntoElement + use<> {
+        let Self { id, name, about, paths, stop, stop_of, take_back } = self;
+        let muted = cx.theme().muted_foreground;
+        let rows = paths.into_iter().enumerate().map(|(at, folder)| {
+            let (path, title) = (shown(Path::new(&folder)), title.clone());
+            let press = Rc::new(move |window: &mut Window, cx: &mut App| {
+                take_back(&folder, cx);
+                // the button is gone
+                title.focus(window, cx);
+                window.refresh();
+            });
+            let again = Rc::clone(&press);
+            let button = Button::new((SharedString::from(format!("{id}-stop")), at))
+                .label(stop.clone())
+                .accessibility_label(stop_of(&path))
+                .on_click(move |_, window, cx| press(window, cx));
+            // GPUI would click where the button was drawn, and out of sight that is on nothing
+            let button =
+                Reached(button).on_a11y_action(accesskit::Action::Click, move |_, window, cx| again(window, cx)).0;
+            let row = div().id((id, at)).role(Role::ListItem).aria_label(path.clone()).test_support();
+            row.flex().items_center().gap_3().child(div().flex_1().min_w_0().child(path)).child(button)
         });
-        let press = Rc::clone(&stop);
-        let button = Button::new(("stop-trusting", at))
-            .label(words!("Settings.stopTrusting"))
-            .accessibility_label(words!("Settings.stopTrustingOf", folder = path))
-            .on_click(move |_, window, cx| stop(window, cx));
-        // GPUI would click where the button was drawn, and out of sight that is on nothing
-        let button = Reached(button).on_a11y_action(accesskit::Action::Click, move |_, window, cx| press(window, cx)).0;
-        let row = div().id(("trusted", at)).role(Role::ListItem).aria_label(path.clone()).test_support();
-        row.flex().items_center().gap_3().child(div().flex_1().min_w_0().child(path)).child(button)
-    });
-    let rows: Vec<_> = rows.collect();
-    div()
-        .id("trusted-folders")
-        .role(Role::Group)
-        .aria_label(name.clone())
-        .test_support()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
-        .child(
-            div()
-                .id("trusted-about")
-                .role(Role::Label)
-                .aria_value(about.clone())
-                .test_support()
-                .text_sm()
-                .text_color(muted)
-                .child(about),
-        )
-        .children((!rows.is_empty()).then(|| {
-            let list = div().id("trusted-list").role(Role::List).aria_label(name).test_support();
-            list.flex().flex_col().gap_2().children(rows)
-        }))
+        let rows: Vec<_> = rows.collect();
+        let part = |of: &str| SharedString::from(format!("{id}-{of}"));
+        div()
+            .id(part("folders"))
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
+            .child(
+                div()
+                    .id(part("about"))
+                    .role(Role::Label)
+                    .aria_value(about.clone())
+                    .test_support()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(about),
+            )
+            .children((!rows.is_empty()).then(|| {
+                let list = div().id(part("list")).role(Role::List).aria_label(name).test_support();
+                list.flex().flex_col().gap_2().children(rows)
+            }))
+    }
 }
 
 impl Render for SettingsView {
@@ -246,7 +289,8 @@ impl Render for SettingsView {
                 settings.theme = theme;
             }))
             .child(downloads(&now, cx))
-            .child(trusted(&now.trusted, &self.title, cx))
+            .child(Folders::trusted(&now.trusted).drawn(&self.title, cx))
+            .child(Folders::replays(cx).drawn(&self.title, cx))
             .children(kept)
             .children((!wrong.is_empty()).then(|| {
                 LiveRegion::new("wrong", SharedString::from(wrong.join(" "))).text_sm().text_color(cx.theme().danger)

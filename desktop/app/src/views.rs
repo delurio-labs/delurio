@@ -23,6 +23,7 @@ use crate::{
     language::Language,
     panels::FilePanel,
     pinned::Standing,
+    replay::{self, Replay},
     scene::Level,
     spans::Spans,
     tongue,
@@ -285,7 +286,36 @@ impl MainView {
                 None => {}
             }
         }
+        self.show_replay_in_drawing(cx);
         self.read_flow(cx);
+    }
+
+    /// Has the graph in front offer a replay, and show what the last one found while that is of its text.
+    pub(crate) fn show_replay_in_drawing(&self, cx: &mut Context<'_, Self>) {
+        let Some(file) = self.front_file() else { return };
+        let Some(Drawing::Graph(graph)) = file.read(cx).drawing() else { return };
+        let path = graph.read(cx).source().map(|source| source.path.clone());
+        // what does not judge the file says nothing of its flow
+        let is_judged = self.standing(cx).1.awaited().is_none();
+        let offer = path.as_ref().filter(|_| is_judged).map(|_| {
+            let is_saved = !self.files().iter().any(|file| file.read(cx).is_edited(cx));
+            let words = if is_saved { words!("Replay.here") } else { words!("Replay.saveAndHere") };
+            let file = file.read(cx);
+            (words, file.is_in_question() || file.is_saving())
+        });
+        let replay = self.replay.as_ref().map(|replay| replay.read(cx));
+        let replay = replay.filter(|replay| path.as_ref() == Some(replay.file()));
+        let (results, is_of_it) = (replay.and_then(Replay::results), replay.is_some());
+        let replay = self.replay.clone().filter(|_| is_of_it);
+        let step = replay.and_then(|replay| replay.update(cx, |replay, _| replay.take_step()));
+        graph.update(cx, |graph, cx| {
+            graph.offer_replay(offer, cx);
+            graph.set_results(results, cx);
+            if let Some(step) = step {
+                graph.open(&step, cx);
+                graph.bring_into_view(&[&step], cx);
+            }
+        });
     }
 
     /// Hears what the person does in a file's drawing.
@@ -323,6 +353,12 @@ impl MainView {
         match did {
             // no act is told of a flow's own view
             Did::Picked(None) | Did::OpenedAct(_) => {}
+            Did::AskedForReplay => {
+                let Some(title) = graph.read(cx).flow_title() else { return };
+                if let Some(source) = graph.read(cx).source() {
+                    replay::ask(cx.entity(), source.path.clone(), title, window, cx);
+                }
+            }
             Did::Picked(Some(place)) => {
                 // the graph of a flow's screens is of another file than its text, and the caret stays in the one in front
                 // nor does it go to a place of a text that is no more
@@ -444,6 +480,7 @@ impl MainView {
                             drawing.set_note(words!("Views.beforeLsp", version = version), cx);
                         }
                         view.show_found_in_drawing(cx);
+                        view.show_replay_in_drawing(cx);
                     }
                     Err(Undrawn::Refused(why)) => drawing.keep(why, cx),
                     Err(Undrawn::Unknown(why)) => drawing.say(why, cx),

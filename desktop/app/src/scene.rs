@@ -9,6 +9,7 @@ use std::{
 };
 
 use delurio_desktop_layout::{Flow, Graph, Kind, Layout, Point, Rect, State, Transition};
+use delurio_desktop_source::replay::StepResult;
 use gpui_kit::{
     App, Background, BorderStyle, Bounds, ContentMask, FontWeight, Hsla, PathBuilder, Pixels, SharedString, TextAlign,
     TextRun, Window, component::ActiveTheme as _, fill, font, point, px, quad, size, transparent_black,
@@ -121,6 +122,34 @@ pub(crate) struct Scene {
     spans: Spans,
 }
 
+/// What a replay found at the steps of a flow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Results {
+    pub(crate) steps: BTreeMap<String, StepResult>,
+    /// The time it was made, in words.
+    pub(crate) at: SharedString,
+}
+
+impl Results {
+    fn of(&self, step: &str) -> StepResult {
+        self.steps.get(step).copied().unwrap_or(StepResult::NotReached)
+    }
+
+    /// A step's name with its result.
+    pub(crate) fn said(&self, step: &str, name: &str) -> SharedString {
+        match self.of(step) {
+            StepResult::Matched => words!("Step.matched", step = name, at = self.at),
+            StepResult::Differs => words!("Step.differs", step = name, at = self.at),
+            StepResult::NotReached => words!("Step.notReached", step = name, at = self.at),
+        }
+    }
+
+    /// The result alone, as the end of that name.
+    fn words(&self, step: &str) -> SharedString {
+        self.said(step, "").trim_start_matches(['.', ' ']).to_owned().into()
+    }
+}
+
 /// How a scene is seen.
 pub(crate) struct Look<'a> {
     pub(crate) viewport: Viewport,
@@ -130,6 +159,8 @@ pub(crate) struct Look<'a> {
     /// What goes on at a step, by its id.
     pub(crate) marks: &'a BTreeMap<String, SharedString>,
     pub(crate) flags: &'a BTreeMap<Part, Flag>,
+    /// What a replay found at each step.
+    pub(crate) results: Option<&'a Results>,
 }
 
 impl Scene {
@@ -448,6 +479,23 @@ impl Scene {
             let hand = Hand { size: 11., colour: cx.theme().primary_foreground, ..Hand::default() };
             let chip = Point { x: place.x + 4., y: place.y + place.height - 4. };
             brush.chip(mark, &hand, chip, (marked, marked), window, cx);
+        }
+        if let Some((results, state)) = look.results.zip(state) {
+            // in words on the drawing's own ground, with no frame round the step: nothing like an agent's mark, and under it
+            let words = results.words(&state.id);
+            let mut hand = Hand { size: 11., colour: cx.theme().foreground, ..Hand::default() };
+            // no wider than leaves the step beside it its own
+            let (line, _) = brush.shaped(&words, &hand, window, cx);
+            let wide = f64::from(f32::from(line.width)) / brush.viewport.scale;
+            hand.size *= ((place.width + 4.) / wide.max(1.)).min(1.);
+            let under = if mark.is_some() { 16. } else { -4. };
+            let chip = Point { x: place.x + 4., y: place.y + place.height + under };
+            let border = match results.of(&state.id) {
+                StepResult::Differs => cx.theme().danger,
+                StepResult::Matched => cx.theme().success,
+                StepResult::NotReached => cx.theme().muted_foreground,
+            };
+            brush.chip(&words, &hand, chip, (cx.theme().background, border), window, cx);
         }
     }
 

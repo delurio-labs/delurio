@@ -48,7 +48,9 @@ use crate::{
     menu_bar::MenuBar,
     panels::{self, Chosen, Did, FilePanel, Folded, Side, SidePanel},
     pinned::{self, Standing},
-    places, rename, rows, saving, theme, tongue,
+    places, rename,
+    replay::Replay,
+    rows, saving, theme, tongue,
     views::{Asked, Screen, View},
     words::words,
 };
@@ -126,6 +128,8 @@ pub struct MainView {
     /// What the server said that is still shown.
     said_by: Option<EntityId>,
     pub(crate) judges: Judges,
+    /// The last replay that was asked for here, until its panel closes.
+    pub(crate) replay: Option<Entity<Replay>>,
     /// The bar that says why the pinned version does not judge, and its first button.
     unavailable: (FocusHandle, FocusHandle),
     /// Says when the folder changes on disk, once [`disk::watch`] asked it to.
@@ -214,6 +218,7 @@ impl MainView {
             said: None,
             said_by: None,
             judges: Judges::default(),
+            replay: None,
             unavailable: (cx.focus_handle(), cx.focus_handle()),
             window: window.window_handle(),
             watch: None,
@@ -324,6 +329,7 @@ impl MainView {
                 journal::follow(&view.folder, file, cx);
                 view.show_text_to_language(file, cx);
                 view.read_pins_of(file, cx);
+                view.look_at_replay(cx);
                 let file = file.read(cx);
                 if file.is_in_question() && !file.is_edited(cx) {
                     // the edits it asked about are undone: the file on disk is the one to show
@@ -336,8 +342,10 @@ impl MainView {
                 view.history.forget(&path);
                 view.move_references(&Edit::between(path, before.clone(), now), cx);
                 view.read_pins_of(file, cx);
+                view.look_at_replay(cx);
             }
             Did::Saved => {
+                view.look_at_replay(cx);
                 view.look_at_files(cx);
                 view.show_text_to_language(file, cx);
                 view.tell_saved(file.read(cx).path().clone(), cx);
@@ -1214,6 +1222,8 @@ impl MainView {
                 parts.insert(at + 1, Part { frame, content });
             }
         }
+        let panel = self.replay.as_ref().and_then(|replay| replay.read(cx).place());
+        parts.extend(panel.map(|(frame, content)| Part { frame, content }));
         parts
     }
 
@@ -1351,7 +1361,11 @@ impl Render for MainView {
             )
             .children(pinned::unavailable(&standing, folder, self.judges.own_copy(folder), &self.unavailable, cx))
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
-            .child(div().flex_1().min_h(px(0.)).child(content))
+            .child({
+                let replay = self.replay.clone().filter(|replay| self.screen.is_none() && replay.read(cx).is_shown());
+                let row = div().flex().flex_1().min_h(px(0.));
+                row.child(div().flex_1().min_w(px(0.)).h_full().child(content)).children(replay)
+            })
             .children(pinned::status(&standing, cx));
         tongue::within(tongue::own(), main)
     }

@@ -772,7 +772,7 @@ impl GraphsView {
             let paint = move |bounds, (), window: &mut Window, cx: &mut App| {
                 let viewport = Viewport::fitted_within(scene.whole(), size_of(bounds), MARGIN);
                 let flags = BTreeMap::new();
-                let look = Look { viewport, chosen: None, keyboard: None, marks: &marks, flags: &flags };
+                let look = Look { viewport, chosen: None, keyboard: None, marks: &marks, flags: &flags, results: None };
                 scene.paint_small(&look, None, bounds, window, cx);
             };
             canvas(|_, _, _| {}, paint).size_full()

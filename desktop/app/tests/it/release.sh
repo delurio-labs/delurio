@@ -14,6 +14,14 @@ if [ "$1" = check ]; then
         "logicalLocations":[{"fullyQualifiedName":"shop/flow"}]}]}]}]}' "$version" "$version" "$first" "$2"
     exit 0
 fi
+# For a replay it does what the script beside it that is named after the command has it do.
+here=$(dirname "$0")
+case $1 in whoami | login | replay)
+    echo "$@" >> "$here/asked"
+    [ -e "$here/$1.sh" ] && . "$here/$1.sh"
+    exit 0
+    ;;
+esac
 [ "$1" = lsp ] || exit 1
 echo "$$" >> "$(dirname "$0")/ran"
 ulimit -S -d > "$(dirname "$0")/held"
