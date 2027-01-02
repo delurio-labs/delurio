@@ -39,6 +39,9 @@ while IFS= read -r header; do
         say "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$uri\",\"diagnostics\":[$found]}}"
         ;;
     *'"method":"textDocument/didChange"'* | *'"method":"textDocument/didSave"'*) ;;
+    # a release of another day draws in another shape
+    *'"method":"delurio/model"'*) [ "$version" = 0.99.0 ] && answer='{"version":99}' || answer=null
+        say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$answer}" ;;
     *'"id":'*) say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":null}" ;;
     esac
 done
