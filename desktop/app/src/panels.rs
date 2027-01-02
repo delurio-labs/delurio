@@ -316,7 +316,7 @@ impl SidePanel {
         let (listed, rows, current) = (self.listed.clone(), self.rows.clone(), self.current);
         let (state, scale, view) = (self.scroll.clone(), window.scale_factor(), cx.weak_entity());
         move |builder| {
-            listed.borrow_mut().push(&rows, current, &state, scale, builder);
+            listed.borrow_mut().push(&rows, current, Some(current), &state, scale, builder);
             let mut on = |action, act: fn(&mut Self, usize, &mut Window, &mut Context<'_, Self>)| {
                 let view = view.clone();
                 builder.on_child_action(action, move |node, _, window, cx| {

@@ -14,6 +14,7 @@ on:
       - crates/delurio-lsp/**
       - crates/delurio-check/**
       - crates/delurio-attest/**
+      - crates/delurio-record/**
       - schemas/**
       - tests/editor-corpus/**
       - Cargo.toml
@@ -28,6 +29,7 @@ on:
       - crates/delurio-lsp/**
       - crates/delurio-check/**
       - crates/delurio-attest/**
+      - crates/delurio-record/**
       - schemas/**
       - tests/editor-corpus/**
       - Cargo.toml

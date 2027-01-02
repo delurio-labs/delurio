@@ -11,7 +11,7 @@ use crate::{
     panels::Side,
     settings, settings_window,
     theme::{self, Choice},
-    views::View,
+    views::{Screen, View},
     words::words,
 };
 
@@ -44,6 +44,10 @@ actions!(
         ShowGraph,
         /// Shows the screens of the flow in front (F(desktop.local.edit) `showDesign`), and moves the keyboard there.
         ShowDesign,
+        /// Shows who works in the repository (F(desktop.local.edit) `SHOW_AGENTS`), and moves the keyboard there.
+        ShowAgents,
+        /// Shows every graph of the folder (F(desktop.local.edit) `SHOW_GRAPHS`), and moves the keyboard there.
+        ShowGraphs,
         /// Shows the files, and moves the keyboard there.
         GoToFiles,
         /// Shows the outline, and moves the keyboard there.
@@ -100,6 +104,8 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new(main_key!("shift-t"), ShowText, here),
         KeyBinding::new(main_key!("shift-g"), ShowGraph, here),
         KeyBinding::new(main_key!("shift-d"), ShowDesign, here),
+        KeyBinding::new(main_key!("shift-a"), ShowAgents, here),
+        KeyBinding::new(main_key!("shift-l"), ShowGraphs, here),
         KeyBinding::new(main_key!("shift-e"), GoToFiles, here),
         KeyBinding::new(main_key!("shift-o"), GoToOutline, here),
         KeyBinding::new(main_key!("shift-r"), GoToReferences, here),
@@ -208,6 +214,8 @@ pub(crate) fn folder_menus(cx: &App) -> Vec<MenuModel> {
         command(View::Text.name(), ShowText),
         command(View::Graph.name(), ShowGraph),
         command(View::Design.name(), ShowDesign),
+        command(Screen::Agents.name(), ShowAgents),
+        command(Screen::Graphs.name(), ShowGraphs),
         Entry::Separator,
         command(words!("Menu.fileInFront"), GoToFile),
         command(Side::Files.name(), GoToFiles),

@@ -1533,6 +1533,7 @@ dependencies = [
  "delurio-desktop-layout",
  "delurio-desktop-source",
  "delurio-lsp",
+ "delurio-record",
  "futures",
  "gpui-kit",
  "insta",
@@ -1614,6 +1615,15 @@ dependencies = [
  "delurio-lang",
  "lsp-server",
  "serde_json",
+]
+
+[[package]]
+name = "delurio-record"
+version = "0.33.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

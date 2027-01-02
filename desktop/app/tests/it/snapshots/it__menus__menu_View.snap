@@ -3,19 +3,21 @@ source: app/tests/it/menus.rs
 expression: "desk.tree_of(\"Menu\")"
 ---
 Menu "View" on_action=["Focus"] <- keyboard
-  MenuItem "Text" on_action=["Click"] selected=false position_in_set=0 size_of_set=16
-  MenuItem "Graph" on_action=["Click"] selected=false position_in_set=1 size_of_set=16
-  MenuItem "Design" on_action=["Click"] selected=false position_in_set=2 size_of_set=16
-  MenuItem "File in front" on_action=["Click"] selected=false position_in_set=3 size_of_set=16
-  MenuItem "Files" on_action=["Click"] selected=false position_in_set=4 size_of_set=16
-  MenuItem "Outline" on_action=["Click"] selected=false position_in_set=5 size_of_set=16
-  MenuItem "References" on_action=["Click"] selected=false position_in_set=6 size_of_set=16
-  MenuItem "Problems" on_action=["Click"] selected=false position_in_set=7 size_of_set=16
-  MenuItem "Hide this panel" on_action=["Click"] selected=false position_in_set=8 size_of_set=16
-  MenuItem "Next file" on_action=["Click"] selected=false position_in_set=9 size_of_set=16
-  MenuItem "Previous file" on_action=["Click"] selected=false position_in_set=10 size_of_set=16
-  MenuItem "Next part of the window" on_action=["Click"] selected=false position_in_set=11 size_of_set=16
-  MenuItem "Previous part of the window" on_action=["Click"] selected=false position_in_set=12 size_of_set=16
-  MenuItem "System theme" on_action=["Click"] selected=false toggled="True" position_in_set=13 size_of_set=16
-  MenuItem "Light theme" on_action=["Click"] selected=false toggled="False" position_in_set=14 size_of_set=16
-  MenuItem "Dark theme" on_action=["Click"] selected=false toggled="False" position_in_set=15 size_of_set=16
+  MenuItem "Text" on_action=["Click"] selected=false position_in_set=0 size_of_set=18
+  MenuItem "Graph" on_action=["Click"] selected=false position_in_set=1 size_of_set=18
+  MenuItem "Design" on_action=["Click"] selected=false position_in_set=2 size_of_set=18
+  MenuItem "Agents" on_action=["Click"] selected=false position_in_set=3 size_of_set=18
+  MenuItem "Graphs" on_action=["Click"] selected=false position_in_set=4 size_of_set=18
+  MenuItem "File in front" on_action=["Click"] selected=false position_in_set=5 size_of_set=18
+  MenuItem "Files" on_action=["Click"] selected=false position_in_set=6 size_of_set=18
+  MenuItem "Outline" on_action=["Click"] selected=false position_in_set=7 size_of_set=18
+  MenuItem "References" on_action=["Click"] selected=false position_in_set=8 size_of_set=18
+  MenuItem "Problems" on_action=["Click"] selected=false position_in_set=9 size_of_set=18
+  MenuItem "Hide this panel" on_action=["Click"] selected=false position_in_set=10 size_of_set=18
+  MenuItem "Next file" on_action=["Click"] selected=false position_in_set=11 size_of_set=18
+  MenuItem "Previous file" on_action=["Click"] selected=false position_in_set=12 size_of_set=18
+  MenuItem "Next part of the window" on_action=["Click"] selected=false position_in_set=13 size_of_set=18
+  MenuItem "Previous part of the window" on_action=["Click"] selected=false position_in_set=14 size_of_set=18
+  MenuItem "System theme" on_action=["Click"] selected=false toggled="True" position_in_set=15 size_of_set=18
+  MenuItem "Light theme" on_action=["Click"] selected=false toggled="False" position_in_set=16 size_of_set=18
+  MenuItem "Dark theme" on_action=["Click"] selected=false toggled="False" position_in_set=17 size_of_set=18

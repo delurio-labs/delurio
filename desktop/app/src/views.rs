@@ -17,6 +17,7 @@ use lsp_types::DiagnosticSeverity;
 use serde_json::{Value, json};
 
 use crate::{
+    agents_view::AgentsView,
     design_view::{self, At, DesignView},
     graph_view::{Did, Finding, GraphView, Source},
     language::Language,
@@ -49,6 +50,50 @@ impl View {
             Self::Text => words!("Views.text"),
             Self::Graph => words!("Views.graph"),
             Self::Design => words!("Views.design"),
+        }
+    }
+}
+
+/// A screen of the whole folder, in the place of its files. They stay behind it as they are, edits and all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// Who works in the repository, F(desktop.agents.watch).
+    Agents,
+    /// Every graph of the folder, F(desktop.graphs.overview). So far it has its title alone.
+    Graphs,
+}
+
+impl Screen {
+    const ALL: [Self; 2] = [Self::Agents, Self::Graphs];
+
+    pub(crate) fn name(self) -> SharedString {
+        match self {
+            Self::Agents => words!("Views.agents"),
+            Self::Graphs => words!("Views.graphs"),
+        }
+    }
+
+    /// What the window's content is called while it is shown.
+    pub(crate) fn page(self, folder: &str) -> SharedString {
+        match self {
+            Self::Agents => words!("Agents.page", folder = folder),
+            Self::Graphs => words!("Graphs.page", folder = folder),
+        }
+    }
+}
+
+/// What a tab of the title bar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    View(View),
+    Screen(Screen),
+}
+
+impl Shows {
+    fn name(self) -> SharedString {
+        match self {
+            Self::View(view) => view.name(),
+            Self::Screen(screen) => screen.name(),
         }
     }
 }
@@ -145,15 +190,17 @@ pub(crate) struct Asked {
 }
 
 impl MainView {
-    /// The tabs that choose the view.
+    /// The tabs that choose the view, or a screen of the folder.
     pub(crate) fn view_tabs(&self, cx: &Context<'_, Self>) -> impl IntoElement + use<> {
-        let tab = |(at, view): (usize, View)| {
-            let is_shown = view == self.view;
+        let shown = self.screen.map_or(Shows::View(self.view), Shows::Screen);
+        let all = View::ALL.map(Shows::View).into_iter().chain(Screen::ALL.map(Shows::Screen));
+        let tab = |(at, shows): (usize, Shows)| {
+            let is_shown = shows == shown;
             Tab::new(("view", at))
                 .selected(is_shown)
                 // counted from 1 here, unlike a menu's items
-                .set_position(at + 1, View::ALL.len())
-                .accessibility_label(view.name())
+                .set_position(at + 1, View::ALL.len() + Screen::ALL.len())
+                .accessibility_label(shows.name())
                 .px_2()
                 .py(px(3.))
                 .rounded(cx.theme().radius)
@@ -164,11 +211,14 @@ impl MainView {
                 .when(is_shown, |tab| tab.bg(cx.theme().accent).border_color(cx.theme().foreground))
                 .hover(|style| style.bg(cx.theme().accent))
                 .focus(|style| style.border_color(cx.theme().ring))
-                .child(view.name())
-                .on_click(cx.listener(move |this, _, window, cx| this.show_view(view, window, cx)))
+                .child(shows.name())
+                .on_click(cx.listener(move |this, _, window, cx| match shows {
+                    Shows::View(view) => this.show_view(view, window, cx),
+                    Shows::Screen(screen) => this.show_screen(screen, window, cx),
+                }))
         };
         let tabs = Tabs::new("views").aria_label(words!("Views.name"));
-        tabs.flex().flex_none().gap_1().px_2().children(View::ALL.into_iter().enumerate().map(tab))
+        tabs.flex().flex_none().gap_1().px_2().children(all.enumerate().map(tab))
     }
 
     /// The view that is shown.
@@ -179,9 +229,46 @@ impl MainView {
 
     /// Shows a view of the file in front, and moves the keyboard to it.
     pub(crate) fn show_view(&mut self, view: View, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.leave_screen(cx);
         self.view = view;
         self.show_view_of_front(cx);
         self.go_to_file(window, cx);
+        cx.notify();
+    }
+
+    /// The screen in the place of the files, while one is there.
+    #[must_use]
+    pub fn screen(&self) -> Option<Screen> {
+        self.screen
+    }
+
+    /// F(desktop.local.edit) `SHOW_AGENTS` and `SHOW_GRAPHS`: shows a screen of the folder, and moves the keyboard to it.
+    pub(crate) fn show_screen(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.screen != Some(screen) {
+            self.leave_screen(cx);
+            self.screen = Some(screen);
+            if screen == Screen::Agents {
+                self.agents.update(cx, AgentsView::show);
+            }
+        }
+        self.go_to_screen(screen, window, cx);
+        cx.notify();
+    }
+
+    /// Moves the keyboard to a screen's title.
+    pub(crate) fn go_to_screen(&self, screen: Screen, window: &mut Window, cx: &mut App) {
+        let title = match screen {
+            Screen::Agents => self.agents.read(cx).title().clone(),
+            Screen::Graphs => self.graphs_title.clone(),
+        };
+        title.focus(window, cx);
+    }
+
+    /// F(desktop.agents.watch) `SHOW_VIEW`: brings the files back, in the view they were in.
+    pub(crate) fn leave_screen(&mut self, cx: &mut Context<'_, Self>) {
+        if self.screen.take() == Some(Screen::Agents) {
+            self.agents.update(cx, |agents, _| agents.hide());
+        }
         cx.notify();
     }
 

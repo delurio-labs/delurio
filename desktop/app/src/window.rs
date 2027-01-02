@@ -28,12 +28,13 @@ use lsp_types::{Location, Position, Range};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    agents_view::{self, AgentsView},
     branch::Branch,
     closing::{self, Closing},
     commands::{
         self, CloseFile, CloseWindow, FindReferences, GoToFile, GoToFiles, GoToMenuBar, GoToOutline, GoToProblems,
         GoToReferences, HidePanel, NextFile, NextPart, OpenFolder, PreviousFile, PreviousPart, Rename, Save,
-        ShowDesign, ShowGraph, ShowText,
+        ShowAgents, ShowDesign, ShowGraph, ShowGraphs, ShowText,
     },
     disk,
     docks::Docks,
@@ -47,7 +48,7 @@ use crate::{
     panels::{self, Chosen, Did, FilePanel, Folded, Side, SidePanel},
     pinned::{self, Standing},
     places, rename, rows, saving, theme, tongue,
-    views::{Asked, View},
+    views::{Asked, Screen, View},
     words::words,
 };
 
@@ -107,6 +108,10 @@ pub struct MainView {
     /// What the open files are shown as.
     pub(crate) view: View,
     pub(crate) flow_asked: Asked,
+    /// The screen in the place of the files, which keep their view behind it.
+    pub(crate) screen: Option<Screen>,
+    pub(crate) agents: Entity<AgentsView>,
+    pub(crate) graphs_title: FocusHandle,
     /// What the person did to the files' texts.
     history: History,
     outline: Outline,
@@ -190,6 +195,9 @@ impl MainView {
             no_file,
             view: View::default(),
             flow_asked: Asked::default(),
+            screen: None,
+            agents: cx.new(|cx| AgentsView::new(folder.clone(), window.window_handle(), cx)),
+            graphs_title: cx.focus_handle(),
             history: History::default(),
             outline: Outline::default(),
             editing: false,
@@ -458,6 +466,7 @@ impl MainView {
     /// Shows an open file, and moves the keyboard to its text.
     pub fn show_file(&mut self, file: &Entity<FilePanel>, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.bring_forward(file, window, cx) {
+            self.leave_screen(cx);
             file.read(cx).content(cx).focus(window, cx);
         }
     }
@@ -678,6 +687,7 @@ impl MainView {
         });
         self.list_files(cx);
         self.judged_anew(cx);
+        self.agents.update(cx, AgentsView::speak_anew);
         cx.notify();
     }
 
@@ -847,6 +857,9 @@ impl MainView {
 
     /// Lists where the name at the caret is used, and moves the keyboard there.
     fn find_references(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.screen.is_some() {
+            return;
+        }
         let Some((file, text, place)) = self.caret(cx) else { return };
         let Some(language) = self.judges.of(&file).cloned() else { return self.say(words!("Problems.notChecked"), cx) };
         let asked = language.update(cx, |language, _| {
@@ -1079,6 +1092,7 @@ impl MainView {
 
     /// Shows a side panel, and moves the keyboard to it.
     fn go_to(&mut self, side: Side, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.leave_screen(cx);
         self.set_shown(side, true, window, cx);
         self.side(side).read(cx).content().focus(window, cx);
     }
@@ -1108,8 +1122,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// Moves the keyboard to the file in front, or else to the first panel on screen.
+    /// Moves the keyboard to the file in front, or else to the first panel on screen. While a screen is in the place of
+    /// them all, to that.
     pub(crate) fn go_to_file(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(screen) = self.screen {
+            return self.go_to_screen(screen, window, cx);
+        }
         let place = match self.front_file() {
             Some(file) => file.read(cx).content(cx),
             None => self.parts(cx).into_iter().next().map_or_else(|| self.keyboard.clone(), |part| part.content),
@@ -1128,21 +1146,10 @@ impl MainView {
     /// The parts of the window on screen that take the keyboard: what is asked about files that changed on disk, what
     /// can be done when the pinned version does not judge, the files, the file in front, the other panels.
     fn parts(&self, cx: &App) -> Vec<Part> {
-        let mut parts: Vec<_> = self
-            .sides
-            .iter()
-            .filter(|panel| panel.read(cx).is_shown())
-            .map(|panel| Part { frame: panel.focus_handle(cx), content: panel.read(cx).content() })
-            .collect();
-        if let Some(file) = self.front_file() {
-            let part = Part { frame: file.focus_handle(cx), content: file.read(cx).content(cx) };
-            let at = usize::from(self.is_shown(Side::Files, cx));
-            parts.insert(at, part);
-            let drawing = file.read(cx).drawing();
-            if let Some((frame, content)) = drawing.and_then(|drawing| drawing.detail_place(cx)) {
-                parts.insert(at + 1, Part { frame, content });
-            }
-        }
+        let mut parts = match self.screen {
+            Some(screen) => self.parts_of_screen(screen, cx),
+            None => self.parts_of_files(cx),
+        };
         // in the text Tab and Shift-Tab indent, so nothing else leads to a question from there
         let asked = self.files.iter().map(|file| file.read(cx)).filter(|file| file.is_in_question());
         parts.splice(
@@ -1162,6 +1169,33 @@ impl MainView {
         parts
     }
 
+    fn parts_of_files(&self, cx: &App) -> Vec<Part> {
+        let mut parts: Vec<_> = self
+            .sides
+            .iter()
+            .filter(|panel| panel.read(cx).is_shown())
+            .map(|panel| Part { frame: panel.focus_handle(cx), content: panel.read(cx).content() })
+            .collect();
+        if let Some(file) = self.front_file() {
+            let part = Part { frame: file.focus_handle(cx), content: file.read(cx).content(cx) };
+            let at = usize::from(self.is_shown(Side::Files, cx));
+            parts.insert(at, part);
+            let drawing = file.read(cx).drawing();
+            if let Some((frame, content)) = drawing.and_then(|drawing| drawing.detail_place(cx)) {
+                parts.insert(at + 1, Part { frame, content });
+            }
+        }
+        parts
+    }
+
+    fn parts_of_screen(&self, screen: Screen, cx: &App) -> Vec<Part> {
+        let places = match screen {
+            Screen::Agents => self.agents.read(cx).places(),
+            Screen::Graphs => vec![self.graphs_title.clone()],
+        };
+        places.into_iter().map(|place| Part { frame: place.clone(), content: place }).collect()
+    }
+
     /// Moves the keyboard to the part of the window beside the one it is in.
     fn step_part(&mut self, way: Way, window: &mut Window, cx: &mut Context<'_, Self>) {
         let parts = self.parts(cx);
@@ -1179,7 +1213,7 @@ impl MainView {
     /// Sends an Edit command to the file in front, when it was given from outside its text.
     fn edit(&mut self, action: &dyn gpui_kit::Action, window: &mut Window, cx: &mut Context<'_, Self>) {
         // what is not on screen is not edited unseen
-        if self.editing || self.view != View::Text {
+        if self.editing || self.view != View::Text || self.screen.is_some() {
             return;
         }
         let Some(text) = self.front_file().map(|file| file.read(cx).content(cx)) else { return };
@@ -1197,17 +1231,26 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let (folder, standing) = self.standing(cx);
+        let content = match self.screen {
+            None => self.docks.clone().into_any_element(),
+            Some(Screen::Agents) => self.agents.clone().into_any_element(),
+            Some(Screen::Graphs) => {
+                let title = agents_view::heading("graphs-title", 1, words!("Graphs.title"));
+                title.track_focus(&self.graphs_title).px_6().py_3().into_any_element()
+            }
+        };
         let main = div()
             .id("main")
             .role(Role::Main)
-            .aria_label(self.name.clone())
+            .aria_label(self.screen.map_or_else(|| self.name.clone(), |screen| screen.page(self.folder.name())))
             .test_support()
             .key_context(commands::CONTEXT)
             .track_focus(&self.keyboard)
             .on_action(|_: &OpenFolder, _, cx| folders::choose(cx))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &CloseFile, window, cx| {
-                if let Some(file) = this.front_file().cloned() {
+                // behind a screen no file is in front
+                if let Some(file) = this.front_file().filter(|_| this.screen.is_none()).cloned() {
                     this.close_file(&file, window, cx);
                 }
             }))
@@ -1216,10 +1259,15 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &PreviousFile, window, cx| this.step_file(Way::Previous, window, cx)))
             .on_action(cx.listener(|this, _: &NextPart, window, cx| this.step_part(Way::Next, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousPart, window, cx| this.step_part(Way::Previous, window, cx)))
-            .on_action(cx.listener(|this, _: &GoToFile, window, cx| this.go_to_file(window, cx)))
+            .on_action(cx.listener(|this, _: &GoToFile, window, cx| {
+                this.leave_screen(cx);
+                this.go_to_file(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowText, window, cx| this.show_view(View::Text, window, cx)))
             .on_action(cx.listener(|this, _: &ShowGraph, window, cx| this.show_view(View::Graph, window, cx)))
             .on_action(cx.listener(|this, _: &ShowDesign, window, cx| this.show_view(View::Design, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowAgents, window, cx| this.show_screen(Screen::Agents, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowGraphs, window, cx| this.show_screen(Screen::Graphs, window, cx)))
             .on_action(cx.listener(|this, _: &GoToFiles, window, cx| this.go_to(Side::Files, window, cx)))
             .on_action(cx.listener(|this, _: &GoToOutline, window, cx| this.go_to(Side::Outline, window, cx)))
             .on_action(cx.listener(|this, _: &GoToReferences, window, cx| this.go_to(Side::References, window, cx)))
@@ -1242,7 +1290,11 @@ impl Render for MainView {
                 }
             }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
-            .on_action(cx.listener(|this, _: &Rename, window, cx| rename::ask(this, window, cx)))
+            .on_action(cx.listener(|this, _: &Rename, window, cx| {
+                if this.screen.is_none() {
+                    rename::ask(this, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, action: &Cut, window, cx| this.edit(action, window, cx)))
             .on_action(cx.listener(|this, action: &Copy, window, cx| this.edit(action, window, cx)))
             .on_action(cx.listener(|this, action: &Paste, window, cx| this.edit(action, window, cx)))
@@ -1273,7 +1325,7 @@ impl Render for MainView {
             )
             .children(pinned::unavailable(&standing, folder, self.judges.own_copy(folder), &self.unavailable, cx))
             .children(self.said.as_ref().map(|text| disk::said(text, cx)))
-            .child(div().flex_1().min_h(px(0.)).child(self.docks.clone()))
+            .child(div().flex_1().min_h(px(0.)).child(content))
             .children(pinned::status(&standing, cx));
         tongue::within(tongue::own(), main)
     }

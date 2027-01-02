@@ -18,6 +18,7 @@ delurio-core.workspace = true
 delurio-desktop-layout.workspace = true
 delurio-desktop-source.workspace = true
 delurio-lsp.workspace = true
+delurio-record.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 interprocess.workspace = true

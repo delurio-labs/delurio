@@ -9,10 +9,9 @@ use std::{
 
 use delurio_desktop_source::{Edits, Journal, Place};
 use gpui_kit::{App, AppContext as _, BorrowAppContext as _, Entity, Global, SharedString, Task};
-use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{
-    instance,
+    instance, moments,
     panels::{FilePanel, Unkept},
     window::MainView,
     words::words,
@@ -105,8 +104,5 @@ pub(crate) fn kept(folder: &Place, cx: &App) -> Task<Vec<(String, Edits)>> {
 
 /// F(desktop.local.edit) `restored`: what the window says of edits that came back.
 pub(crate) fn restored(at: SystemTime) -> SharedString {
-    let at = Timestamp::try_from(at).unwrap_or_default().to_zoned_datetime(TimeZone::system());
-    let time = at.strftime("%H:%M");
-    let at = words!("Date.at", month = at.month(), day = at.day(), year = at.year(), time = time);
-    words!("Save.restored", at = at)
+    words!("Save.restored", at = moments::at(at))
 }

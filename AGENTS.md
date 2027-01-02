@@ -81,9 +81,9 @@ Proposed 20 Dec 2026, with the editor's first pull request, and approved 21 Dec 
 - **Its toolchain is its own.** The CLI's workspace (`members = ["crates/*"]`) stays on `rust-toolchain.toml`'s Rust
   and its small lockfile, and builds static binaries for six platforms. `desktop/` is outside `crates/`, with its own
   `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml` (GPUI needs the latest stable Rust), and reaches
-  `delurio-core`, `delurio-page`, `delurio-lang`, `delurio-check` and `delurio-lsp` by path. GPUI and the desktop's
-  crates never enter the root workspace: every CLI change would build them, and its lockfile and supply-chain checks
-  would carry them.
+  `delurio-core`, `delurio-page`, `delurio-lang`, `delurio-check`, `delurio-lsp` and `delurio-record` by path. GPUI
+  and the desktop's crates never enter the root workspace: every CLI change would build them, and its lockfile and
+  supply-chain checks would carry them.
 - **One cargo build at a time on a machine.** A cold build of the desktop peaks near 6 GB with 12 jobs, and two builds
   at once outgrow a laptop; `desktop/.cargo/config.toml` limits its jobs and its debug info.
 - **Its place in the bar.** A change to `desktop/` passes, on its own workflow (path-filtered to `desktop/` and the
