@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::channel;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, io};
 
-use delurio_desktop_source::git::{Change, GitError, Head, Repository};
+use delurio_desktop_source::git::{Change, Commits, GitError, Head, Repository};
 use delurio_desktop_source::{Kind, Place, Recents, Seen, Watch};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -425,5 +425,36 @@ fn git_asked_the_usual_way_runs_them_all() -> Outcome {
         // git gives some of them arguments
         assert!(ran.lines().any(|line| line.split(' ').next() == Some(*name)), "{name} never ran: {ran:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn the_commits_of_a_file_are_told_about_a_moment() -> Outcome {
+    let shop = Shop::new()?;
+    let second = |at: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(at);
+    let mut ids = Vec::new();
+    for (at, files) in [
+        (1_000, [("flow.yaml", "id: a\n")].as_slice()),
+        (2_000, &[("other.yaml", "id: o\n")]),
+        (3_000, &[("flow.yaml", "id: b\n")]),
+        (4_000, &[("flow.yaml", "id: c\n")]),
+    ] {
+        shop.commit(files)?;
+        let dated = git_in(&shop.path(""))
+            .args(["commit", "--quiet", "--amend", "--no-edit"])
+            .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+            .status()?;
+        assert!(dated.success());
+        ids.push(shop.repository()?.commit("HEAD")?);
+    }
+    let repository = shop.repository()?;
+    let [first, _, third, fourth] = ids.as_slice() else { return Err("there are four".into()) };
+    let told = |at, most| repository.commits_of("flow.yaml", second(at), most);
+    let both = vec![(third.clone(), second(3_000)), (fourth.clone(), second(4_000))];
+    assert_eq!(told(2_500, 9)?, Commits { before: Some(first.clone()), after: both.clone() });
+    assert_eq!(told(2_500, 1)?.after, both[..1]);
+    assert_eq!(told(3_000, 9)?, Commits { before: Some(third.clone()), after: both[1..].to_vec() });
+    assert_eq!(told(500, 9)?.before, None);
+    assert_eq!(repository.commits_of("gone.yaml", second(2_500), 9)?, Commits { before: None, after: Vec::new() });
     Ok(())
 }
