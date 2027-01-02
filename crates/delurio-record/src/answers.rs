@@ -1,10 +1,14 @@
-//! Whether what an act rests on holds, told from the graphs as they are now, at each reading, and kept nowhere
-//! (D:evidence-goes-stale). `delurio acts` and the desktop editor both ask here, so the two say the same of an act.
+//! Whether what an act rests on holds, told from the graphs as they are now, at each reading, and written nowhere
+//! (D:evidence-goes-stale). Who asks again and again hands over what was [`Known`] the last time, which holds only while
+//! the graphs' files are the same. `delurio acts` and the desktop editor both ask here, so the two say the same of an act.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::time::{Duration, SystemTime};
 
+use delurio_core::check::graph_files;
 use delurio_core::cite::clause::digest;
-use delurio_core::cite::graphs::Graphs;
+use delurio_core::cite::graphs::{Graphs, Named};
 use delurio_core::config::under;
 use delurio_core::nodepath::join2;
 use serde::Serialize;
@@ -43,6 +47,42 @@ pub struct Answers {
     pub result: Option<Found>,
 }
 
+/// What clauses were when they were last asked about, by the worktree. A file of its graphs that is another, is gone or
+/// is new makes all of a worktree's forgotten.
+#[derive(Debug, Default)]
+pub struct Known(HashMap<String, InWorktree>);
+
+#[derive(Debug, Default)]
+struct InWorktree {
+    /// The graphs' files, as they were before they were read.
+    files: BTreeMap<String, Stamp>,
+    digests: HashMap<Clause, String>,
+}
+
+type Stamp = Option<(SystemTime, u64)>;
+
+/// A file written this lately may be written once more with nothing to tell the two apart.
+const SETTLED: Duration = Duration::from_secs(2);
+
+impl InWorktree {
+    fn files_under(folders: &[String]) -> BTreeMap<String, Stamp> {
+        let mut files = Vec::new();
+        for folder in folders {
+            graph_files(folder, &mut files);
+        }
+        let stamp = |file: &str| {
+            let is = fs::metadata(file).ok()?;
+            Some((is.modified().ok()?, is.len()))
+        };
+        files.into_iter().map(|file| (stamp(&file), file)).map(|(stamp, file)| (file, stamp)).collect()
+    }
+
+    fn is_settled(&self, now: SystemTime) -> bool {
+        let is_old = |at: SystemTime| now.duration_since(at).is_ok_and(|age| age > SETTLED);
+        self.files.values().all(|stamp| stamp.is_some_and(|(at, _)| is_old(at)))
+    }
+}
+
 /// Tells the answers, each act's from the graphs of its own worktree, and where that is gone from the asking one's. It
 /// reads each graph once: one made later tells of the graphs as they are then.
 pub struct Answerer<'a> {
@@ -54,6 +94,9 @@ pub struct Answerer<'a> {
     /// graph cannot be read.
     digests: HashMap<(String, Clause), Result<Option<String>, ()>>,
     readings: HashMap<(String, String), Reading>,
+    known: Known,
+    /// The worktrees whose files were looked at by this one.
+    looked: HashSet<String>,
 }
 
 impl<'a> Answerer<'a> {
@@ -68,7 +111,21 @@ impl<'a> Answerer<'a> {
             graphs: HashMap::new(),
             digests: HashMap::new(),
             readings: all.into_iter().map(|r| ((r.session.clone(), r.id.clone()), r)).collect(),
+            known: Known::default(),
+            looked: HashSet::new(),
         }
+    }
+
+    /// The same, with what another one knew.
+    #[must_use]
+    pub fn knowing(self, known: Known) -> Self {
+        Self { known, ..self }
+    }
+
+    /// What the next one may be told.
+    #[must_use]
+    pub fn into_known(self) -> Known {
+        self.known
     }
 
     /// The worktree whose graphs tell of an act.
@@ -118,8 +175,36 @@ impl<'a> Answerer<'a> {
         if let Some(known) = self.digests.get(&key) {
             return known.clone();
         }
+        if self.looked.insert(key.0.clone()) {
+            let folders: Vec<String> = self.folders.iter().map(|f| join2(worktree, f)).collect();
+            let now = InWorktree { files: InWorktree::files_under(&folders), digests: HashMap::new() };
+            let is_kept = now.is_settled(SystemTime::now());
+            match self.known.0.get(worktree) {
+                Some(before) if is_kept && before.files == now.files => {}
+                _ if is_kept => drop(self.known.0.insert(key.0.clone(), now)),
+                _ => drop(self.known.0.remove(worktree)),
+            }
+        }
+        if let Some(digest) = self.known.0.get(worktree).and_then(|known| known.digests.get(clause)) {
+            return Ok(Some(digest.clone()));
+        }
         let named = self.graphs_in(worktree).clause(&clause.graph, &clause.kind, &clause.name);
-        let found = named.map(|named| named.as_ref().map(digest)).map_err(|_| ());
+        // one that is read from elsewhere too may become another with none of the files above
+        let is_of = |known: &InWorktree, named: &Named| {
+            let mut parts = [Some(&named.graph.doc), named.graph.ui.as_ref(), named.graph.needs.as_ref()]
+                .into_iter()
+                .flatten()
+                .flat_map(|doc| &doc.parts);
+            parts.all(|part| known.files.contains_key(&part.file))
+        };
+        let found = named.map(|named| named.map(|named| (digest(&named), named))).map_err(|_| ());
+        if let Ok(Some((digest, named))) = &found
+            && let Some(known) = self.known.0.get_mut(worktree)
+            && is_of(known, named)
+        {
+            known.digests.insert(clause.clone(), digest.clone());
+        }
+        let found = found.map(|found| found.map(|(digest, _)| digest));
         self.digests.insert(key, found.clone());
         found
     }
@@ -173,6 +258,49 @@ impl Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FLOW: &str = "schema: delurio-graph/0\nkind: flow\nid: shop.till\ninitial: asked\nstates:\n  asked:\n    type: final\n    title: Ask\n";
+
+    fn in_an_hour_past(file: &std::path::Path) {
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    }
+
+    /// What is known of the one clause, and what an asking with it finds.
+    fn asked(here: &str, known: Known) -> (Option<String>, Known) {
+        let readings = crate::Record::in_folder(std::path::Path::new(here).join("record")).readings();
+        let mut answerer = Answerer::new(here, &[here.to_owned()], &readings).knowing(known);
+        let clause = Clause { graph: "shop.till".into(), kind: "step".into(), name: "asked".into() };
+        let found = answerer.digest_in(here, &clause).unwrap();
+        (found, answerer.into_known())
+    }
+
+    #[test]
+    fn what_was_known_is_told_again_only_while_the_files_are_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().to_str().unwrap().replace('\\', "/");
+        let flow = dir.path().join("till/flow.yaml");
+        fs::create_dir_all(flow.parent().unwrap()).unwrap();
+        fs::write(&flow, FLOW).unwrap();
+        // one just written is not kept
+        let (first, known) = asked(&here, Known::default());
+        assert!(first.is_some() && known.0.is_empty());
+
+        in_an_hour_past(&flow);
+        let (_, mut known) = asked(&here, known);
+        let kept = known.0.values_mut().next().unwrap().digests.values_mut().next().unwrap();
+        assert_eq!(Some(&*kept), first.as_ref());
+        "kept".clone_into(kept);
+        let (again, known) = asked(&here, known);
+        assert_eq!(again.as_deref(), Some("kept"), "it is not read again");
+
+        fs::write(&flow, FLOW.replace("Ask", "Ask for it")).unwrap();
+        in_an_hour_past(&flow);
+        let (other, known) = asked(&here, known);
+        assert!(other.is_some() && other != first && other.as_deref() != Some("kept"));
+        fs::remove_file(&flow).unwrap();
+        assert_eq!(asked(&here, known).0, None);
+    }
 
     #[test]
     fn evidence_holds_only_when_nothing_speaks_against_it() {
