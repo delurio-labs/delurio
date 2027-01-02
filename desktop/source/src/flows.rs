@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::Path;
 
+use delurio_core::graph::{Flow, title_of};
 use delurio_core::{sources, yaml};
 
 use crate::{Place, watch};
@@ -53,6 +54,21 @@ impl Place {
             folders.extend(inner);
         }
         flows
+    }
+
+    /// The steps of a flow of the folder, by its file's path, in the order the file gives them: each one's id and what
+    /// it is called. None when the file cannot be read, or is no flow. All of the file is read for it.
+    #[must_use]
+    pub fn steps(&self, file: &str) -> Option<Vec<(String, String)>> {
+        let bytes = sources::read_at_most(&self.real.join(file), LARGEST).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        // the file may be anyone's, and nested as deep as they like
+        yaml::with_stack(|| {
+            let value = yaml::read_yaml(&text).ok()?;
+            value.get_object("states")?;
+            let flow = Flow(&value);
+            Some(flow.states().map(|(id, _)| (id.to_owned(), title_of(flow, id))).collect())
+        })
     }
 }
 
@@ -117,6 +133,28 @@ mod tests {
                 ("shop.öde", "graphs/öde/flow.yaml", Some("Two lines")),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_flow_s_steps_are_told_in_its_own_order_with_what_they_are_called() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let deep = format!("states: {}{}\n", "[".repeat(900), "]".repeat(900));
+        for (file, text) in [
+            ("pay.yaml", "id: pay\nstates:\n  paying: { title: Öde }\n  askAgain: { on: { PAY: paying } }\n"),
+            ("bare.yaml", "id: bare\n"),
+            ("broken.yaml", "id: broken\nstates: {\n"),
+            ("deep.yaml", &deep),
+        ] {
+            fs::write(dir.path().join(file), text)?;
+        }
+        let place = Place::of(dir.path())?;
+        let steps = [("paying".to_owned(), "Öde".to_owned()), ("askAgain".to_owned(), "Ask again".to_owned())];
+        assert_eq!(place.steps("pay.yaml"), Some(steps.into()));
+        for file in ["bare.yaml", "broken.yaml", "gone.yaml"] {
+            assert_eq!(place.steps(file), None, "{file}");
+        }
+        assert!(place.steps("deep.yaml").is_none_or(|steps| steps.is_empty()));
         Ok(())
     }
 }
