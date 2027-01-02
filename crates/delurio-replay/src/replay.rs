@@ -9,10 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use delurio_core::check::graph_files;
+use delurio_core::binding;
 use delurio_core::config::{self, Config};
-use delurio_core::js::Value;
-use delurio_core::yaml::read_yaml;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -21,7 +19,7 @@ use url::Url;
 
 use crate::allow::{Address, Allowed};
 use crate::app::{READY_WITHIN, ready_address, start};
-use crate::binding::{Binding, normal};
+use crate::binding::Binding;
 use crate::ci;
 use crate::command::Group;
 use crate::engine;
@@ -194,23 +192,6 @@ fn checkout(at: &str) -> Result<(PathBuf, String), String> {
     Ok((root, commit))
 }
 
-fn yaml_files(folder: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let read = std::fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let mut entries: Vec<_> = read.flatten().collect();
-    entries.sort_by_key(std::fs::DirEntry::file_name);
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // a link is not followed: it may lead out of the checkout
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_dir() && !name.starts_with('.') && name != "node_modules" {
-            yaml_files(&entry.path(), out)?;
-        } else if kind.is_file() && name.ends_with(".yaml") {
-            out.push(entry.path());
-        }
-    }
-    Ok(())
-}
-
 /// what a replay sends of the checkout, and what it keeps of it to answer the engine
 #[derive(Debug)]
 struct Sent {
@@ -235,48 +216,15 @@ fn gather(
     flows: &[String],
     gallery: bool,
 ) -> Result<Sent, String> {
-    let mut all = Vec::new();
-    for folder in graphs {
-        let mut found = Vec::new();
-        graph_files(&folder.to_string_lossy(), &mut found);
-        all.extend(found.into_iter().map(PathBuf::from));
-    }
-    let mut at_flow: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for file in all.iter().filter(|f| f.file_name().is_some_and(|n| n == "flow.yaml")) {
-        let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let doc = read_yaml(&text).map_err(|e| format!("{}: {}", file.display(), e.first_line()))?;
-        if let Some(id) = doc.get("id").and_then(Value::as_str) {
-            at_flow.insert(id.to_string(), file.parent().unwrap_or(root).to_path_buf());
-        }
-    }
+    let at_flow = binding::flows_in(graphs, root)?;
     if let Some(unknown) = flows.iter().find(|f| !at_flow.contains_key(*f)) {
         return Err(format!("there is no flow {unknown} in {}", list(graphs, root)));
     }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    for folder in graphs.iter().chain(bindings) {
-        yaml_files(folder, &mut candidates)?;
-    }
-    let mut chosen: BTreeMap<PathBuf, Binding> = BTreeMap::new();
-    for file in candidates {
-        let Ok(text) = std::fs::read_to_string(&file) else { continue };
-        let Ok(doc) = read_yaml(&text) else { continue };
-        // one that names no flow, or none of these graphs, is there for others to extend
-        let of = doc.get("flow").and_then(Value::as_str);
-        let is_binding = doc.get("kind").and_then(Value::as_str) == Some("binding");
-        let extends = doc.get("extends").is_some();
-        if !is_binding || (of.is_none() && !extends) || of.is_some_and(|f| !at_flow.contains_key(f)) {
-            continue;
-        }
-        let binding = match Binding::read(&normal(&file)) {
-            Ok(b) => b,
-            Err(_) if of.is_none() => continue,
-            Err(e) => return Err(e.0),
-        };
-        if at_flow.contains_key(&binding.flow) && (flows.is_empty() || flows.contains(&binding.flow)) {
-            chosen.insert(binding.file.clone(), binding);
-        }
-    }
-    let mut notes = only_walked(&mut chosen);
+    let mut chosen = binding::bindings_in(graphs.iter().chain(bindings), &at_flow, flows)?;
+    let bases = binding::only_walked(&mut chosen).into_iter();
+    let mut notes: Vec<String> = bases
+        .map(|f| format!("{f} is not walked: its binding is only a base, which another flow's binding extends"))
+        .collect();
     if let Some(unbound) = flows.iter().find(|f| !chosen.values().any(|b| b.flow == **f)) {
         return Err(format!("{unbound} has no binding: a replay needs one to know how to walk the app (SPEC.md §7)"));
     }
@@ -313,13 +261,9 @@ fn gather(
         return Err("the graphs are larger than one replay takes (6 MiB together): name the flows to replay".into());
     }
     let mut named = BTreeMap::new();
-    for binding in chosen.values() {
-        let several = chosen.values().filter(|b| b.flow == binding.flow).count() > 1;
-        let file = binding.file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let own = file.trim_end_matches(".yaml").trim_end_matches(".binding").to_string();
-        // a flow's id is a graph's word: only what a folder's name may hold is kept of it
-        let name = if several { format!("{} ({own})", binding.flow) } else { binding.flow.clone() };
-        named.insert(in_checkout(root, &binding.file)?, name);
+    // a flow's id is a graph's word: only what a folder's name may hold is kept of it
+    for (file, name) in binding::report_names(&chosen) {
+        named.insert(in_checkout(root, &file)?, name);
     }
     let mut walked: BTreeMap<String, engine::Flow> = BTreeMap::new();
     for binding in chosen.values() {
@@ -327,19 +271,9 @@ fn gather(
         let new = || engine::Flow { flow: binding.flow.clone(), dir, bindings: Vec::new() };
         walked.entry(binding.flow.clone()).or_insert_with(new).bindings.push(in_checkout(root, &binding.file)?);
     }
-    let bindings = chosen.into_values().map(|b| Ok((in_checkout(root, &b.file)?, b))).collect::<Result<_, String>>()?;
+    let bindings =
+        chosen.into_values().map(|b| Ok((in_checkout(root, &b.file)?, b.into()))).collect::<Result<_, String>>()?;
     Ok(Sent { files, bindings, names: named, flows: walked.into_values().collect(), notes })
-}
-
-/// Leaves of the bindings those that no other one extends, as the panel does: a base is walked through what extends it,
-/// and no result comes for it alone. A flow left with none is said.
-fn only_walked(chosen: &mut BTreeMap<PathBuf, Binding>) -> Vec<String> {
-    let extended: HashSet<PathBuf> = chosen.values().flat_map(|b| b.files.iter().skip(1).cloned()).collect();
-    let before: BTreeSet<String> = chosen.values().map(|b| b.flow.clone()).collect();
-    chosen.retain(|file, _| !extended.contains(file));
-    let left = before.iter().filter(|f| !chosen.values().any(|b| b.flow == **f));
-    left.map(|f| format!("{f} is not walked: its binding is only a base, which another flow's binding extends"))
-        .collect()
 }
 
 /// Leaves of the bindings those a gallery is captured through: of each flow with a screen, the first by its path, as a
@@ -347,7 +281,7 @@ fn only_walked(chosen: &mut BTreeMap<PathBuf, Binding>) -> Vec<String> {
 fn of_gallery(
     root: &Path,
     at_flow: &BTreeMap<String, PathBuf>,
-    chosen: &mut BTreeMap<PathBuf, Binding>,
+    chosen: &mut BTreeMap<PathBuf, binding::Binding>,
 ) -> Result<Vec<String>, String> {
     let mut by_flow: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
     for binding in chosen.values() {
@@ -803,7 +737,7 @@ async fn replayed(job: &mut Job<'_>) -> End {
     let mut app: Option<Group> = None;
     if let Some(line) = job.asked.start.clone() {
         let ready: Vec<Url> = if job.asked.ready.is_empty() {
-            let apps = job.sent.bindings.values().flat_map(Binding::apps).filter_map(|(_, u)| ready_address(&u));
+            let apps = job.sent.bindings.values().flat_map(|b| b.apps()).filter_map(|(_, u)| ready_address(&u));
             apps.collect::<BTreeSet<_>>().into_iter().collect()
         } else {
             job.asked.ready.clone()

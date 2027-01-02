@@ -18,13 +18,7 @@ pub fn plain(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
-/// The folder a flow's reports go in: the letters a name may hold on every system.
-pub fn folder_name(name: &str) -> String {
-    let safe: String =
-        name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
-    let safe = safe.trim_matches(['.', '_']).to_string();
-    if safe.is_empty() { "flow".into() } else { safe }
-}
+pub use delurio_core::binding::report_folder as folder_name;
 
 /// The lines a flow's result says.
 pub fn lines(flow: &str, r: &FlowResult) -> String {
