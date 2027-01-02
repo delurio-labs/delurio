@@ -32,16 +32,39 @@ program, change a file outside it, or leave the computer. Where that does not ho
 
 ### What it runs
 
-- **A folder runs no code of its own unless you trust it.** When the release a folder pins cannot be had, you can ask
-  for the copy of delurio installed in the folder's `node_modules`. That copy is code from the folder, run with the first
-  `node` on your `PATH`, and nothing confines it: it can do what you can. So the app asks first, and "Don't run it" is
-  the answer the keyboard starts on.
+- **A folder runs no code of its own unless you say so,** in one of two questions that do not stand for each other: one
+  about its copy of delurio, one about its replays.
+- **The folder's copy of delurio runs only once you trust the folder.** When the release a folder pins cannot be had,
+  you can ask for the copy of delurio installed in the folder's `node_modules`. That copy is code from the folder, run
+  with the first `node` on your `PATH`, and nothing confines it: it can do what you can. So the app asks first, and
+  "Don't run it" is the answer the keyboard starts on.
   - The trust is for the folder whose `node_modules` it is, by its path. That is the pinned folder or one above it, up
     to its repository's root. It covers what that folder holds later too, after a pull, say.
     The question names that folder by its whole path, which may not be the one you opened.
   - It is kept in the settings. A trusted folder's copy still runs only when you ask for it, each time you open the folder.
   - When you take the trust back in Settings, the copy is told to end, and is killed after two seconds. A program that
     the copy started and left behind is not found.
+- **A replay on this computer runs the folder's commands, and only after a yes to each of them.** The graph view's
+  "Replay on this computer" has a flow walked on your running app. What the flow's bindings have it do is read first, as
+  data, and the app shows all of it, whole: each command, each address the browser opens, and each value of this
+  computer that it reads and types into the app, by its name. A character that is not drawn, or that turns the order of
+  the others, is shown as a replacement, and what is known only as the replay runs by its name in braces. "Don't replay"
+  is the answer the keyboard starts on.
+  - The yes covers what was shown, for the folder whose `delurio.yaml` it is, or the repository without one. A replay
+    that would run, open or read anything else asks again, with what is new marked, so a pull brings no new command in
+    silence. It is read and compared once more right before the replay starts. The program that replays then reads the
+    files itself: another program that changes them in that moment is not seen. The list is made by this app, for the
+    bindings it knows: a pinned release that is newer than the app may take from a binding what this app does not read.
+  - **The yes does not cover what a command does.** `node seed.mjs` stays agreed to when `seed.mjs` changes, and nothing
+    confines it: it can do what you can. The question says so.
+  - What you agreed to is kept with the app's own state, in `replays.json`, never in the folder, with the project and
+    the command that starts your app, which you type. Settings lists the folders and takes it back.
+  - The release that the folder pins does the replaying, 0.32.0 or later, in a process of its own, from the cache and
+    checked as below. The folder's own copy never does. It runs with your environment, but for what names an agent's
+    session. Its engine, its signature and its browser are that release's own: see `delurio replay --here` in
+    `README.md`.
+  - When you stop it, close the window or quit, it is told to stop, as Ctrl+C does, and takes down what it started.
+    After 20 seconds it is killed, and the app says that what it started may still run.
 - **A check is this app itself,** started again as a process of its own.
 - **A folder that pins another version is judged by that release,** from your cache (`~/.cache/delurio`, or where
   `DELURIO_CACHE` or `XDG_CACHE_HOME` says) and, but for the copy above, from nowhere else. A pin is a version number and can name no file.
@@ -85,17 +108,27 @@ program, change a file outside it, or leave the computer. Where that does not ho
 - **A read-only file is protected in the document itself,** not only in how it is drawn. A screen reader, or any program
   that uses the accessibility tree, can ask to set a text. For a file that is generated, outside the folder or not yours
   to write, that is refused, and a save looks at the file again.
-- **It opens a connection for one thing: to download the release a folder pins,** when that is another version than the
-  app's and not in the cache. Opening the folder is enough for that. It asks GitHub, over HTTPS, for the release's
-  checksums, its attestation and its binary, and GitHub learns your address and that version, and nothing of the
-  folder. While GitHub cannot be reached it is asked again every 30 seconds.
-  - Settings turn it off, and then the app opens no connection. A download under way then ends first.
+- **The app itself opens a connection for one thing: to download the release a folder pins,** when that is another
+  version than the app's and not in the cache. Opening the folder is enough for that. It asks GitHub, over HTTPS, for
+  the release's checksums, its attestation and its binary, and GitHub learns your address and that version, and nothing
+  of the folder. While GitHub cannot be reached it is asked again every 30 seconds. A replay that you agreed to has the
+  release of the app's own version downloaded too, when that is what it needs.
+  - Settings turn it off, and then the app opens no connection. A download under way then ends first. A replay is
+    another program's, and has connections of its own.
   - `releases_mirror` in the settings' file names a mirror instead, an `https://` address or a folder by its whole path.
     The `delurio` command's `DELURIO_RELEASES` is not read.
-- The settings are in `~/.config/delurio/desktop.toml`. The journal of edits you have not saved,
-  the log, the crash files, the folders you opened and the number of days with a save are in `~/.local/state/delurio`.
-  The journal holds the text of your edits. The log and the crash files leave out what looks like a token, and home
-  folders. On Linux and macOS a crash file can be read by you alone.
+- **A replay sends delurio what the question before it says:** the flow's graph files and bindings, deleted when it
+  ends, and its report, kept in the project you named. Pictures of the steps that differ go with it only when you ask
+  for them.
+  - The release sends them, signed in as the `delurio` command is. The app never has that sign-in: it runs `delurio
+    whoami` and looks at how that ends, and "Sign in" runs `delurio login`, which opens your browser. What these
+    programs write is not logged.
+  - The report is in the folder too, under `.delurio/replay`. "Open the report in delurio" opens the `https://` address
+    that the release gave, in your browser.
+- The settings are in `~/.config/delurio/desktop.toml`. The journal of edits you have not saved, the log, the crash
+  files, the folders you opened, what you agreed to for replays and the number of days with a save are in
+  `~/.local/state/delurio`. The journal holds the text of your edits. The log and the crash files leave out what looks
+  like a token, and home folders. On Linux and macOS a crash file can be read by you alone.
 
 ### What other programs can see and do
 
