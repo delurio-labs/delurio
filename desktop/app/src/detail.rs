@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    graph_view::GraphView,
+    graph_view::{AtStep, GraphView},
     scene::{Flag, Part, Scene, taken_by},
     settings_window::Reached,
     tongue,
@@ -144,6 +144,15 @@ fn fact(name: &str, value: &str) -> Item {
     Item::Text(format!("{name}: {value}").into(), Voice::App)
 }
 
+fn said_of_work(AtStep { who, done }: AtStep) -> Vec<Item> {
+    let mut items: Vec<_> = who.into_iter().map(|words| Item::Text(words, Voice::App)).collect();
+    if !done.is_empty() {
+        items.push(Item::Heading(words!("Step.acts")));
+        items.extend(done.into_iter().map(|words| Item::Text(words, Voice::App)));
+    }
+    items
+}
+
 fn said_of(scene: &Scene, part: Part, flag: Option<&Flag>) -> Said {
     let flow = &scene.flow;
     let title_of = |id: &str| {
@@ -250,7 +259,11 @@ impl GraphView {
         let number_of = |part| scene.named.iter().find(|named| named.part == part).map(|named| named.number);
         // every part that can be chosen is named
         let Some(number) = number_of(part) else { return div().into_any_element() };
-        let said = said_of(scene, part, self.flag_of(part));
+        let mut said = said_of(scene, part, self.flag_of(part));
+        if let Some(work) = self.work_at(part) {
+            // who is at the step goes before what the flow has for it
+            said.items.splice(..0, said_of_work(work));
+        }
         let (flow_tongue, can_show_text) = (self.tongue(), self.has_text() && scene.text_place_of(part).is_some());
         let detail = self.detail_mut();
         let ways = said.items.iter().enumerate().filter(|(_, item)| matches!(item, Item::Way(..)));

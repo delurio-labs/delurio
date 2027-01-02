@@ -21,14 +21,14 @@ const FINISHED: &str = "ListBox \"Finished\"";
 const MINUTE: u64 = 60_000;
 
 /// A record, a line of it at a time.
-struct Kept {
-    dir: tempfile::TempDir,
+pub struct Kept {
+    pub dir: tempfile::TempDir,
     record: Record,
 }
 
 impl Kept {
     /// One the app shows from now on.
-    fn shown_in(desk: &mut Desk) -> Self {
+    pub fn shown_in(desk: &mut Desk) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
         let record = Record::in_folder(dir.path().join("delurio"));
         let shown = record.clone();
@@ -44,7 +44,7 @@ impl Kept {
     }
 
     /// An act that began so many minutes ago, with more said of it, or less where that is null.
-    fn act(&self, id: &str, folder: &Path, minutes: u64, more: Value) {
+    pub fn act(&self, id: &str, folder: &Path, minutes: u64, more: Value) {
         let Checkout { folder, git_common_dir, .. } = Checkout::of(folder);
         let mut act = json!({
             "v": 1, "at": ago(minutes), "event": "act", "act": id,
@@ -59,7 +59,7 @@ impl Kept {
         self.write(&act.to_string());
     }
 
-    fn end(&self, act: &str, minutes: u64, by: &str) {
+    pub fn end(&self, act: &str, minutes: u64, by: &str) {
         self.write(&json!({ "v": 1, "at": ago(minutes), "event": "end", "act": act, "by": by }).to_string());
     }
 }
@@ -74,17 +74,17 @@ fn ago(minutes: u64) -> u64 {
 }
 
 /// Has the screen look at the record once more.
-fn look_again(desk: &mut Desk) {
+pub fn look_again(desk: &mut Desk) {
     desk.cx.executor().advance_clock(Duration::from_secs(1));
     desk.draw();
 }
 
-fn show(desk: &mut Desk) {
+pub fn show(desk: &mut Desk) {
     desk.press(&main_key("shift-a"));
 }
 
 /// The options of a list, and the one that is selected.
-fn options(desk: &mut Desk, list: &str) -> (Vec<String>, Option<usize>) {
+pub fn options(desk: &mut Desk, list: &str) -> (Vec<String>, Option<usize>) {
     let tree = desk.tree_of(list);
     let lines: Vec<_> = tree.lines().filter(|line| line.starts_with("  ListBoxOption \"")).collect();
     let name = |line: &&str| line.split('"').nth(1).unwrap_or_default().to_owned();

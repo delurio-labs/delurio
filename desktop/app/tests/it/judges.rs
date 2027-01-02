@@ -80,14 +80,14 @@ fn keep(folder: &str) {
 
 /// What gives the releases: each version it was told of comes, or does not and why. Any other was never released.
 #[derive(Clone, Default)]
-struct Releases {
+pub struct Releases {
     has: Arc<Mutex<BTreeMap<String, Result<(), NotFetched>>>>,
     asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Releases {
     /// Has the app fetch from here into the cache.
-    fn serve(cache: &Cache, cx: &mut TestAppContext) -> Self {
+    pub fn serve(cache: &Cache, cx: &mut TestAppContext) -> Self {
         let releases = Self::default();
         let (this, root) = (releases.clone(), cache.0.path().to_str().expect("a path in Unicode").to_owned());
         let fetch = move |version: &str, _: &Origin| {
@@ -101,11 +101,11 @@ impl Releases {
         releases
     }
 
-    fn give(&self, version: &str, what: Result<(), NotFetched>) {
+    pub fn give(&self, version: &str, what: Result<(), NotFetched>) {
         self.has.lock().expect("no test failed in it").insert(version.to_owned(), what);
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("no test failed in it").clone()
     }
 }

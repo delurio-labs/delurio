@@ -1,6 +1,7 @@
 //! The desktop editor's views, drawn with GPUI. The binary only opens the window; the views live here, where the
 //! headless UI tests reach them.
 
+mod agent_graph;
 pub mod agents;
 mod agents_view;
 mod answers;

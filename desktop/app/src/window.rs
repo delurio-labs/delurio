@@ -1190,10 +1190,10 @@ impl MainView {
 
     fn parts_of_screen(&self, screen: Screen, cx: &App) -> Vec<Part> {
         let places = match screen {
-            Screen::Agents => self.agents.read(cx).places(),
-            Screen::Graphs => vec![self.graphs_title.clone()],
+            Screen::Agents => self.agents.read(cx).places(cx),
+            Screen::Graphs => vec![(self.graphs_title.clone(), self.graphs_title.clone())],
         };
-        places.into_iter().map(|place| Part { frame: place.clone(), content: place }).collect()
+        places.into_iter().map(|(frame, content)| Part { frame, content }).collect()
     }
 
     /// Moves the keyboard to the part of the window beside the one it is in.
