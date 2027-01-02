@@ -10,8 +10,9 @@ format; [README.md](README.md) is what the commands do.
   and the files of none together).
 - `crates/delurio-attest`: whether a fetched binary is delurio's own release, by its Sigstore attestation; the CLI and
   the desktop editor both ask it. It holds Sigstore's certificates and keys in `src/trusted_root.json`.
-- `crates/delurio-record`: the record of what agents did and what each act rests on, and of the clauses they were given,
-  in the person's own state folder; the CLI writes it and the desktop editor reads it. It keeps no content of any file.
+- `crates/delurio-record`: the record of what agents did, what each act rests on and whether that holds, and of the
+  clauses they were given, in the person's own state folder; the CLI writes it and the desktop editor reads it. It keeps
+  no content of any file.
 - `crates/delurio-page`: a graph's page (the ELK layout, the watcher).
 - `crates/delurio-extract`: `delurio extract`, a domain's part from Drizzle tables and Zod schemas. The one crate that runs
   a project's code, in a Node child with no environment, network or writes (`src/node.rs`); `src/reader.mjs` reports
