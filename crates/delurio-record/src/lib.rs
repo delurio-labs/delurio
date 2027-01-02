@@ -31,7 +31,7 @@ pub use act::{
     Act, Clause, Ended, EndedBy, Evidence, Found, GivenBy, How, Judge, Judgement, Kind, Link, NewAct, NewEvidence,
     Place, Rests, Touch, Who, Word,
 };
-pub use answers::{Answer, Answerer, Answers, Verdict};
+pub use answers::{Answer, Answerer, Answers, Known, Verdict};
 pub use fold::{Acts, Reader};
 pub use program::Program;
 pub use readings::{Read, ReadHow, Reading, Readings};

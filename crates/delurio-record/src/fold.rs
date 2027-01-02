@@ -141,7 +141,8 @@ impl Acts {
     /// record writes nothing, and says it so.
     #[must_use]
     pub fn is_left(&self, act: &Act, now: Time) -> bool {
-        let silent = || self.last_seen(&act.who.session).is_none_or(|last| last.0 + SILENCE_MILLIS < now.0);
+        let silent =
+            || self.last_seen(&act.who.session).is_none_or(|last| last.0.saturating_add(SILENCE_MILLIS) < now.0);
         let runs = act.who.program.as_ref().and_then(crate::Program::runs);
         act.ended.is_none() && runs.map_or_else(silent, |runs| !runs)
     }
